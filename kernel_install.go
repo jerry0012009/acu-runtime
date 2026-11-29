@@ -47,6 +47,18 @@ func managedKernelPath() string {
 	return filepath.Join(directory, "ACURuntime", "kernel", kernelVersion, runtime.GOOS+"-"+runtime.GOARCH, name)
 }
 
+func runtimeOwnedKernel(path string) bool {
+	if managed := managedKernelPath(); managed != "" && path == managed {
+		return true
+	}
+	if executable, err := os.Executable(); err == nil {
+		name := filepath.Base(managedKernelPath())
+		return (name == "acu-kernel" || name == "acu-kernel.exe") &&
+			path == filepath.Join(filepath.Dir(executable), "kernel", name)
+	}
+	return false
+}
+
 func verifyKernel(path, digest string) bool {
 	file, err := os.Open(path)
 	if err != nil {

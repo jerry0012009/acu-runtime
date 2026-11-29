@@ -67,25 +67,24 @@ type agentModelOption struct {
 }
 
 type kernelState struct {
-	codexValidate  func(context.Context, string) error
-	onReady        func(context.Context)
-	stopRequested  bool
-	routeMu        sync.Mutex
-	mu             sync.Mutex
-	exe            string
-	endpoint       *url.URL
-	key            string
-	client         *http.Client
-	stream         *http.Client
-	process        *exec.Cmd
-	enforceVersion bool
-	reusedGateway  bool
-	starting       bool
-	routePhase     string
-	lastErr        string
-	phase          string
-	downloaded     int64
-	total          int64
+	onReady         func(context.Context)
+	stopRequested   bool
+	mu              sync.Mutex
+	exe             string
+	endpoint        *url.URL
+	key             string
+	client          *http.Client
+	stream          *http.Client
+	process         *exec.Cmd
+	enforceVersion  bool
+	externalUpdate  string
+	externalVersion string
+	starting        bool
+
+	lastErr    string
+	phase      string
+	downloaded int64
+	total      int64
 }
 
 type server struct {
@@ -95,7 +94,6 @@ type server struct {
 	web              http.Handler
 	desktop          bool
 	background       bool
-	kernelProbe      func() (string, error)
 	quitRequests     chan struct{}
 	desktopActions   chan desktopAction
 	lifecycle        context.Context
@@ -208,7 +206,6 @@ func newKernel(endpoint string) (*kernelState, error) {
 			return nil, errors.New("kernel URL must be a loopback HTTP origin")
 		}
 		state.endpoint, state.key = parsed, os.Getenv("ACU_KERNEL_KEY")
-		state.reusedGateway = true
 	}
 	return state, nil
 }
@@ -284,7 +281,7 @@ func (kernel *kernelState) readState(ctx context.Context) (map[string]json.RawMe
 
 func (kernel *kernelState) begin(ctx context.Context) {
 	kernel.mu.Lock()
-	if kernel.starting || kernel.routePhase != "" {
+	if kernel.starting {
 		kernel.mu.Unlock()
 		return
 	}
@@ -303,7 +300,10 @@ func (kernel *kernelState) begin(ctx context.Context) {
 		}
 		kernel.mu.Unlock()
 		if err == nil && kernel.onReady != nil {
-			kernel.onReady(ctx)
+			go kernel.onReady(ctx)
+		}
+		if err == nil {
+			kernel.scheduleNativeUpdate(ctx)
 		}
 	}()
 }
@@ -320,6 +320,13 @@ func (kernel *kernelState) start(ctx context.Context) error {
 	}
 	executable := kernel.exe
 	kernel.mu.Unlock()
+	if kernel.attachBrowserRecord(ctx, executable) {
+		if kernel.enforceVersion {
+			kernel.rememberExternalVersion(kernelVersion)
+		}
+		return nil
+	}
+	info, _ := readServingKernel(ctx)
 	if executable == "" {
 		installed, err := kernel.install(ctx)
 		if err != nil {
@@ -330,30 +337,15 @@ func (kernel *kernelState) start(ctx context.Context) error {
 		kernel.exe = executable
 		kernel.mu.Unlock()
 	}
-	reuseGateway, err := kernel.prepareGateway(ctx)
-	if err != nil {
-		return err
-	}
-	kernel.mu.Lock()
-	kernel.reusedGateway = reuseGateway
-	kernel.mu.Unlock()
-	if !reuseGateway {
+	if info.Version == "" && runtimeOwnedKernel(executable) {
 		policy, cancelPolicy := context.WithTimeout(ctx, 20*time.Second)
-		err = pauseKernelUpdates(policy, executable)
+		err := pauseKernelUpdates(policy, executable)
 		if err == nil {
 			err = prepareKernelDetection(policy, executable)
 		}
 		cancelPolicy()
 		if err != nil {
-			return err
-		}
-	}
-	for _, directory := range kernelConfigDirs(executable) {
-		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
-		attached := kernel.attachExisting(probe, browserKernelLink(directory))
-		cancel()
-		if attached {
-			return nil
+			log.Print("Magpie startup preferences not applied; continuing with native defaults")
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -411,6 +403,9 @@ func (kernel *kernelState) start(ctx context.Context) error {
 			attached := kernel.attachExisting(probe, link)
 			cancel()
 			if attached {
+				if kernel.enforceVersion {
+					kernel.rememberExternalVersion(kernelVersion)
+				}
 				return nil
 			}
 		}
@@ -421,6 +416,9 @@ func (kernel *kernelState) start(ctx context.Context) error {
 		}
 		cancel()
 		if err == nil {
+			if info.Version != "" && desktopVersionNewer(kernelVersion, info.Version) {
+				kernel.noteNativeUpdate(nativeUpdateUnavailable)
+			}
 			return nil
 		}
 		select {
@@ -472,11 +470,11 @@ func (host *server) status(response http.ResponseWriter, request *http.Request) 
 	kernel.mu.Lock()
 	exe, starting, lastErr := kernel.exe, kernel.starting, kernel.lastErr
 	phase, downloaded, total := kernel.phase, kernel.downloaded, kernel.total
-	routePhase := kernel.routePhase
+	externalUpdate := kernel.externalUpdate
 	attached := kernel.endpoint != nil
 	kernel.mu.Unlock()
 	ready := false
-	if attached && !starting && routePhase == "" {
+	if attached && !starting {
 		ctx, cancel := context.WithTimeout(request.Context(), 12*time.Second)
 		defer cancel()
 		if state, err := kernel.readState(ctx); err == nil {
@@ -579,10 +577,7 @@ func (host *server) status(response http.ResponseWriter, request *http.Request) 
 		groups = host.modelInventory(ctx, agents)
 		cancel()
 	}
-	if routePhase != "" {
-		lastErr = "" // An intentional, temporary pause is not a startup failure.
-	}
-	host.json(response, 200, map[string]any{"version": appVersion, "pid": os.Getpid(), "platform": runtime.GOOS, "desktop": host.desktop, "kernelFound": exe != "", "kernelPath": exe, "ready": ready, "starting": starting, "phase": phase, "routePhase": routePhase, "downloaded": downloaded, "downloadTotal": total, "error": lastErr, "agents": agents, "routingGroups": groups, "connection": connection, "account": host.account.snapshot(), "update": host.update.snapshot(host.desktop), "agentInstall": host.agentInstall.snapshot()})
+	host.json(response, 200, map[string]any{"version": appVersion, "pid": os.Getpid(), "platform": runtime.GOOS, "desktop": host.desktop, "kernelFound": exe != "", "kernelPath": exe, "ready": ready, "starting": starting, "phase": phase, "kernelUpdate": externalUpdate, "downloaded": downloaded, "downloadTotal": total, "error": lastErr, "agents": agents, "routingGroups": groups, "connection": connection, "account": host.account.snapshot(), "update": host.update.snapshot(host.desktop), "agentInstall": host.agentInstall.snapshot()})
 }
 
 func (host *server) proxy(response http.ResponseWriter, request *http.Request) {
@@ -592,12 +587,6 @@ func (host *server) proxy(response http.ResponseWriter, request *http.Request) {
 	}
 	if strings.Contains(path, "..") || strings.HasPrefix(path, "//") {
 		http.Error(response, "invalid kernel path", 400)
-		return
-	}
-	if !host.allowDesktopMutation(response, request, path) {
-		return
-	}
-	if host.handleQuietCodexMutation(response, request, path) {
 		return
 	}
 	endpoint, err := host.kernel.target(path)
@@ -745,6 +734,8 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 			host.networkSettings(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/configure":
 			host.configureAgent(response, request)
+		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/configure-roles":
+			host.configureRoles(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/models/prepare":
 			host.prepareModels(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/models":

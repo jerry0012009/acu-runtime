@@ -299,20 +299,22 @@ func (host *server) capabilityApply(ctx context.Context, input capabilityInput) 
 	if needsFree {
 		defs = append(defs, struct{ name, path string }{"acu-search", "web-search"})
 	}
-	// Validate the native search name too before making any configuration write.
-	for _, t := range lib.Servers {
-		if needsFree && t.Name == "acu-search" && t.Note != capabilityOwner {
-			return view, errors.New("已有同名工具 acu-search，请先在工具目录中重命名")
-		}
-	}
+	var partial error
 	for _, def := range defs {
 		for _, t := range lib.Servers {
 			if t.Name == def.name && t.Note != capabilityOwner {
-				return view, fmt.Errorf("已有同名工具 %s，请先在工具目录中重命名", def.name)
+				err := fmt.Errorf("已有同名工具 %s，未覆盖", def.name)
+				if !input.SkipVideo {
+					return view, err
+				}
+				partial = errors.Join(partial, err)
+				if def.name == "acu-search" {
+					needsFree = false
+				}
 			}
 		}
 	}
-	if len(input.Agents) > 0 && (input.VideoReading == nil || *input.VideoReading) {
+	if !input.SkipVideo && len(input.Agents) > 0 && (input.VideoReading == nil || *input.VideoReading) {
 		for _, tool := range lib.Servers {
 			if tool.Name == videoReadingName && tool.Note != capabilityOwner {
 				return view, errors.New("已有同名视频工具 acu-video-reader，未覆盖")
@@ -332,19 +334,22 @@ func (host *server) capabilityApply(ctx context.Context, input capabilityInput) 
 		} {
 			if entry.current == "" && entry.auto == "" && entry.pick == nil && len(entry.models) > 0 {
 				if err = host.saveKernelSetting(ctx, entry.field, entry.models[0].ID); err != nil {
-					return view, err
+					if !input.SkipVideo {
+						return view, err
+					}
+					partial = errors.Join(partial, err)
 				}
 			}
 		}
 	}
 	if len(input.Agents) > 0 {
-		if err := host.ensureACUContext(ctx, input.Provider); err != nil {
-			return view, err
-		}
 		if needsFree {
 			added, err := host.ensureNativeSearch(ctx, prefs)
 			if err != nil {
-				return view, err
+				if !input.SkipVideo {
+					return view, err
+				}
+				partial = errors.Join(partial, err)
 			}
 			if added {
 				view, prefs, lib, err = host.capabilityRead(ctx, input.Provider)
@@ -373,11 +378,25 @@ func (host *server) capabilityApply(ctx context.Context, input capabilityInput) 
 			}
 		}
 	}
-	if err := host.assignNativeTools(ctx, defs, input.Agents); err != nil {
+	if input.SkipVideo {
+		defs = slices.DeleteFunc(defs, func(def struct{ name, path string }) bool {
+			return slices.ContainsFunc(lib.Servers, func(t capabilityTool) bool { return t.Name == def.name && t.Note != capabilityOwner })
+		})
+		if err := host.assignNativeTools(ctx, defs, input.Agents); err != nil {
+			// Native bulk operations are idempotent; retry individually only
+			// when one failure may have kept other tools from being assigned.
+			for _, def := range defs {
+				partial = errors.Join(partial, host.assignNativeTool(ctx, def.name, def.path, input.Agents))
+			}
+		}
+	} else if err := host.assignNativeTools(ctx, defs, input.Agents); err != nil {
 		return view, err
 	}
 	if err := host.assignImageGuidance(ctx, input.Agents); err != nil {
-		return view, err
+		if !input.SkipVideo {
+			return view, err
+		}
+		partial = errors.Join(partial, err)
 	}
 	if !input.SkipVideo && ((input.VideoReading == nil && view.VideoReadingEnabled) || (input.VideoReading != nil && *input.VideoReading)) {
 		if err := host.assignVideoReading(ctx, input.Agents); err != nil {
@@ -390,11 +409,22 @@ func (host *server) capabilityApply(ctx context.Context, input capabilityInput) 
 		}
 	}
 	if err := host.prepareAgentComponents(input.Agents); err != nil {
-		return view, fmt.Errorf("工具已配置，PDF 组件路径同步失败：%w", err)
+		if !input.SkipVideo {
+			return view, fmt.Errorf("工具已配置，PDF 组件路径同步失败：%w", err)
+		}
+		partial = errors.Join(partial, fmt.Errorf("PDF 组件路径同步失败：%w", err))
 	}
-	view, _, _, err = host.capabilityRead(ctx, input.Provider)
-	return view, err
+	latest, _, _, err := host.capabilityRead(ctx, input.Provider)
+	if input.SkipVideo && partial != nil {
+		if err == nil {
+			view = latest
+		}
+		return view, &partialToolSetup{errors.Join(partial, err)}
+	}
+	return latest, err
 }
+
+type partialToolSetup struct{ error }
 
 func (host *server) capabilities(w http.ResponseWriter, r *http.Request) {
 	host.capabilityMu.Lock()

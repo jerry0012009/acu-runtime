@@ -44,12 +44,7 @@ fs.mkdirSync(output, { recursive: true });
         if (url.pathname === '/runtime/models/prepare') {
           for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) assert(request.postDataJSON().models.includes(model));
           assert(request.postDataJSON().excludedModels.includes('gemini-4-carbon'));
-          return route.fulfill({json:{ok:true}});
-        }
-        if (url.pathname === '/runtime/agents/models') {
-          const body = request.postDataJSON(); changes.push(body);
-          catalog.models = catalog.models.map(model=>({...model,hidden:body.hidden.includes(model.id)}));
-          return route.fulfill({json:catalog});
+          return route.fulfill({json:{ok:true,added:['gemini-4-hydrogen']}});
         }
         if (url.pathname === '/runtime/agents/configure') {
           const body = request.postDataJSON();
@@ -60,7 +55,11 @@ fs.mkdirSync(output, { recursive: true });
           return route.fulfill({ json: { agents: [{ id: agentId, wired: true }] } });
         }
         if (url.pathname === '/kernel/api/agent-models/'+agentId) {
-          if (request.method() === 'POST') { changes.push(request.postDataJSON()); return route.fulfill({ json: {} }); }
+          if (request.method() === 'POST') {
+            const body = request.postDataJSON(); changes.push(body);
+            catalog.models = catalog.models.map(model=>model.id === body.show ? {...model,hidden:false} : model);
+            return route.fulfill({ json: {} });
+          }
           return route.fulfill({ json: catalog });
         }
         if (url.pathname === '/runtime/capabilities') return route.fulfill({ json: { searchReady: true, tools: [] } });
@@ -86,14 +85,14 @@ fs.mkdirSync(output, { recursive: true });
       assert(await page.locator('body').evaluate(body => body.scrollWidth <= innerWidth));
       assert(await page.locator('.setup-modal').evaluate(modal => modal.scrollWidth <= modal.clientWidth));
       await page.screenshot({ path: path.join(output, `${agentId}-${connected ? 'existing' : 'fresh'}-${theme}-${width}.png`), fullPage: true });
-      const visibilitySaved = page.waitForResponse(response => response.url().endsWith('/runtime/agents/models') && response.request().method() === 'POST');
+      const visibilitySaved = page.waitForResponse(response => response.url().endsWith('/kernel/api/agent-models/'+agentId) && response.request().method() === 'POST');
       await page.locator('[data-confirm-setup]').click();
       await visibilitySaved;
       assert.equal(configurations.length, 1);
       assert.equal(configurations[0].model, connected ? 'claude-fable-5-2' : agentId !== 'workbuddy' ? (theme === 'light' ? 'gpt-6.2-sol' : 'gpt-6.2-astra') : 'acu-auto');
       assert.equal(configurations[0].preserve === true, false);
       if (connected && agentId !== 'workbuddy') assert.equal(agent.model,'acu-runtime/claude-fable-5-2');
-      assert.deepEqual(changes, [{ agent:agentId, hidden: ['acu-runtime/claude-fable-5-1','acu-runtime/gemini-4-carbon','acu-runtime/gemini-3.8-flash','acu-runtime/claude-fable-5','acu-runtime/claude-opus-4-8'] }]);
+      assert.deepEqual(changes, [{ show:'acu-runtime/gemini-4-hydrogen' }]);
       assert.deepEqual(errors, []);
       await page.close();
     }

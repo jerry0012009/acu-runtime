@@ -105,6 +105,9 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 	})
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
+	added := []string{}
+	transportPending := false
+	pending := []string{}
 	err := func(k *kernelState) error {
 		var providers struct {
 			Providers []syncProvider `json:"providers"`
@@ -113,9 +116,13 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		found, setTransport := false, false
+		previouslyEnabled := map[string]bool{}
 		for _, p := range providers.Providers {
 			if p.ID != input.Provider || p.Off {
 				continue
+			}
+			for _, model := range p.Models {
+				previouslyEnabled[model.ID] = model.On
 			}
 			for _, address := range []string{p.Chat, p.Responses, p.Anthropic} {
 				if _, err := acuBase(address); err == nil {
@@ -132,9 +139,7 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 			k.mu.Lock()
 			executable := k.exe
 			k.mu.Unlock()
-			if err := runCatalogCLI(ctx, executable, []string{"provider", "set", input.Provider, "socket=off"}); err != nil {
-				return errors.New("无法设置 ACU 流式连接，请重试")
-			}
+			transportPending = executable == "" || runCatalogCLI(ctx, executable, []string{"provider", "set", input.Provider, "socket=off"}) != nil
 		}
 		var refreshed struct {
 			Provider syncProvider `json:"provider"`
@@ -143,7 +148,7 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if setTransport && (refreshed.Provider.Socket == nil || *refreshed.Provider.Socket != "off") {
-			return errors.New("ACU 流式连接未通过核验，请重试")
+			transportPending = true
 		}
 		wanted := map[string]bool{}
 		for _, id := range input.Models {
@@ -167,8 +172,12 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 					matches = true
 				}
 			}
-			if !m.On && matches && m.ID != "" && !strings.ContainsAny(m.ID, "\r\n, ") {
-				args = append(args, "+"+m.ID)
+			if matches && m.ID != "" && !strings.ContainsAny(m.ID, "\r\n, ") {
+				if !m.On {
+					args = append(args, "+"+m.ID)
+				} else if !previouslyEnabled[m.ID] {
+					added = append(added, m.ID)
+				}
 			}
 		}
 		if len(args) == 3 {
@@ -180,9 +189,8 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 		if executable == "" {
 			return errors.New("无法找到配套内核")
 		}
-		if err := runCatalogCLI(ctx, executable, args); err != nil {
-			return errors.New("常用模型同步未完成，请重试")
-		}
+		// Reconcile the native result even if its CLI failed after writing.
+		_ = runCatalogCLI(ctx, executable, args)
 		var verified struct {
 			Providers []syncProvider `json:"providers"`
 		}
@@ -201,8 +209,10 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if !found {
-				return errors.New("常用模型尚未启用，请重试配置")
+				pending = append(pending, id)
+				continue
 			}
+			added = append(added, id)
 		}
 		return nil
 	}(host.kernel)
@@ -210,11 +220,8 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 		host.json(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := host.ensureACUContext(ctx, input.Provider); err != nil {
-		host.json(w, 409, map[string]string{"error": err.Error()})
-		return
-	}
-	host.json(w, 200, map[string]bool{"ok": true})
+	contextPending := host.ensureACUContext(ctx, input.Provider) != nil
+	host.json(w, 200, map[string]any{"ok": true, "added": added, "pending": pending, "contextPending": contextPending, "transportPending": transportPending})
 }
 
 func (host *server) syncAgentModels(w http.ResponseWriter, r *http.Request) {

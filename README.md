@@ -4,29 +4,27 @@ Retains 0.1.89's sequential TapNow setup, automatic address/directory copying, n
 
 TapNow uses collapsed Other Agents / Install Other Agents, verified ZIP download/extraction, automatic ACU configuration over Chrome Native Messaging, and receipt-confirmed setup. Chrome Web Store is not required. First unpacked loading and update reload require Chrome user confirmation. See [TAPNOW.md](TAPNOW.md) for verification boundaries.
 
-# ACU Runtime 0.1.58
+# ACU Runtime
 
 Wails 原生应用 + 独立内核服务，不需要浏览器。关闭窗口驻留托盘，再次启动唤醒同一实例。
 
 ## 安装与使用
 
-Windows 安全配置：接入、断开及修改 Codex 模型时，Runtime 暂停自己管理的空闲内核，完成配置、登录身份与模型验证后再恢复；失败或取消自动还原。不自动关闭或启动 ChatGPT，保存工作后手动重开使配置生效。旧版、未知或自定义独立内核尚未迁移时阻止配置。
-
-一键配置按应用接入，再同步推荐目录和工具；macOS 不要求先退出 ChatGPT / Codex。已运行的客户端可能在下次打开时才读取新的模型列表。
+一键配置、换模型和断开调用 Magpie 原生接口。先完成各应用的接入，再补充推荐模型和工具，单项失败不撤销已完成的接入。已运行的客户端可能在下次打开时才读取新的模型列表。
 
 从 [GitHub Releases](https://github.com/jerry0012009/acu-runtime/releases/latest) 下载对应平台安装包。完整安装说明见 [RELEASE-NOTES.md](RELEASE-NOTES.md)。
 
 | 平台 | 安装包 | 安装 |
 | --- | --- | --- |
-| Windows 10/11 x64 | `ACU-Runtime-0.1.58-windows-amd64-Setup.exe` | 双击安装到当前用户目录，开始菜单打开；无需管理员权限 |
-| macOS 12+ Apple Silicon | `ACU-Runtime-0.1.58-macos-arm64.dmg` | 将 ACU Runtime 拖入 Applications |
-| macOS 12+ Intel | `ACU-Runtime-0.1.58-macos-amd64.dmg` | 将 ACU Runtime 拖入 Applications |
+| Windows 10/11 x64 | `ACU-Runtime-<版本>-windows-amd64-Setup.exe` | 双击安装到当前用户目录，开始菜单打开；无需管理员权限 |
+| macOS 12+ Apple Silicon | `ACU-Runtime-<版本>-macos-arm64.dmg` | 将 ACU Runtime 拖入 Applications |
+| macOS 12+ Intel | `ACU-Runtime-<版本>-macos-amd64.dmg` | 将 ACU Runtime 拖入 Applications |
 
 Windows 依赖 Microsoft Edge WebView2 Runtime。macOS 同时提供 `.app.zip`。应用尚无 Windows 代码签名及 Apple Developer ID 公证；首次打开的系统提示及处理方式见安装说明。macOS 使用 ad-hoc 签名。Windows ARM64 暂未提供安装包。
 
-安装包自带固定官方摘要的 Magpie `v0.1.4350` CLI 内核，优先使用随包内核。Runtime 更新同时更换配套内核，安装器自动注入同次构建清单并实际自检。Windows 默认目录的独立旧内核只在确认路径、进程与空闲状态后迁移；自定义目录保留并提示处理。配置与账户不随更新重写。macOS 若仍运行旧独立 Magpie，请通过其自身更新或保存工作并退出后，再重新连接 Runtime。
+安装包自带固定官方摘要的 Magpie CLI。已有独立 Magpie 在运行时，Runtime 优先复用，无需先升级。较旧的独立 Magpie 如果允许自动更新且提供原生管理接口，Runtime 委托它检查并等空闲安装；否则可继续使用现有版本，并通过 Magpie 设置更新。Runtime 不替换或终止独立 Magpie。
 
-老用户可以在“设置 → 应用更新”一键检查并更新。Runtime 从 ACU Runtime 正式版读取发布信息；下载与安装包的 SHA-256 相符才继续。确认后安装器等待当前进程退出，一起更新 Runtime 与它管理的备用内核，再自动重启。失败时保留或恢复旧程序和内核；Key、Agent 与本地配置保留。安装器只更新 Runtime 自己的文件；默认目录独立旧内核的迁移在启动阶段执行，新版独立内核文件不降级；连接前调用 Magpie 原生命令关闭自动检查、自动下载和自动重启更新，用户仍可在 Magpie 中手动升级。每个 Runtime 发行版固定经过检查的备用内核版本，详细验证范围见 [COMPATIBILITY.md](COMPATIBILITY.md)。
+老用户可以在“设置 → 应用更新”一键检查并更新。Runtime 从 ACU Runtime 正式版读取发布信息；下载与安装包的 SHA-256 相符才继续。确认后安装器等待当前进程退出，一起更新 Runtime 与它管理的备用内核，再自动重启。失败时保留或恢复旧程序和内核；Key、Agent 与本地配置保留。每个 Runtime 发行版固定经过检查的备用内核版本，详细验证范围见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 打开后自动连接，无需找路径、选择管理端口或确认启动。优先通过 Magpie 的本机浏览器访问记录连接已运行的管理服务；服务未开启或不可用时，才启动必要的 web 控制进程。Magpie 原生逻辑复用已有推理网关，控制进程不等于第二套推理网关；没有网关运行时才接管。失败才显示原因及“重试”。从托盘退出只停止本次启动的管理进程，不停止复用的外部服务或原有 Magpie。
 

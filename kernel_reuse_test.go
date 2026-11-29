@@ -84,14 +84,14 @@ func TestExistingManagementIsAuthenticatedAndNeverOwned(t *testing.T) {
 	}
 }
 
-func TestStartReusesCompatibleMagpieWithoutApplyingRuntimeSettings(t *testing.T) {
+func TestStartReusesOldMagpieWithoutApplyingRuntimeSettings(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
 			if r.URL.Query().Get("k") == "local-secret" {
 				return
 			}
-			json.NewEncoder(w).Encode(servingKernel{Name: "magpie", Version: kernelVersion, PID: 1})
+			json.NewEncoder(w).Encode(servingKernel{Name: "magpie", Version: "0.1.4200", PID: 1})
 		case "/api/state":
 			fmt.Fprint(w, `{"agents":[]}`)
 		default:
@@ -122,7 +122,7 @@ func TestStartReusesCompatibleMagpieWithoutApplyingRuntimeSettings(t *testing.T)
 	if err := kernel.start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if !kernel.reusedGateway || kernel.process != nil || kernel.endpoint == nil || "http://"+kernel.endpoint.Host != remote.URL {
+	if kernel.process != nil || kernel.endpoint == nil || "http://"+kernel.endpoint.Host != remote.URL {
 		t.Fatal("Runtime did not attach to the existing Magpie management endpoint")
 	}
 	got, err := os.ReadFile(settingsFile)
