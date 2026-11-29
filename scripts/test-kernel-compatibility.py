@@ -55,12 +55,12 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
         env[name] = str(root / name)
         Path(env[name]).mkdir()
     (Path(env["CODEX_HOME"]) / "config.toml").write_text(
-        '[mcp_servers.mine]\ncommand = "existing-fixture-mcp"\nargs = []\n')
+        'model = "gpt-6.1-sol"\n[mcp_servers.mine]\ncommand = "existing-fixture-mcp"\nargs = []\n')
     (Path(env["HERMES_HOME"]) / "config.yaml").write_text(
         'model:\n  default: fixture\nmcp_servers:\n  mine:\n    command: existing-fixture-mcp\n')
     (Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json").write_text('{}')
     # Inert vendor-install markers: a clean runner has no actual Agent CLIs.
-    # New kernels correctly mark config-only leftovers as uninstalled. This
+    # New kernels ignore MCP-only leftovers and check for installed agents. This
     # test exercises config APIs, not Agent execution or CLI installation.
     (Path(env["HOME"]) / ".codex/packages/standalone").mkdir(parents=True)
     (Path(env["HERMES_HOME"]) / "hermes-agent").mkdir()
