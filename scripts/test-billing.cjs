@@ -186,12 +186,12 @@ async function main() {
     prices.push(
       { model_name: 'deepseek-v4-flash', payable: { output_cny_per_million: 1 }, supported_endpoint_types: ['openai'] },
       { model_name: 'qwen3.8-max', payable: { output_cny_per_million: 2 }, supported_endpoint_types: ['openai'] },
-      { model_name: 'gpt-image-2', media_pricing: { unit: 'image', output_cny: 0.05 } },
+      { model_name: 'gpt-image-2', media_pricing: { unit: 'image', output_cny: 0.05, official_reference: { unit: 'image', output_usd: 0.05268, fx_cny_per_usd: 7.2912 / 1.0957, basis: 'image_medium_1k', model: 'GPT Image 2', estimated: true, source_url: 'https://developers.openai.com/api/docs/guides/image-generation#calculating-costs', fx_date: '2026-11-27', observed_at: '2026-11-29' } } },
       { model_name: 'gemini-3-pro-image', media_pricing: { unit: 'million_image_tokens', output_cny: 18, input_cny_per_million: 0.3, text_output_cny_per_million: 1.8 } },
       { model_name: 'gpt-6-sol', payable: { output_cny_per_million: 4 }, supported_endpoint_types: ['openai-response'] },
       { model_name: 'claude-sonnet-5', payable: { output_cny_per_million: 5 }, supported_endpoint_types: ['anthropic'] },
       { model_name: 'gemini-4-argon', payable: { output_cny_per_million: 6 }, supported_endpoint_types: ['gemini'] },
-      { model_name: 'grok-imagine-video', media_pricing: { unit: 'second', output_cny: 0.0125 } }
+      { model_name: 'grok-imagine-video', media_pricing: { unit: 'second', output_cny: 0.0125, official_reference: { unit: 'second', output_usd: 0.05, fx_cny_per_usd: 7.2912 / 1.0957, basis: 'video_480p', model: 'Grok Imagine Video', source_url: 'https://docs.x.ai/developers/models/grok-imagine-video' } } }
     );
     await page.getByRole('button', { name: '刷新价格', exact: true }).click();
     await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
@@ -206,15 +206,21 @@ async function main() {
     const imageRow = page.getByRole('row').filter({ hasText: 'gpt-image-2' });
     assert.match(await imageRow.locator('[data-price="output"]').innerText(), /¥0\.05\s+\/ 张/);
     assert.equal(await imageRow.locator('[data-price="input"]').innerText(), '—');
-    assert.equal(await imageRow.locator('.billing-price-multiplier').innerText(), '—');
+    assert.equal(await imageRow.locator('.billing-price-multiplier > span').innerText(), '≈0.143×');
+    await imageRow.locator('.billing-price-reference summary').click();
+    assert(await imageRow.getByText(/1024 × 1024 · Medium/).isVisible());
+    assert(await imageRow.getByRole('link', { name: '查看官方计算器' }).isVisible());
+    await imageRow.locator('.billing-price-reference summary').click();
     const geminiImage = page.getByRole('row').filter({ hasText: 'gemini-3-pro-image' });
     assert.match(await geminiImage.locator('[data-price="output"]').innerText(), /¥18\s+\/ 百万图片输出 tokens\s+¥1\.8 \/ 百万文本输出 tokens/);
     assert.match(await geminiImage.locator('[data-price="input"]').innerText(), /¥0\.3\s+\/ 百万输入 tokens/);
+    assert.equal(await geminiImage.locator('.billing-price-multiplier').innerText(), '—');
     await page.locator('[data-clear-price-filters]').click();
     await page.locator('[data-price-filter="video"]').click();
     await page.locator('[data-price-filter="grok"]').click();
     assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['grok-imagine-video']);
     assert.match(await page.locator('#billing-price-rows [data-price="output"]').innerText(), /¥0\.0125\s+\/ 秒（基础价）/);
+    assert.equal(await page.locator('#billing-price-rows .billing-price-multiplier > span').innerText(), '0.038×');
     await page.locator('[data-clear-price-filters]').click();
     await page.locator('[data-price-filter="claude"]').click();
     await page.locator('[data-price-filter="gemini"]').click();

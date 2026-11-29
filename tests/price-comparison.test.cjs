@@ -32,6 +32,18 @@ test('missing public references and invalid values never fall back to profile mu
   assert.equal(globalThis.acuPriceComparison({ payable: { model_multiplier: '0.1' } }).standard, undefined);
 });
 
+test('media multiplier divides the payable CNY by the same-unit official USD rate converted at reference FX', () => {
+  const ref = { unit: 'second', basis: 'video_480p', model: 'Grok Imagine Video', output_usd: 0.05, fx_cny_per_usd: 7.2912 / 1.0957 };
+  const rate = { unit: 'second', output_cny: 0.0125, official_reference: ref };
+  const compare = globalThis.acuMediaPriceComparison;
+  assert.equal(globalThis.acuFormatPriceMultiplier(compare(rate).multiplier), '0.038×');
+  assert.equal(compare({ ...rate, output_cny: 0 }).multiplier, 0);
+  for (const invalid of [{ unit: 'image' }, { basis: 'standard_image' }, { output_usd: 0 }, { fx_cny_per_usd: Infinity }, { model: '' }]) {
+    assert.equal(compare({ ...rate, official_reference: { ...ref, ...invalid } }), undefined);
+  }
+  assert.equal(compare({ ...rate, official_reference: undefined }), undefined);
+});
+
 test('Opus 5.5 shows the canonical price once and is searchable by either spelling', () => {
   const canonical = { model_name: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', payable: { output_cny_per_million: 9.436 } };
   const alias = { model_name: 'claude-opus-5.5', payable: { output_cny_per_million: 22.5 } };
