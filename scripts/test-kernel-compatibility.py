@@ -142,14 +142,17 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
             request(origin + "/api/agents/rescan", {})
             ids = ["codex", "claude", "hermes", "workbuddy"]
             agents = {a["id"]: a for a in request(origin + "/api/state")["agents"]}
+            processes.append(subprocess.Popen([runtime, "--web", "--listen", rt.split("//")[1], "--kernel-url", origin],
+                env=env, stdout=log, stderr=log, **flags))
+            token = re.search(r'name="acu-token" content="([^"]+)"', wait(rt))[1]
             for name in ids:
                 assert name in agents and not agents[name].get("cliMissing"), name
                 print("Configuring", name, flush=True)
-                request(origin + "/api/agents/connect/" + name, {})
-                if name != "workbuddy":
-                    field = next(f for f in agents[name]["fields"] if f["key"] == "model")
-                    option = next(o for o in field["options"] if o.get("ref") == "acu-runtime/acu-auto")
-                    request(origin + "/api/set", {"agent": name, "field": "model", "value": option["value"]})
+                result = request(rt + "/runtime/agents/configure", {
+                    "agent": name, "provider": "acu-runtime", "model": "acu-auto"}, token)
+                assert next(a for a in result["agents"] if a["id"] == name)["wired"], name
+            wb_models = (Path(env["WORKBUDDY_CONFIG_DIR"]) / "models.json").read_text(encoding="utf-8")
+            assert "acu-auto" in wb_models and "magpie" in wb_models
             # Fresh user: Magpie chooses its API provider without manufacturing
             # a ChatGPT login. This is the same kernel path Runtime delegates.
             codex_config = (Path(env["CODEX_HOME"]) / "config.toml").read_text()
@@ -158,10 +161,6 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
             assert not (Path(env["CODEX_HOME"]) / "auth.json").exists()
             # Explicit Magpie API choice is available and uses its native API.
             request(origin + "/api/set", {"agent": "codex", "field": "login", "value": "api"})
-            processes.append(subprocess.Popen([runtime, "--web", "--listen", rt.split("//")[1], "--kernel-url", origin],
-                env=env, stdout=log, stderr=log, **flags))
-            html = wait(rt)
-            token = re.search(r'name="acu-token" content="([^"]+)"', html)[1]
             status = request(rt + "/runtime/status")
             assert status["ready"] and len([a for a in status["agents"] if a["connected"]]) == 4
             old_image = "acu-runtime/gpt-image-2.5-sunburst-2026-09-08"

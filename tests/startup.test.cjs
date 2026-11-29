@@ -632,7 +632,7 @@ test('confirmed setup keeps progress across tray navigation and leaves a retryab
   let release;
   const waiting = new Promise(resolve => { release = resolve; });
   const instance = await setup(state, async route => {
-    if (route !== '/runtime/models/prepare') return;
+    if (route !== '/runtime/agents/configure') return;
     await waiting;
     return { ok: false, status: 409, body: { error: '本机网关仍有请求或工具在运行；未更改 Codex 配置' } };
   });
@@ -651,7 +651,24 @@ test('confirmed setup keeps progress across tray navigation and leaves a retryab
   release(); await run;
   assert(instance.elements.app.innerHTML.includes('未更改 Codex 配置'));
   assert(instance.elements.app.innerHTML.includes('重试未完成应用'));
-  assert(!instance.calls.some(c => c.route === '/runtime/agents/configure'));
+  assert(!instance.calls.some(c => c.route === '/runtime/models/prepare'));
+});
+
+for (const platform of ['darwin','windows']) test(`${platform}: native setup precedes optional catalog and survives its failure`, async () => {
+  const agents = [codex(), {id:'workbuddy',name:'WorkBuddy',detected:true}];
+  const instance = await setup({ready:true, desktop:true, platform, agents}, (route, options) => {
+    if (route === '/runtime/agents/configure') return {body:{agents:[{id:JSON.parse(options.body).agent,wired:true}]}};
+    if (route === '/runtime/models/prepare') return {ok:false,status:409,body:{error:'目录暂不可用'}};
+    if (route === '/kernel/api/agent-models/codex') return {ok:false,status:503,body:{error:'无法读取模型列表'}};
+    if (route === '/runtime/capabilities/prepare') return {body:{id:1,phase:'complete',message:'工具已就绪'}};
+  });
+  await instance.run('applyAgents()');
+  await instance.run('confirmSetup()');
+  const order = instance.calls.filter(c => c.method === 'POST').map(c => c.route);
+  assert.deepEqual(order.slice(0,3), ['/runtime/agents/configure','/runtime/agents/configure','/runtime/models/prepare']);
+  for (const {id} of agents) assert.equal(instance.run(`ui.results.find(r=>r.id==="${id}").ok`),true);
+  assert.equal(instance.run('ui.results.find(r=>r.id==="推荐模型").ok'),false);
+  assert(order.includes('/runtime/capabilities/prepare'));
 });
 
 test('background polling does not recreate the page when state is unchanged', async () => {
