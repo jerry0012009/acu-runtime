@@ -79,6 +79,7 @@ type kernelState struct {
 	stream         *http.Client
 	process        *exec.Cmd
 	enforceVersion bool
+	reusedGateway  bool
 	starting       bool
 	routePhase     string
 	lastErr        string
@@ -207,6 +208,7 @@ func newKernel(endpoint string) (*kernelState, error) {
 			return nil, errors.New("kernel URL must be a loopback HTTP origin")
 		}
 		state.endpoint, state.key = parsed, os.Getenv("ACU_KERNEL_KEY")
+		state.reusedGateway = true
 	}
 	return state, nil
 }
@@ -332,6 +334,9 @@ func (kernel *kernelState) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	kernel.mu.Lock()
+	kernel.reusedGateway = reuseGateway
+	kernel.mu.Unlock()
 	if !reuseGateway {
 		policy, cancelPolicy := context.WithTimeout(ctx, 20*time.Second)
 		err = pauseKernelUpdates(policy, executable)

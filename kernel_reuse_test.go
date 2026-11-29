@@ -122,7 +122,7 @@ func TestStartReusesCompatibleMagpieWithoutApplyingRuntimeSettings(t *testing.T)
 	if err := kernel.start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if kernel.process != nil || kernel.endpoint == nil || "http://"+kernel.endpoint.Host != remote.URL {
+	if !kernel.reusedGateway || kernel.process != nil || kernel.endpoint == nil || "http://"+kernel.endpoint.Host != remote.URL {
 		t.Fatal("Runtime did not attach to the existing Magpie management endpoint")
 	}
 	got, err := os.ReadFile(settingsFile)

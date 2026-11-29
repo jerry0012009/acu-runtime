@@ -71,7 +71,7 @@ func nativeCatalogManagement(ctx context.Context, executable string, action func
 }
 
 func (host *server) catalogMutation(ctx context.Context, action func(*kernelState) error) error {
-	if !host.desktop || runtime.GOOS != "windows" {
+	if !host.useQuietSetup() {
 		return action(host.kernel)
 	}
 	_, err := host.kernel.changeCodexQuietlyWith(ctx, nil, false, func(executable string) error {
@@ -114,9 +114,6 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 	input.Models = slices.DeleteFunc(input.Models, func(id string) bool {
 		return slices.Contains(input.ExcludedModels, id)
 	})
-	if host.desktop && runtime.GOOS == "darwin" && !host.allowCodexDesktopChange(w) {
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
 	if host.desktop && runtime.GOOS == "windows" {
@@ -131,10 +128,6 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 		}
 		if !valid {
 			host.json(w, http.StatusBadRequest, map[string]string{"error": "所选 ACU Key 不可用，未更改配置"})
-			return
-		}
-		if err := host.prepareCodexSetupRoute(ctx, input.Provider, input.Models); err != nil {
-			host.json(w, http.StatusConflict, map[string]string{"error": "一键配置自动修复未完成：" + err.Error()})
 			return
 		}
 	}
@@ -240,6 +233,10 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
+		host.json(w, 409, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := host.ensureACUContext(ctx, input.Provider); err != nil {
 		host.json(w, 409, map[string]string{"error": err.Error()})
 		return
 	}

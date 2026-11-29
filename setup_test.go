@@ -92,9 +92,13 @@ func TestAgentSetupRejectsInvalidSelectionBeforeWrites(t *testing.T) {
 }
 
 func TestAgentSetupUsesExactNativeModelAndPreservesOtherSettings(t *testing.T) {
+	testNativeDesktopSetup(t)
+}
+
+func testNativeDesktopSetup(t *testing.T) {
 	for _, current := range []struct {
-		name, agent                                             string
-		wired, auxiliary, unsupported, failed, ignored, revoked bool
+		name, agent                                    string
+		wired, auxiliary, unsupported, failed, ignored bool
 	}{
 		{name: "main", agent: "codex"},
 		{name: "auxiliary", agent: "claude", auxiliary: true},
@@ -104,7 +108,6 @@ func TestAgentSetupUsesExactNativeModelAndPreservesOtherSettings(t *testing.T) {
 		{name: "unsupported-model", agent: "hermes", unsupported: true},
 		{name: "partial-failure", agent: "codex", failed: true},
 		{name: "ignored-model-write", agent: "codex", ignored: true},
-		{name: "revoked-key", agent: "codex", revoked: true},
 	} {
 		t.Run(current.name, func(t *testing.T) {
 			wired := current.wired
@@ -124,10 +127,8 @@ func TestAgentSetupUsesExactNativeModelAndPreservesOtherSettings(t *testing.T) {
 					io.WriteString(response, `{"key":"fixture-secret"}`)
 					return
 				case "/api/provider/models":
-					if current.revoked {
-						response.WriteHeader(401)
-					}
-					io.WriteString(response, `{}`)
+					t.Error("basic setup must not depend on refreshing a remote catalog")
+					response.WriteHeader(503)
 					return
 				case "/api/agents/connect/" + current.agent:
 					connects++
@@ -159,13 +160,13 @@ func TestAgentSetupUsesExactNativeModelAndPreservesOtherSettings(t *testing.T) {
 				}
 				json.NewEncoder(response).Encode(map[string]any{"agents": []setupAgent{{ID: current.agent, Wired: wired, Fields: fields}}})
 			}))
+			host.desktop = true
+			host.kernel.reusedGateway = true
+			host.kernelProbe = func() (string, error) { return kernelVersion, nil }
 			host.cloudTransport = modelProbe(t, 200)
-			if current.revoked {
-				host.cloudTransport = modelProbe(t, 401)
-			}
 			body, _ := json.Marshal(map[string]any{"agent": current.agent, "provider": "acu-runtime", "model": "acu-auto", "auxiliary": current.auxiliary})
 			response := setupRequest(host, string(body))
-			if current.unsupported || current.revoked {
+			if current.unsupported {
 				if response.Code != 400 || len(writes) != 0 || connects != 0 {
 					t.Fatalf("preflight failure changed Agent: %s, writes %v", response.Body, writes)
 				}

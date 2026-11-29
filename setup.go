@@ -51,6 +51,17 @@ func (a setupAgent) needsRepair() bool {
 	return a.Drift != nil && a.Drift.Kind != "" && a.Drift.Kind != "bypassed"
 }
 
+// A compatible gateway already running at startup belongs to Magpie. Use
+// its native API; only the Windows gateway we started can be paused safely.
+func (host *server) useQuietSetup() bool {
+	if !host.desktop || runtime.GOOS != "windows" {
+		return false
+	}
+	host.kernel.mu.Lock()
+	defer host.kernel.mu.Unlock()
+	return !host.kernel.reusedGateway
+}
+
 func (host *server) repairPreservedCodex(ctx context.Context, fallback ...codexFieldChange) (map[string]json.RawMessage, error) {
 	before, err := host.kernel.readState(ctx)
 	if err != nil {
@@ -113,7 +124,7 @@ func (host *server) repairPreservedCodex(ctx context.Context, fallback ...codexF
 		}
 		return verifyCodexRouteState(result, changes, false)
 	}
-	if host.desktop && runtime.GOOS == "windows" {
+	if host.useQuietSetup() {
 		return host.kernel.changeCodexQuietlyWith(ctx, changes, false, func(executable string) error {
 			return nativeCatalogManagement(ctx, executable, repair)
 		})
@@ -164,44 +175,6 @@ func pickACU(fields []setupField, field, provider, model string) string {
 	return ""
 }
 
-func (host *server) prepareCodexSetupRoute(ctx context.Context, provider string, models []string) error {
-	state, err := host.kernel.readState(ctx)
-	if err != nil {
-		return err
-	}
-	var agents []setupAgent
-	if json.Unmarshal(state["agents"], &agents) != nil {
-		return errors.New("无法读取 Codex 自动配置状态")
-	}
-	for _, agent := range agents {
-		if agent.ID != "codex" || !agent.Wired || !agent.needsRepair() {
-			continue
-		}
-		model := ""
-		for _, candidate := range models {
-			if model = pickACU(agent.Fields, "model", provider, candidate); model != "" {
-				break
-			}
-		}
-		for _, field := range agent.Fields {
-			if field.Key != "model" {
-				continue
-			}
-			for _, option := range field.Options {
-				if option.Value == field.Value && strings.HasPrefix(option.Ref, provider+"/") {
-					model = field.Value
-				}
-			}
-		}
-		if model == "" {
-			return errors.New("当前 Key 未提供可用于 Codex 自动配置的模型")
-		}
-		_, err := host.repairPreservedCodex(ctx, codexFieldChange{"model", model})
-		return err
-	}
-	return nil
-}
-
 func (host *server) configureAgent(response http.ResponseWriter, request *http.Request) {
 	var input struct {
 		Agent      string            `json:"agent"`
@@ -227,7 +200,7 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), 120*time.Second)
 	defer cancel()
-	if input.Agent == "codex" && !host.allowCodexDesktopChange(response) {
+	if input.Agent == "codex" && runtime.GOOS == "windows" && !host.allowCodexDesktopChange(response) {
 		return
 	}
 	available := false
@@ -245,10 +218,6 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	}
 	if !available {
 		host.json(response, 400, map[string]string{"error": "所选 Key 或模型已删除、停用，请重新选择"})
-		return
-	}
-	if err := host.checkProvider(ctx, input.Provider); err != nil {
-		host.json(response, 400, map[string]string{"error": err.Error()})
 		return
 	}
 	state, err := host.kernel.readState(ctx)
@@ -270,10 +239,6 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	migrations, migrationErr := setupMigrations(target.Fields, input.Provider, input.Migrations, availableModels)
 	if migrationErr != nil {
 		host.json(response, 400, map[string]string{"error": migrationErr.Error()})
-		return
-	}
-	if err := host.prepareAgentComponents([]string{input.Agent}); err != nil {
-		host.json(response, 400, map[string]string{"error": "PDF 组件路径同步失败：" + err.Error()})
 		return
 	}
 	if input.Agent == "codex" && input.Preserve && target.Wired && target.needsRepair() {
@@ -301,7 +266,7 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		host.json(response, http.StatusOK, result)
 		return
 	}
-	if input.Preserve && target.Wired && target.Drift == nil && host.desktop && runtime.GOOS == "windows" && input.Agent == "codex" {
+	if input.Preserve && target.Wired && target.Drift == nil && host.useQuietSetup() && input.Agent == "codex" {
 		for _, field := range target.Fields {
 			if field.Key != "model" {
 				continue
@@ -316,10 +281,6 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		}
 	}
 	if input.Preserve && target.Wired && len(migrations) == 0 {
-		if err := host.ensureACUContext(ctx, input.Provider); err != nil {
-			host.json(response, 400, map[string]string{"error": err.Error()})
-			return
-		}
 		host.json(response, 200, state)
 		return
 	}
@@ -335,12 +296,8 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		host.json(response, 400, map[string]string{"error": "此 Agent 暂不支持所选 ACU 模型，请更换模型"})
 		return
 	}
-	if err := host.ensureACUContext(ctx, input.Provider); err != nil {
-		host.json(response, 400, map[string]string{"error": err.Error()})
-		return
-	}
 	var result map[string]json.RawMessage
-	if host.desktop && runtime.GOOS == "windows" && input.Agent == "codex" {
+	if host.useQuietSetup() && input.Agent == "codex" {
 		fields := []string{"model"}
 		if input.Auxiliary {
 			fields = append(fields, "small", "opus", "sonnet", "haiku", "fable", "subagent", "subagent_model")

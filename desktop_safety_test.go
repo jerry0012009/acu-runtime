@@ -64,6 +64,9 @@ func TestDesktopGuardAllowsCompatibleAndBlocksOldOrUnknownKernel(t *testing.T) {
 }
 
 func TestRecommendationBlocksBeforeCloudOrKernel(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows Codex compatibility guard")
+	}
 	host, _ := testServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("blocked recommendation reached kernel") }))
 	host.desktop = true
 	host.kernelProbe = func() (string, error) { return "0.1.3359", nil }
