@@ -3,17 +3,83 @@ package main
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestMacUpdateStartupWithIndependentOlderKernel(t *testing.T) {
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"name":"magpie","version":"0.1.1","pid":42}`)
+	}))
+	defer gateway.Close()
+	t.Setenv("MAGPIE_ADDR", gateway.Listener.Addr().String())
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/runtime/status" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"pid":123,"desktop":true,"ready":true,"version":"0.1.151","update":{"kernel":"v0.1.5066"}}`)
+	}))
+	defer control.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := waitUpdatedMac(ctx, control.Listener.Addr().String(), 123, "0.1.151", "v0.1.5066"); err != nil {
+		t.Fatal(err)
+	}
+	wrongPID, stop := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer stop()
+	if err := waitUpdatedMac(wrongPID, control.Listener.Addr().String(), 124, "0.1.151", "v0.1.5066"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("accepted an unrelated Runtime process: %v", err)
+	}
+}
+
+func TestMacUpdateProxyRespectsSettings(t *testing.T) {
+	for _, tt := range []struct {
+		host, address string
+		enabled, want bool
+	}{
+		{"api.github.com", "http://127.0.0.1:7890", true, true},
+		{"cdn.gh-proxy.com", "socks5://127.0.0.1:7891", true, true},
+		{"release-assets.githubusercontent.com", "http://127.0.0.1:7890", true, false},
+		{"localhost", "http://127.0.0.1:7890", true, false},
+		{"api.github.com", "http://127.0.0.1:7890", false, false},
+		{"api.github.com", "not-a-valid-proxy", true, false},
+	} {
+		if got := macUpdateProxy(tt.host, tt.address, []string{"*.githubusercontent.com"}, tt.enabled); (got != nil) != tt.want {
+			t.Errorf("host %s, proxy %s: got %v", tt.host, tt.address, got)
+		}
+	}
+}
+
+func TestMacManualInstallerDownloadsVerifiedDMGWithoutQuitting(t *testing.T) {
+	const payload = "verified disk image fixture"
+	server := &server{quitRequests: make(chan struct{}, 1)}
+	root := t.TempDir()
+	transport := &updateDownloadTransport{t: t, content: payload, corruptCDN: true}
+	release := &updateRelease{Version: "0.1.151", DMGURL: updateRepository + "/releases/download/v0.1.151/ACU-Runtime-0.1.151-macos-" + runtime.GOARCH + ".dmg", DMGSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))}
+	err := server.prepareMacInstaller(context.Background(), release, []string{filepath.Join(root, "unavailable"), root}, &http.Client{Transport: transport}, func(_ context.Context, path string) error {
+		if !strings.HasSuffix(path, ".dmg") || !verifyKernel(path, release.DMGSHA) {
+			t.Fatal("unverified installer handed to Finder")
+		}
+		return errors.New("fixture: no Finder session")
+	})
+	if err != nil || server.update.view.Phase != "manual" || !strings.Contains(server.update.view.Message, server.update.manualFile) || len(server.quitRequests) != 0 || len(transport.calls) != 2 {
+		t.Fatalf("manual fallback should preserve the running application: %v, %+v, %v", err, server.update.view, transport.calls)
+	}
+}
 
 func TestMacUpdateArchiveRejectsUnsafePathsAndLinks(t *testing.T) {
 	for _, name := range []string{"../escape", "/absolute", "Other.app/Contents/file", "ACU Runtime.app/../escape", "ACU Runtime.app/link"} {
@@ -56,7 +122,11 @@ func TestMacUpdateHelperProcess(t *testing.T) {
 				return nil, errors.New("fixture launch failure")
 			}
 		}
-		err := applyMacUpdateWith(path, launch, func(string) {})
+		err := applyMacUpdateWith(path, launch, func(string) {}, func(path string) {
+			if _, err := os.Stat(filepath.Join(path, "Contents/Info.plist")); err != nil {
+				t.Errorf("verified candidate not retained for Finder: %v", err)
+			}
+		})
 		if err != nil && os.Getenv("ACU_MAC_UPDATE_FAIL_START") != "1" {
 			t.Fatal(err)
 		}

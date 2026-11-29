@@ -1366,6 +1366,17 @@ test('desktop checks releases once at startup and never installs without confirm
  assert(!posts(instance).some(c=>c.route==='/runtime/update/install'));
 });
 
+test('Mac manual update keeps the downloaded installer actionable', async()=>{
+ const state={desktop:true,platform:'darwin',arch:'amd64',ready:true,agents:[codex()],update:{supported:true,phase:'manual',message:'安装包已下载'}};
+ const instance=await setup(state);
+ assert(instance.run('homeUpdates()').includes('data-action="open-runtime-installer"'));
+ assert(instance.run('settingsPage()').includes('打开安装包'));
+ assert(!posts(instance).some(c=>c.route==='/runtime/update/check'));
+ state.update={supported:true,phase:'error',message:'当前版本仍可使用'};
+ await instance.refresh();
+ assert(instance.run('settingsPage()').includes('/download/mac-intel'));
+});
+
 test('new release notifies once and remains available on homepage after dismissal', async()=>{
  const state={desktop:true,ready:true,agents:[codex()],update:{supported:true,phase:'available',release:{version:'0.1.99',notes:'fixture'}}};
  const instance=await setup(state);

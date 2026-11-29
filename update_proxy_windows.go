@@ -2,10 +2,11 @@ package main
 
 import (
 	"golang.org/x/sys/windows/registry"
+	"net/http"
 	"net/url"
 )
 
-func systemUpdateProxy(scheme string) *url.URL {
+func systemUpdateProxy(request *http.Request) *url.URL {
 	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, registry.QUERY_VALUE)
 	if err != nil {
 		return nil
@@ -19,5 +20,5 @@ func systemUpdateProxy(scheme string) *url.URL {
 	if err != nil {
 		return nil
 	}
-	return parseSystemProxy(value, scheme)
+	return parseSystemProxy(value, request.URL.Scheme)
 }

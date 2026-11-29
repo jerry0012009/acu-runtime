@@ -231,6 +231,29 @@ func TestCheckUpdateSelectsExactPlatformInstallerAndDigest(t *testing.T) {
 	}
 }
 
+func TestMacUpdateCanOfferVerifiedDMGWithoutZIP(t *testing.T) {
+	const prefix = "ACU-Runtime-0.1.151-macos-"
+	base := updateRepository + "/releases/download/v0.1.151/"
+	digest := strings.Repeat("a", 64)
+	for _, arch := range []string{"arm64", "amd64"} {
+		t.Run(arch, func(t *testing.T) {
+			name := prefix + arch + ".dmg"
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assets := []map[string]any{
+					{"name": prefix + arch + ".app.zip", "browser_download_url": base + prefix + arch + ".app.zip", "size": 10},
+					{"name": name, "browser_download_url": base + name, "digest": "sha256:" + digest, "size": 10},
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.1.151", "assets": assets})
+			}))
+			defer s.Close()
+			got, err := checkUpdate(context.Background(), s.Client(), s.URL, "0.1.150", "darwin", arch)
+			if err != nil || got == nil || got.URL != "" || got.DMGURL != base+name || got.DMGSHA != digest {
+				t.Fatalf("unexpected manual fallback: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestCheckUpdateRejectsUntrustedOrUnsupportedReleaseAssets(t *testing.T) {
 	for _, asset := range []map[string]any{
 		{"name": "ACU-Runtime-0.1.15-windows-amd64-Setup.exe", "browser_download_url": "https://attacker.invalid/update.exe", "digest": "sha256:" + strings.Repeat("a", 64), "size": 10},
