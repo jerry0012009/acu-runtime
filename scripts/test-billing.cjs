@@ -186,11 +186,12 @@ async function main() {
     prices.push(
       { model_name: 'deepseek-v4-flash', payable: { output_cny_per_million: 1 }, supported_endpoint_types: ['openai'] },
       { model_name: 'qwen3.8-max', payable: { output_cny_per_million: 2 }, supported_endpoint_types: ['openai'] },
-      { model_name: 'gpt-image-2', payable: { output_cny_per_million: 3 }, supported_endpoint_types: ['image-generation'] },
+      { model_name: 'gpt-image-2', media_pricing: { unit: 'image', output_cny: 0.05 } },
+      { model_name: 'gemini-3-pro-image', media_pricing: { unit: 'million_image_tokens', output_cny: 18, input_cny_per_million: 0.3, text_output_cny_per_million: 1.8 } },
       { model_name: 'gpt-6-sol', payable: { output_cny_per_million: 4 }, supported_endpoint_types: ['openai-response'] },
       { model_name: 'claude-sonnet-5', payable: { output_cny_per_million: 5 }, supported_endpoint_types: ['anthropic'] },
       { model_name: 'gemini-4-argon', payable: { output_cny_per_million: 6 }, supported_endpoint_types: ['gemini'] },
-      { model_name: 'grok-imagine-video', payable: { output_cny_per_million: 7 }, supported_endpoint_types: ['openai-video'] }
+      { model_name: 'grok-imagine-video', media_pricing: { unit: 'second', output_cny: 0.0125 } }
     );
     await page.getByRole('button', { name: '刷新价格', exact: true }).click();
     await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
@@ -198,18 +199,26 @@ async function main() {
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('[data-price-filter="open_source"]').getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['deepseek-v4-flash', 'qwen3.8-max']);
-    assert.equal(await page.locator('#billing-price-count').innerText(), '2 / 13 个模型');
+    assert.equal(await page.locator('#billing-price-count').innerText(), '2 / 14 个模型');
     await page.locator('[data-clear-price-filters]').click();
     await page.locator('[data-price-filter="image"]').click();
-    assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['gpt-image-2']);
+    assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['gemini-3-pro-image', 'gpt-image-2']);
+    const imageRow = page.getByRole('row').filter({ hasText: 'gpt-image-2' });
+    assert.match(await imageRow.locator('[data-price="output"]').innerText(), /¥0\.05\s+\/ 张/);
+    assert.equal(await imageRow.locator('[data-price="input"]').innerText(), '—');
+    assert.equal(await imageRow.locator('.billing-price-multiplier').innerText(), '—');
+    const geminiImage = page.getByRole('row').filter({ hasText: 'gemini-3-pro-image' });
+    assert.match(await geminiImage.locator('[data-price="output"]').innerText(), /¥18\s+\/ 百万图片输出 tokens\s+¥1\.8 \/ 百万文本输出 tokens/);
+    assert.match(await geminiImage.locator('[data-price="input"]').innerText(), /¥0\.3\s+\/ 百万输入 tokens/);
     await page.locator('[data-clear-price-filters]').click();
     await page.locator('[data-price-filter="video"]').click();
     await page.locator('[data-price-filter="grok"]').click();
     assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['grok-imagine-video']);
+    assert.match(await page.locator('#billing-price-rows [data-price="output"]').innerText(), /¥0\.0125\s+\/ 秒（基础价）/);
     await page.locator('[data-clear-price-filters]').click();
     await page.locator('[data-price-filter="claude"]').click();
     await page.locator('[data-price-filter="gemini"]').click();
-    assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['claude-sonnet-5', 'gemini-4-argon']);
+    assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['claude-sonnet-5', 'gemini-3-pro-image', 'gemini-4-argon']);
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 960 });
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `price filters fit ${width}`);
@@ -217,7 +226,7 @@ async function main() {
     }
     await page.setViewportSize({ width: 1280, height: 960 });
     await page.getByRole('searchbox').fill('gemini');
-    assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['gemini-4-argon']);
+    assert.deepEqual(await page.locator('#billing-price-rows tr td:first-child strong').allTextContents(), ['gemini-3-pro-image', 'gemini-4-argon']);
     await page.getByRole('searchbox').fill('');
     await page.locator('[data-clear-price-filters]').click();
     const benchmarkDetails = page.locator('.billing-benchmark').filter({hasText:'Fixture Sol (High)'});

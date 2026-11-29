@@ -219,6 +219,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       const value = model.payable?.output_cny_per_million;
       return value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
     };
+    const mediaUnits = { image: '/ 张', second: '/ 秒（基础价）', million_image_tokens: '/ 百万图片输出 tokens' };
     const capabilityScore = model => {
       const value = model.capability_benchmark?.score;
       return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
@@ -239,6 +240,8 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
     });
     return models.map(model => {
       const payable = model.payable || {};
+      const media = model.media_pricing;
+      const mediaUnit = Object.hasOwn(mediaUnits, media?.unit) ? mediaUnits[media.unit] : '';
       const tiers = payable.context_tiers;
       const dynamic = model.model_name === 'acu-auto';
       const comparison = globalThis.acuPriceComparison(model);
@@ -264,15 +267,18 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       const sourceLink = typeof source === 'string' && /^https:\/\/artificialanalysis\.ai\/models\/[a-z0-9-]+$/.test(source) ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">查看来源</a>` : '';
       const reference = score !== null ? `<details class="billing-benchmark"><summary>能力参考 · ${esc(scoreText(score))}</summary><p>${esc(benchmark.benchmark)}</p><ul>${(benchmark.variants || []).filter(item => typeof item.score === 'number' && Number.isFinite(item.score)).map(item => `<li><span>${esc(item.name)}</span><span>${esc(scoreText(item.score))}</span></li>`).join('')}</ul><p>排序取最高公开配置 · ${esc(benchmark.observed_at || '')} ${sourceLink}</p></details>` : state.sort === 'capability_desc' && !dynamic ? '<small>暂无同榜评分</small>' : '';
       const cells = [
-        ['output', '输出价格', outputPrice(model), 'outputPricePerMillion'],
-        ['input', '输入价格', payable.input_cny_per_million, 'inputPricePerMillion'],
+        ['output', '输出价格', mediaUnit ? media.output_cny : outputPrice(model), 'outputPricePerMillion'],
+        ['input', '输入价格', mediaUnit ? media.input_cny_per_million : payable.input_cny_per_million, 'inputPricePerMillion'],
         ['cached', '缓存命中', payable.cached_input_cny_per_million, 'cachedInputPricePerMillion'],
         ['write', '缓存写入', payable.cache_write_cny_per_million, 'cacheWritePricePerMillion'],
       ].map(([key, label, value, tierKey]) => {
         const valid = value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0;
         const longValue = tiers?.longContext?.[tierKey];
         const hasTier = Number(tiers?.thresholdTokens) > 0 && longValue != null && longValue !== '' && Number.isFinite(Number(longValue)) && Number(longValue) >= 0;
-        return `<td data-price="${key}" data-label="${label}"><span class="billing-price-value">${valid ? priceMoney(value) : '—'}</span>${hasTier ? `<small class="billing-price-long" aria-label="超过 ${Number(tiers.thresholdTokens).toLocaleString('zh-CN')} 输入 tokens">${priceMoney(longValue)}</small>` : ''}</td>`;
+        const unit = mediaUnit && valid ? (key === 'output' ? mediaUnit : key === 'input' ? '/ 百万输入 tokens' : '') : '';
+        const textOutput = key === 'output' && media?.unit === 'million_image_tokens' && Number.isFinite(media.text_output_cny_per_million) && media.text_output_cny_per_million >= 0
+          ? `<small>${priceMoney(media.text_output_cny_per_million)} / 百万文本输出 tokens</small>` : '';
+        return `<td data-price="${key}" data-label="${label}"><span class="billing-price-value">${valid ? priceMoney(value) : '—'}</span>${unit ? `<small>${unit}</small>` : ''}${textOutput}${hasTier ? `<small class="billing-price-long" aria-label="超过 ${Number(tiers.thresholdTokens).toLocaleString('zh-CN')} 输入 tokens">${priceMoney(longValue)}</small>` : ''}</td>`;
       }).join('');
       return `<tr><td class="billing-price-model"><strong>${esc(model.display_name || model.model_name)}</strong>${model.display_name && model.display_name !== model.model_name ? `<small>${esc(model.model_name)}</small>` : ''}${dynamic ? '<small>按实际选中模型计费</small>' : ''}${tiers?.thresholdTokens > 0 ? `<small class="billing-context-label">次行：&gt; ${Number(tiers.thresholdTokens).toLocaleString('zh-CN')} 输入 tokens</small>` : ''}<div class="billing-price-meta">${reference}${comparisonDetails}</div></td><td class="billing-price-multiplier" data-label="实付倍率"><span title="人民币实付价 ÷ 同档位公开参考价折合人民币；输入、输出折扣不同时分别列示">${multiplier !== undefined ? multiple(multiplier) : comparison.input !== undefined || comparison.output !== undefined ? `<small>输入 ${multiple(comparison.input)}<br>输出 ${multiple(comparison.output)}</small>` : '—'}</span></td>${cells}<td class="billing-price-probes" data-probe-model="${esc(model.model_name)}"></td></tr>`;
     }).join('');
@@ -291,7 +297,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
   function pricesPage() {
     const rows = priceRows();
     renderedPriceRows = rows;
-    return `<section class="billing-prices"><div class="billing-toolbar"><div><h2>模型价格</h2><p>人民币 / 百万 tokens · 实付单价</p></div><div class="billing-price-controls"><input type="search" id="billing-price-search" aria-label="搜索模型价格" placeholder="搜索模型名称" value="${esc(state.query)}"><label>排序 <select data-billing-sort><option value="name" ${state.sort === 'name' ? 'selected' : ''}>模型名称</option><option value="output_asc" ${state.sort === 'output_asc' ? 'selected' : ''}>输出价格从低到高</option><option value="output_desc" ${state.sort === 'output_desc' ? 'selected' : ''}>输出价格从高到低</option><option value="capability_desc" ${state.sort === 'capability_desc' ? 'selected' : ''}>模型能力从高到低</option></select></label>${button(state.pricesBusy ? '刷新中…' : '刷新价格', `data-billing-refresh="prices" ${state.pricesBusy ? 'disabled' : ''}`)}</div></div>
+    return `<section class="billing-prices"><div class="billing-toolbar"><div><h2>模型价格</h2><p>人民币 · 文本按百万 tokens，媒体按行内单位</p></div><div class="billing-price-controls"><input type="search" id="billing-price-search" aria-label="搜索模型价格" placeholder="搜索模型名称" value="${esc(state.query)}"><label>排序 <select data-billing-sort><option value="name" ${state.sort === 'name' ? 'selected' : ''}>模型名称</option><option value="output_asc" ${state.sort === 'output_asc' ? 'selected' : ''}>输出价格从低到高</option><option value="output_desc" ${state.sort === 'output_desc' ? 'selected' : ''}>输出价格从高到低</option><option value="capability_desc" ${state.sort === 'capability_desc' ? 'selected' : ''}>模型能力从高到低</option></select></label>${button(state.pricesBusy ? '刷新中…' : '刷新价格', `data-billing-refresh="prices" ${state.pricesBusy ? 'disabled' : ''}`)}</div></div>
       <div class="billing-price-filterbar">${priceFilterGroups.map(group => `<div class="billing-price-filtergroup"><span>${group.label}</span><div role="group" aria-label="${group.label === '类型' ? '模型类型' : '模型系列'}">${group.filters.map(priceFilterButton).join('')}</div></div>`).join('')}<div class="billing-price-filter-summary"><span id="billing-price-count">${filteredPriceModels().length} 个模型</span><button type="button" class="text-button" data-clear-price-filters ${state.filters.size ? '' : 'hidden'}>清除筛选</button></div></div>
       <div id="billing-price-status">${priceStatus()}</div>
       <div class="billing-table-scroll"><table class="billing-price-table" aria-label="模型价格"><thead><tr><th scope="col">模型</th><th scope="col">实付倍率</th><th scope="col">输出价格</th><th scope="col">输入价格</th><th scope="col">缓存命中</th><th scope="col">缓存写入</th><th scope="col" class="billing-price-probes" title="全池探针 · 6 小时 / 格 · 代表性 Profile 完整响应 P50">48h 探针</th></tr></thead><tbody id="billing-price-rows">${rows}</tbody></table></div><p class="billing-note" id="billing-price-empty" ${rows || !state.prices ? 'hidden' : ''}>没有匹配的模型价格。</p><p class="billing-note">实付倍率 = 人民币实付价 ÷ 公开参考价折合人民币（输入 / 输出），不是渠道成本倍率。无可靠对照时不显示倍率。<br>— 表示暂无报价或可比参考 · 价格更新于 <span id="billing-price-updated">${esc(date(state.prices?.updatedAt))}</span></p></section>`;
