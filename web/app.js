@@ -223,10 +223,15 @@ function recommendedModels(choice) {
     .filter(model => !manualOnlyACUModels.includes(model));
 }
 
+function setupModels(choice, accepts = () => true) {
+  const preferred = recommendedModels(choice).filter(accepts);
+  return preferred.length ? preferred : (choice?.models || []).filter(accepts);
+}
+
 function agentRecommendation(agent, choice, selectedModel, settings) {
   const options = agent?.modelOptions || [];
   const nativeModels = [...new Set(options.filter(option => !option.ref && option.value).map(option => option.label || option.value))];
-  const availableModels = recommendedModels(choice).filter(model => agent.id === 'workbuddy' || options.some(option => option.ref === `${choice.id}/${model}`) || agent.catalog?.models?.some(option => option.id === `${choice.id}/${model}`));
+  const availableModels = setupModels(choice, model => agent.id === 'workbuddy' || options.some(option => option.ref === `${choice.id}/${model}`) || agent.catalog?.models?.some(option => option.id === `${choice.id}/${model}`));
   const recommendedModel = availableModels.includes('acu-auto') ? 'acu-auto' : availableModels[0] || '';
   const model = availableModels.includes(selectedModel) ? selectedModel : recommendedModel;
   const namesByAgent = {
@@ -352,8 +357,7 @@ async function installAgent(id, update = false) {
   if(update) { try { await updateDesktopAgent(id==='codex'?'chatgpt':'workbuddy-desktop'); await checkAgentVersions(); await refresh(); } catch(error){toast(error.message);} return; }
   const choice = activeChoice();
   if (!choice || !ui.status?.ready || ui.applying) return;
-  const model = recommendedModels(choice)[0] || choice.models?.find(id => !manualOnlyACUModels.includes(id));
-  if (!model) { toast('当前 Key 没有可自动配置的模型'); return; }
+  const model = setupModels(choice)[0] || '';
   try {
     ui.agentInstall = await request('/runtime/agents/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: id, provider: choice.id, model }) });
     render(); refresh();
@@ -1331,8 +1335,8 @@ async function applyAgents() {
   if (ui.applying || ui.accountBusy || ui.busy || !ui.status?.ready) return;
   const choice = activeChoice();
   const agents = (ui.status?.agents || []).filter(agent => ui.selected?.has(agent.id) && agent.detected && names[agent.id]);
-  if (!choice || !choice.models?.length || !agents.length) { toast('请先选择可用的 ACU Key'); return; }
-  ui.setup = { provider: choice.id, model: recommendedModels(choice)[0] || '', auxiliary: false, tools: true, agents: new Set(agents.map(agent => agent.id)) };
+  if (!choice || !agents.length) { toast('请先选择 ACU 来源和应用'); return; }
+  ui.setup = { provider: choice.id, model: setupModels(choice)[0] || '', auxiliary: false, tools: true, agents: new Set(agents.map(agent => agent.id)) };
   renderSetup();
 }
 
@@ -1340,7 +1344,7 @@ async function configureAgent(id) {
   if (ui.applying || ui.accountBusy || ui.busy || !ui.status?.ready) return;
   const agent = (ui.status?.agents || []).find(current => current.id === id);
   const choice = activeChoice();
-  if (!agent?.detected || !choice?.models?.length) { toast('请先连接可用的 ACU Key'); return; }
+  if (!agent?.detected || !choice) { toast('请先连接可用的 ACU Key'); return; }
   const recommendation = agentRecommendation(agent, choice);
   ui.setup = { mode: 'single', provider: choice.id, model: recommendation.recommendedModel, auxiliary: false, tools: true, agents: new Set([id]), agentId: id, loading: true };
   const setup = ui.setup;
@@ -1371,10 +1375,10 @@ function renderSetup() {
     }
     const capabilityRows = rows.map(([label, route, change]) => `<tr><th>${escapeHTML(label)}</th><td>${escapeHTML(route)}</td><td>${escapeHTML(change)}</td></tr>`).join('');
     const inApp = setup.agentId === 'workbuddy';
-    const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型 · 推荐已选好</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${!recommendation.availableModels.length ? '<option>暂无兼容模型</option>' : recommendation.availableModels.map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`;
-    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">推荐配置</div><h2 id="setup-title">${escapeHTML(agent.name)} 接入 ACU</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked || '已选 Key')}</p></div><div class="recommendation-body"><p class="recommendation-summary">${escapeHTML(recommendation.summary)}</p><div class="recommendation-route">${modelControl}</div><p class="recommendation-impact">${escapeHTML(recommendation.change)}</p><details class="recommendation-models"><summary>查看原有与 ACU 模型 · ${recommendation.availableModels.length} 个可选</summary><dl class="recommendation-list"><div><dt>原有模型</dt><dd>${currentModels}</dd></div><div><dt>ACU 模型</dt><dd>${addedModels}</dd></div><div><dt>保持不变</dt><dd>${escapeHTML(recommendation.retained)}</dd></div></dl></details><div class="recommendation-block"><h3>图片、视频与搜索</h3>${setupToolsControl(setup)}${setup.loading ? '<p class="capability-caption">正在读取现有配置…</p>' : ''}<table class="capability-table"><thead><tr><th>能力</th><th>处理方式 / 来源</th><th>配置状态</th></tr></thead><tbody>${capabilityRows}</tbody></table></div></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${setup.loading || !recommendation.availableModels.length ? 'disabled' : ''}>${inApp ? '同意并添加模型' : '同意并接入'} ${icon('arrow')}</button></div></div></section></div>`;
+    const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型 · 推荐已选好</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${!recommendation.availableModels.length ? '<option>使用 Magpie 原生接入</option>' : recommendation.availableModels.map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`;
+    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">推荐配置</div><h2 id="setup-title">${escapeHTML(agent.name)} 接入 ACU</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked || '已选 Key')}</p></div><div class="recommendation-body"><p class="recommendation-summary">${escapeHTML(recommendation.summary)}</p><div class="recommendation-route">${modelControl}</div><p class="recommendation-impact">${escapeHTML(recommendation.change)}</p><details class="recommendation-models"><summary>查看原有与 ACU 模型 · ${recommendation.availableModels.length} 个可选</summary><dl class="recommendation-list"><div><dt>原有模型</dt><dd>${currentModels}</dd></div><div><dt>ACU 模型</dt><dd>${addedModels}</dd></div><div><dt>保持不变</dt><dd>${escapeHTML(recommendation.retained)}</dd></div></dl></details><div class="recommendation-block"><h3>图片、视频与搜索</h3>${setupToolsControl(setup)}${setup.loading ? '<p class="capability-caption">正在读取现有配置…</p>' : ''}<table class="capability-table"><thead><tr><th>能力</th><th>处理方式 / 来源</th><th>配置状态</th></tr></thead><tbody>${capabilityRows}</tbody></table></div></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup >${inApp ? '同意并添加模型' : '同意并接入'} ${icon('arrow')}</button></div></div></section></div>`;
   } else {
-    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${recommendedModels(choice).map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details><p class="setup-footnote">配置完成后，重新打开对应应用。</p></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size || !setup.model ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;
+    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${setupModels(choice).map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details><p class="setup-footnote">配置完成后，重新打开对应应用。</p></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;
   }
   document.body.classList.add('overlay-open');
 }
@@ -1394,15 +1398,16 @@ async function applyRecommendedVisibility(agentId, provider, selectedModel) {
     if (!model.hidden || !recommendedModels(choice).includes(id)) return model;
     return { ...model, hidden: false };
   });
-  if (!models.some((model, index) => model.hidden !== catalog.models[index].hidden)) return;
+  if (!models.some((model, index) => model.hidden !== catalog.models[index].hidden)) return catalog;
   const body = visibilityPayload({ catalog: { ...catalog, models } });
   await request('/runtime/agents/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({agent:agentId,...body}) });
   const verified = await requestKernel(`/kernel/api/agent-models/${encodeURIComponent(agentId)}`);
   if (!Array.isArray(verified?.models) || models.some(model => !model.own && !verified.models.some(current => current.id === model.id && !!current.hidden === !!model.hidden && (model.hidden || !current.kept)))) throw new Error('模型列表尚未同步完成，请重试配置');
+  return verified;
 }
 
 async function confirmSetup() {
-  if (ui.applying || ui.accountBusy || !ui.status?.ready || !ui.setup || ui.setup.loading || !ui.setup.model || !ui.setup.agents.size) return;
+  if (ui.applying || ui.accountBusy || !ui.status?.ready || !ui.setup || !ui.setup.agents.size) return;
   const setup = { ...ui.setup, agents: [...ui.setup.agents] };
   const status = ui.status;
   ui.lastSetup = setup;
@@ -1435,6 +1440,7 @@ async function confirmSetup() {
         selectedModels.set(id, preserve ? currentId : requestedModel);
         ui.selected?.delete(id);
         ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : result.runtimeSetup?.reopenDesktop ? '配置已核验 · 重新打开 ChatGPT 后生效' : preserve ? '已接入 · 保留现有模型' : setup.auxiliary && !result.runtimeSetup?.auxiliaryApplied ? '已配置 · 无可同步的辅助项' : '已配置' });
+        if (result.runtimeSetup?.auxiliaryPending) ui.results.at(-1).message += ' · 部分辅助模型待同步';
       } catch (error) { ui.results.push({ id, ok: false, message: error.message }); }
     }
     if (connectedAgents.length) {
@@ -1449,7 +1455,12 @@ async function confirmSetup() {
       }
       for (const id of connectedAgents) {
         try {
-          await applyRecommendedVisibility(id, setup.provider, selectedModels.get(id));
+          const catalog = await applyRecommendedVisibility(id, setup.provider, selectedModels.get(id));
+          if (id === 'workbuddy') {
+            if (!catalog?.models?.some(m => !m.hidden && !m.kept && m.id.startsWith(setup.provider + '/'))) {
+              ui.results.find(item => item.id === id).message = '已接入 Magpie · 所选来源尚无可见模型';
+            }
+          }
         } catch (error) {
           ui.results.find(item => item.id === id).message += ` · 模型列表未同步：${error.message}`;
         }

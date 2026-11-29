@@ -140,7 +140,7 @@ func TestInstalledAgentDelegatesAndPreservesExistingModel(t *testing.T) {
 			io.WriteString(w, `{"key":"fixture-secret"}`)
 		case "/api/provider/models":
 			io.WriteString(w, `{}`)
-		case "/api/state":
+		case "/api/state", "/api/agents/connect/workbuddy":
 			io.WriteString(w, `{"agents":[{"id":"workbuddy","wired":true,"fields":[]}]}`)
 		case "/api/settings":
 			io.WriteString(w, `{"gateway":"http://127.0.0.1:3425","vision":"existing/vision","imageGen":"off","searchAPIs":[{"vendor":"you","ready":true}]}`)
@@ -164,7 +164,7 @@ func TestInstalledAgentDelegatesAndPreservesExistingModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, call := range calls {
-		if call == "/api/set" || call == "/api/agents/connect/workbuddy" {
+		if call == "/api/set" {
 			t.Fatal("replaced existing client selection")
 		}
 	}

@@ -27,6 +27,11 @@ def free_port():
 
 
 kernel, runtime = [str(Path(p).resolve()) for p in sys.argv[1:3]]
+native_reference = sys.argv[3:] == ["--native-reference"]
+if not native_reference:
+    reference = subprocess.check_output(
+        [sys.executable, __file__, kernel, runtime, "--native-reference"], text=True, timeout=300)
+    expected_picks = json.loads(reference.strip().splitlines()[-1])
 flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 listed_images = ["gpt-image-2.5-sunburst-2026-09-08"]
 video_submissions = queue.Queue()
@@ -145,12 +150,23 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
             processes.append(subprocess.Popen([runtime, "--web", "--listen", rt.split("//")[1], "--kernel-url", origin],
                 env=env, stdout=log, stderr=log, **flags))
             token = re.search(r'name="acu-token" content="([^"]+)"', wait(rt))[1]
+            picks = {}
             for name in ids:
                 assert name in agents and not agents[name].get("cliMissing"), name
                 print("Configuring", name, flush=True)
-                result = request(rt + "/runtime/agents/configure", {
-                    "agent": name, "provider": "acu-runtime", "model": "acu-auto"}, token)
-                assert next(a for a in result["agents"] if a["id"] == name)["wired"], name
+                if native_reference:
+                    if name == "workbuddy":
+                        result = request(origin + "/api/agents/connect/workbuddy", {})
+                    else:
+                        field = next(f for f in agents[name]["fields"] if f["key"] == "model")
+                        value = next(o["value"] for o in field["options"] if o.get("ref") == "acu-runtime/acu-auto")
+                        result = request(origin + "/api/set", {"agent": name, "field": "model", "value": value})
+                else:
+                    result = request(rt + "/runtime/agents/configure", {
+                        "agent": name, "provider": "acu-runtime", "model": "" if name == "workbuddy" else "acu-auto"}, token)
+                actual = next(a for a in result["agents"] if a["id"] == name)
+                assert actual["wired"], name
+                picks[name] = next((f.get("value") for f in actual["fields"] if f["key"] == "model"), None)
             wb_models = (Path(env["WORKBUDDY_CONFIG_DIR"]) / "models.json").read_text(encoding="utf-8")
             assert "acu-auto" in wb_models and "magpie" in wb_models
             # Fresh user: Magpie chooses its API provider without manufacturing
@@ -159,6 +175,10 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
             assert 'model_provider = "magpie"' in codex_config, codex_config
             assert "requires_openai_auth = true" not in codex_config, codex_config
             assert not (Path(env["CODEX_HOME"]) / "auth.json").exists()
+            if native_reference:
+                print(json.dumps(picks))
+                sys.exit(0)
+            assert picks == expected_picks, (picks, expected_picks)
             # Explicit Magpie API choice is available and uses its native API.
             request(origin + "/api/set", {"agent": "codex", "field": "login", "value": "api"})
             status = request(rt + "/runtime/status")
