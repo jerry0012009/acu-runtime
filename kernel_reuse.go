@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Use Magpie's own commands for settings writes: these validate, lock and
@@ -72,13 +73,28 @@ func kernelConfigDirs(executable string) []string {
 	if runtime.GOOS == "darwin" && filepath.Base(base) == "MacOS" && filepath.Base(filepath.Dir(base)) == "Contents" {
 		base = filepath.Dir(filepath.Dir(filepath.Dir(base)))
 	}
-	dirs := []string{filepath.Join(base, "data")}
+	var dirs []string
+	if executable != "" {
+		dirs = append(dirs, filepath.Join(base, "data"))
+	}
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(xdg) {
 		dirs = append(dirs, filepath.Join(xdg, "magpie"))
 	} else if home, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".config", "magpie"))
 	}
 	return dirs
+}
+
+func (kernel *kernelState) attachBrowserRecord(ctx context.Context, executable string) bool {
+	for _, directory := range kernelConfigDirs(executable) {
+		probe, cancel := context.WithTimeout(ctx, 2*time.Second)
+		attached := kernel.attachExisting(probe, browserKernelLink(directory))
+		cancel()
+		if attached {
+			return true
+		}
+	}
+	return false
 }
 
 func browserKernelLink(directory string) string {
@@ -122,21 +138,18 @@ func (kernel *kernelState) attachExisting(ctx context.Context, link string) bool
 	if !ok {
 		return false
 	}
+	candidate := &kernelState{endpoint: endpoint, key: key, client: kernel.client}
+	err := candidate.authenticate(ctx)
+	if err == nil {
+		_, err = candidate.readState(ctx)
+	}
+	if err != nil {
+		return false
+	}
 	kernel.mu.Lock()
-	previous, previousKey := kernel.endpoint, kernel.key
 	kernel.endpoint, kernel.key = endpoint, key
 	kernel.mu.Unlock()
-	err := kernel.authenticate(ctx)
-	if err == nil {
-		_, err = kernel.readState(ctx)
-	}
-	if err == nil {
-		return true
-	}
-	kernel.mu.Lock()
-	kernel.endpoint, kernel.key = previous, previousKey
-	kernel.mu.Unlock()
-	return false
+	return true
 }
 
 // Magpie's web command can hand back a service's existing management link

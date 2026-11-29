@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -92,29 +91,4 @@ func waitGatewayIdle(ctx context.Context) error {
 		case <-time.After(time.Second):
 		}
 	}
-}
-
-func waitGatewayIdleForChange(ctx context.Context) error {
-	idle, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	return waitGatewayIdle(idle)
-}
-
-// prepareGateway reports whether an already-running compatible Magpie owns the
-// gateway. Its settings and process are managed by Magpie.
-func (kernel *kernelState) prepareGateway(ctx context.Context) (reuse bool, err error) {
-	if !kernel.enforceVersion {
-		return false, nil
-	}
-	info, err := readServingKernel(ctx)
-	if err != nil {
-		return false, nil
-	}
-	if !desktopVersionNewer(kernelVersion, info.Version) {
-		return true, nil
-	}
-	kernel.mu.Lock()
-	kernel.phase = "正在更新配套内核 " + info.Version + " → " + strings.TrimPrefix(kernelVersion, "v") + "；等待当前请求完成后自动连接"
-	kernel.mu.Unlock()
-	return false, upgradeOldGateway(ctx, info)
 }

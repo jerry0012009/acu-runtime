@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -51,114 +50,15 @@ func (a setupAgent) needsRepair() bool {
 	return a.Drift != nil && a.Drift.Kind != "" && a.Drift.Kind != "bypassed"
 }
 
-// A compatible gateway already running at startup belongs to Magpie. Use
-// its native API; only the Windows gateway we started can be paused safely.
-func (host *server) useQuietSetup() bool {
-	if !host.desktop || runtime.GOOS != "windows" {
-		return false
-	}
-	host.kernel.mu.Lock()
-	defer host.kernel.mu.Unlock()
-	return !host.kernel.reusedGateway
-}
+type codexFieldChange struct{ Field, Value string }
 
-func (host *server) repairPreservedCodex(ctx context.Context, fallback ...codexFieldChange) (map[string]json.RawMessage, error) {
-	before, err := host.kernel.readState(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var agents []setupAgent
-	if err := json.Unmarshal(before["agents"], &agents); err != nil {
-		return nil, err
-	}
-	var changes []codexFieldChange
-	found := false
-	for _, agent := range agents {
-		if agent.ID != "codex" {
-			continue
-		}
-		found = true
-		for _, field := range agent.Fields {
-			changes = append(changes, codexFieldChange{field.Key, field.Value})
-		}
-	}
-	if !found {
-		return nil, errors.New("无法找到 Codex 配置，未更改接入")
-	}
-	if len(fallback) > 0 {
-		changes = fallback
-	}
-	var result map[string]json.RawMessage
-	repair := func(k *kernelState) error {
-		current, err := k.readState(ctx)
-		if err != nil {
-			return err
-		}
-		var agents []setupAgent
-		if json.Unmarshal(current["agents"], &agents) != nil {
-			return errors.New("无法重新核对 Codex 配置")
-		}
-		if len(fallback) == 0 {
-			if err := verifyCodexPreservedFields(agents, changes); err != nil {
-				return err
-			}
-		}
-		// Repair wiring first without restoring a historically replaced model.
-		for _, agent := range agents {
-			if agent.ID == "codex" && (agent.Drift == nil || agent.Drift.Kind == "unwired") {
-				if err := k.exchange(ctx, "POST", "/api/agents/reapply/codex", map[string]any{}, &result); err != nil && len(fallback) == 0 {
-					return err
-				}
-			}
-		}
-		if result != nil && verifyCodexRouteState(result, changes, false) == nil {
-			return nil
-		}
-		if len(fallback) == 0 {
-			return errors.New("Codex 自动修复未通过核验")
-		}
-		for _, change := range changes {
-			if err := k.exchange(ctx, "POST", "/api/set", map[string]string{"agent": "codex", "field": change.Field, "value": change.Value}, &result); err != nil {
-				return err
-			}
-		}
-		return verifyCodexRouteState(result, changes, false)
-	}
-	if host.useQuietSetup() {
-		return host.kernel.changeCodexQuietlyWith(ctx, changes, false, func(executable string) error {
-			return nativeCatalogManagement(ctx, executable, repair)
-		})
-	}
-	err = repair(host.kernel)
-	if err == nil {
-		err = verifyCodexRouteState(result, changes, false)
-	}
-	return result, err
-}
-
-func verifyCodexPreservedFields(agents []setupAgent, changes []codexFieldChange) error {
-	for _, agent := range agents {
-		if agent.ID != "codex" {
-			continue
-		}
-		if agent.needsRepair() && agent.Drift.Kind != "unwired" {
-			return errors.New("Codex 配置在修复前已变化，请重新核对")
-		}
-		for _, change := range changes {
-			found := false
-			for _, field := range agent.Fields {
-				if field.Key == change.Field && field.Value == change.Value {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return errors.New("Codex 配置在修复前已变化，请重新核对")
-			}
-		}
-		return nil
-	}
-	return errors.New("无法找到 Codex 配置")
+type agentSetupInput struct {
+	Agent      string            `json:"agent"`
+	Provider   string            `json:"provider"`
+	Model      string            `json:"model"`
+	Auxiliary  bool              `json:"auxiliary"`
+	Preserve   bool              `json:"preserve"`
+	Migrations map[string]string `json:"migrations"`
 }
 
 func pickACU(fields []setupField, field, provider, model string) string {
@@ -175,18 +75,11 @@ func pickACU(fields []setupField, field, provider, model string) string {
 	return ""
 }
 
-func (host *server) configureAgent(response http.ResponseWriter, request *http.Request) {
-	var input struct {
-		Agent      string            `json:"agent"`
-		Provider   string            `json:"provider"`
-		Model      string            `json:"model"`
-		Auxiliary  bool              `json:"auxiliary"`
-		Preserve   bool              `json:"preserve"`
-		Migrations map[string]string `json:"migrations"`
-	}
+func (host *server) readAgentSetup(response http.ResponseWriter, request *http.Request) (agentSetupInput, bool) {
+	var input agentSetupInput
 	if json.NewDecoder(http.MaxBytesReader(response, request.Body, 4096)).Decode(&input) != nil {
 		host.json(response, 400, map[string]string{"error": "无法读取配置"})
-		return
+		return input, false
 	}
 	supported := false
 	for _, agent := range supportedAgents {
@@ -196,6 +89,14 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	}
 	if !supported || input.Provider == "" {
 		host.json(response, 400, map[string]string{"error": "请选择 Agent、Key 和模型"})
+		return input, false
+	}
+	return input, true
+}
+
+func (host *server) configureAgent(response http.ResponseWriter, request *http.Request) {
+	input, ok := host.readAgentSetup(response, request)
+	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), 120*time.Second)
@@ -246,15 +147,25 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		host.json(response, 409, map[string]string{"error": "Magpie 尚未确认所选接入配置，未撤回已保存的设置"})
 		return
 	}
-	// Optional role changes cannot veto or undo the native connection.
+	host.json(response, 200, result)
+}
+
+func (host *server) configureRoles(response http.ResponseWriter, request *http.Request) {
+	input, ok := host.readAgentSetup(response, request)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(request.Context(), 90*time.Second)
+	defer cancel()
+	state, err := host.kernel.readState(ctx)
+	if err != nil {
+		host.json(response, 503, map[string]string{"error": err.Error()})
+		return
+	}
+	fields := setupAgentFrom(state, input.Agent).Fields
 	applied := 0
 	pending := false
 	if input.Auxiliary || len(input.Migrations) > 0 {
-		// Native mutation responses may use the same interned option lists as GET state.
-		if err := expandKernelOptions(result); err != nil {
-			pending = true
-		}
-		fields := setupAgentFrom(result, input.Agent).Fields
 		for key, model := range input.Migrations {
 			changes, err := setupMigrations(fields, input.Provider, map[string]string{key: model}, map[string]bool{model: true})
 			if err != nil {
@@ -282,8 +193,7 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 			}
 		}
 	}
-	result["runtimeSetup"], _ = json.Marshal(map[string]any{"auxiliaryApplied": applied, "auxiliaryPending": pending})
-	host.json(response, 200, result)
+	host.json(response, 200, map[string]any{"auxiliaryApplied": applied, "auxiliaryPending": pending})
 }
 
 func setupAgentFrom(state map[string]json.RawMessage, id string) setupAgent {

@@ -531,20 +531,20 @@ test('home model change calls only native set and preserves other model roles an
   assert.equal(instance.run('ui.status.agents[0].model'), 'chatgpt');
 });
 
-test('unknown, disconnected or unchanged model selections never write configuration', async () => {
+test('unchanged model is a no-op; fresh choices and disconnected agents go to Magpie', async () => {
   const state = { ready: true, agents: [{ ...codex(), connected: true, model: 'acu/auto', modelOptions: [{ value: 'acu/auto' }, { value: 'chatgpt' }] }] };
   const instance = await setup(state);
   await instance.run('setAgentModel("codex", "acu/auto")');
   await instance.run('setAgentModel("codex", "unexpected")');
   state.agents[0].connected = false;
   await instance.run('setAgentModel("codex", "chatgpt")');
-  assert.equal(posts(instance).length, 0);
+  assert.deepEqual(posts(instance).map(call => JSON.parse(call.body).value), ['unexpected','chatgpt']);
 });
 
 test('model change must verify the native response and never claims failed writes succeeded', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, model: 'old', modelOptions: [{ value: 'new' }] }] }, async route => route === '/api/set' ? { body: { agents: [{ id: 'codex', wired: true, fields: [{ key: 'model', value: 'old' }] }] } } : undefined);
   await instance.run('setAgentModel("codex", "new")');
-  assert(instance.elements.toast.textContent.includes('未确认模型已生效'));
+  assert(instance.elements.toast.textContent.includes('Magpie 尚未确认所选模型'));
   assert.equal(instance.run('ui.applying'), false);
 });
 
@@ -584,7 +584,8 @@ test('dialog model and auxiliary switches are sent exactly as chosen', async () 
   instance.listeners.overlay.change({ target: { id: 'setup-auxiliary', checked: true } });
   await instance.run('confirmSetup()');
   assert.equal(JSON.parse(posts(instance)[0].body).model, 'gpt-6.1-sol');
-  assert.equal(JSON.parse(posts(instance)[0].body).auxiliary, true);
+  assert.equal(JSON.parse(posts(instance)[0].body).auxiliary, false);
+  assert.equal(JSON.parse(posts(instance).find(c=>c.route==='/runtime/agents/configure-roles').body).auxiliary,true);
 });
 
 test('dialog Agent switches can include an already connected WorkBuddy', async () => {
@@ -683,7 +684,7 @@ for (const platform of ['darwin','windows']) test(`${platform}: native setup pre
   await instance.run('applyAgents()');
   await instance.run('confirmSetup()');
   const order = instance.calls.filter(c => c.method === 'POST').map(c => c.route);
-  assert.deepEqual(order.slice(0,3), ['/runtime/agents/configure','/runtime/agents/configure','/runtime/models/prepare']);
+  assert.deepEqual(order.slice(0,4), ['/runtime/agents/configure','/runtime/agents/configure','/runtime/capabilities/prepare','/runtime/models/prepare']);
   for (const {id} of agents) assert.equal(instance.run(`ui.results.find(r=>r.id==="${id}").ok`),true);
   assert.equal(instance.run('ui.results.find(r=>r.id==="推荐模型").ok'),false);
   assert(order.includes('/runtime/capabilities/prepare'));
@@ -893,8 +894,7 @@ for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) for (const agentID of ['co
     await instance.run('confirmSetup()');
     const configured = JSON.parse(posts(instance).find(call => call.route === '/runtime/agents/configure').body);
     assert.equal(configured.model, agentID === 'workbuddy' ? 'acu-auto' : model);
-    const visibility = JSON.parse(posts(instance).find(call => call.route === '/runtime/agents/models').body);
-    assert.deepEqual(visibility, { agent: agentID, hidden: [] });
+    assert(!posts(instance).some(call=>call.route===`/kernel/api/agent-models/${agentID}`));
   });
 }
 
@@ -906,14 +906,38 @@ test('existing Agent setup reveals available recommended models without replacin
     {value:'native/model',label:'Native'},
   ]};
   const instance=await setup({ready:true,connection:{...connected(),choices:[{id:'acu-runtime',name:'ACU',masked:'fixture',models:['acu-auto','claude-fable-5-2','gemini-4-carbon']}]},agents:[native]},async(route,options)=>route==='/kernel/api/agent-models/codex'&&!options.method?{body:{models:[{id:'acu-runtime/acu-auto'},{id:'acu-runtime/claude-fable-5-2',hidden:true},{id:'acu-runtime/gemini-4-carbon',hidden:true}]}}:undefined);
-  const result=await instance.run('applyRecommendedVisibility("codex","acu-runtime","acu-auto",true)');
-  assert.deepEqual(JSON.parse(posts(instance).at(-1).body),{agent:'codex',hidden:['acu-runtime/gemini-4-carbon']});
+  const result=await instance.run('applyRecommendedVisibility("codex","acu-runtime",["claude-fable-5-2"])');
+  assert.deepEqual(JSON.parse(posts(instance).at(-1).body),{show:'acu-runtime/claude-fable-5-2'});
   assert.equal(instance.run('ui.status.agents[0].model'),native.model);
   assert(result.models.some(m=>m.id==='acu-runtime/claude-fable-5-2' && !m.hidden));
 });
 
+test('one rejected recommendation does not hide active or manual models or stop other additions', async () => {
+  const agent = {...codex(), connected:true, model:'acu-runtime/gpt-5.6-sol'};
+  const catalog = {only:true, models:[
+    {id:'acu-runtime/gpt-5.6-sol',inUse:true},
+    {id:'acu-runtime/gpt-6.2-sol',hidden:true},
+    {id:'acu-runtime/gemini-4-hydrogen',hidden:true},
+    {id:'acu-runtime/manual-hide',hidden:true},
+    {id:'other/gpt-6.2-sol',hidden:true},
+  ]};
+  const path = '/kernel/api/agent-models/codex';
+  const instance = await setup({ready:true, agents:[agent]}, (route, options) => {
+    if (route !== path) return;
+    if (!options.method) return {body:catalog};
+    if (JSON.parse(options.body).show === 'acu-runtime/gpt-6.2-sol') return {ok:false,status:409,body:{error:'fixture'}};
+    return {body:{count:2}};
+  });
+  const result = await instance.run('applyRecommendedVisibility("codex","acu-runtime",["gpt-6.2-sol","gemini-4-hydrogen"])');
+  assert.equal(result.pending.join(), 'acu-runtime/gpt-6.2-sol');
+  assert.equal(result.models[2].hidden, false);
+  assert.equal(result.models[3].hidden, true);
+  assert.equal(result.models[4].hidden, true);
+  assert.equal(posts(instance).filter(call=>call.route===path).length, 2);
+});
+
 for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) {
-  test(`${agentID} one-click retires superseded ACU models and migrates saved defaults and roles`, async () => {
+  test(`${agentID} one-click migrates superseded defaults and roles without rewriting visibility`, async () => {
     const models = ['acu-auto','gpt-6.2-sol','gpt-6.2-astra','gpt-6-sol','gpt-6.1-sol','claude-opus-4-8','claude-opus-5-5','gpt-5.6-sol'];
     const agent = { id:agentID, name:agentID, detected:true, connected:true,
       model: agentID === 'workbuddy' ? '' : 'old-native-option',
@@ -932,9 +956,8 @@ for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) {
     const config=JSON.parse(posts(instance).find(call=>call.route==='/runtime/agents/configure').body);
     assert.equal(config.model,agentID==='workbuddy'?'acu-auto':'claude-opus-5-5');
     assert.equal(config.preserve===true,agentID==='workbuddy');
-    if(agentID==='claude')assert.deepEqual(config.migrations,{opus:'claude-opus-5-5'});
-    const visibility=JSON.parse(posts(instance).find(call=>call.route==='/runtime/agents/models').body);
-    assert.deepEqual(visibility.hidden,['acu-runtime/claude-opus-4-8','acu-runtime/gpt-5.6-sol']);
+    if(agentID==='claude')assert.deepEqual(JSON.parse(posts(instance).find(call=>call.route==='/runtime/agents/configure-roles').body).migrations,{opus:'claude-opus-5-5'});
+    assert(!posts(instance).some(call=>call.route==='/runtime/agents/models'));
     assert.equal(instance.run('ui.results[0].ok'),true);
     assert.equal(instance.run('recommendedModels(ui.status.connection.choices[0]).includes("claude-opus-4-8")'),false);
   });
@@ -982,6 +1005,7 @@ for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) for (const onl
     ] };
     const instance = await setup({ ready: true, connection: { known: true, configured: true, provider: 'acu-runtime', choices: [{ id: 'acu-runtime', models }] }, agents: [agent] }, async (route, options) => {
       if (route === '/runtime/agents/configure') return { body: { agents: [{ id: agentID, wired: true }] } };
+      if (route === '/runtime/models/prepare') return {body:{added:targets}};
       if (route === `/kernel/api/agent-models/${agentID}` && !options.method) return { body: structuredClone(catalog) };
     });
     instance.run(`ui.selected = new Set(["${agentID}"])`);
@@ -993,10 +1017,8 @@ for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) for (const onl
     assert(!prep.models.includes('gemini-4-carbon'));
     assert(prep.excludedModels.includes('gemini-4-carbon'));
     assert.equal(JSON.parse(posts(instance).find(call => call.route === '/runtime/agents/configure').body).preserve, true);
-    const payload = JSON.parse(posts(instance).find(call => call.route === '/runtime/agents/models').body);
-    assert.deepEqual(payload.widen, targets.map(id => 'acu-runtime/' + id));
-    if (only) assert.deepEqual(payload.shown, [current, ...payload.widen, 'other/visible']);
-    else assert.deepEqual(payload.hidden, ['acu-runtime/gemini-4-carbon', 'acu-runtime/old-hidden', 'other/hidden', 'codex/native-hidden']);
+    const shown = posts(instance).filter(call=>call.route===`/kernel/api/agent-models/${agentID}`).map(call=>JSON.parse(call.body));
+    assert.deepEqual(shown, targets.map(model=>({show:'acu-runtime/'+model})));
     assert.equal(instance.run('ui.status.agents[0].model'), current);
     assert.equal(instance.run('ui.results[0].ok'), true);
   });
@@ -1013,6 +1035,7 @@ test('WorkBuddy one-click setup exposes Fable 5.1 and preserves active legacy an
   ]};
   const instance = await setup({ready:true,connection:{known:true,configured:true,provider:choice.id,choices:[choice]},agents:[{id:'workbuddy',name:'WorkBuddy',detected:true,connected:false,modelOptions:[]}]}, async (route, options) => {
     if(route==='/runtime/agents/configure') return {body:{agents:[{id:'workbuddy',wired:true}]}};
+    if(route==='/runtime/models/prepare') return {body:{added:['claude-fable-5-1']}};
     if(route==='/kernel/api/agent-models/workbuddy'&&!options.method) return {body:catalog};
     if(route==='/runtime/capabilities') return {body:capabilityFixture()};
   });
@@ -1020,18 +1043,14 @@ test('WorkBuddy one-click setup exposes Fable 5.1 and preserves active legacy an
   assert(instance.elements.overlay.innerHTML.includes('claude-fable-5-1'));
   assert(!instance.elements.overlay.innerHTML.includes('claude-fable-5、'));
   await instance.run('confirmSetup()');
-  const visibility = posts(instance).find(call=>call.route==='/runtime/agents/models');
-  assert(visibility);
-  assert.deepEqual(JSON.parse(visibility.body), {agent:'workbuddy',hidden:[]});
-  catalog.models[2].inUse=true;
-  await instance.run('applyRecommendedVisibility("workbuddy","acu-runtime","acu-auto")');
-  assert.deepEqual(JSON.parse(posts(instance).filter(call=>call.route==='/runtime/agents/models').at(-1).body), {agent:'workbuddy',hidden:[]});
+  assert.deepEqual(posts(instance).filter(c=>c.route==='/kernel/api/agent-models/workbuddy').map(c=>JSON.parse(c.body)), [{show:'acu-runtime/claude-fable-5-1'}]);
 });
 
 test('repeated WorkBuddy setup reveals current recommendations without replacing existing model visibility', async () => {
   const choice={id:'acu-runtime',name:'ACU',models:['acu-auto','claude-fable-5','claude-fable-5-1']};
   const instance=await setup({ready:true,connection:{known:true,configured:true,provider:choice.id,choices:[choice]},agents:[{id:'workbuddy',name:'WorkBuddy',detected:true,connected:true,modelOptions:[]}]},async(route,options)=>{
     if(route==='/runtime/agents/configure')return {body:{agents:[{id:'workbuddy',wired:true}]}};
+    if(route==='/runtime/models/prepare') return {body:{added:['claude-fable-5-1']}};
     if(route==='/kernel/api/agent-models/workbuddy'&&!options.method)return {body:{only:true,models:[
       {id:'acu-runtime/acu-auto'}, {id:'acu-runtime/claude-fable-5-1',hidden:true},
       {id:'acu-runtime/claude-fable-5',inUse:true}, {id:'acu-runtime/old-hidden',hidden:true},
@@ -1043,8 +1062,7 @@ test('repeated WorkBuddy setup reveals current recommendations without replacing
   await instance.run('applyAgents()');await instance.run('confirmSetup()');
   const configure=posts(instance).find(call=>call.route==='/runtime/agents/configure');
   assert.equal(JSON.parse(configure.body).preserve,true);
-  const visibility=posts(instance).find(call=>call.route==='/runtime/agents/models');
-  assert.deepEqual(JSON.parse(visibility.body),{agent:'workbuddy',shown:['acu-runtime/acu-auto','acu-runtime/claude-fable-5-1','acu-runtime/claude-fable-5','other/visible']});
+  assert.deepEqual(posts(instance).filter(c=>c.route==='/kernel/api/agent-models/workbuddy').map(c=>JSON.parse(c.body)), [{show:'acu-runtime/claude-fable-5-1'}]);
 });
 
 test('desktop settings exposes compatibility update status and the check action', async () => {

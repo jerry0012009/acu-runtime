@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -274,6 +275,21 @@ func TestCapabilityValidationBeforeMutation(t *testing.T) {
 				t.Fatalf("mutated before validation: %v", f.writes)
 			}
 		})
+	}
+}
+
+func TestAutomaticToolSetupPreservesConflictAndContinuesOtherTools(t *testing.T) {
+	host, f := capabilityTestHost(t)
+	f.servers = append(f.servers, map[string]any{"name": "acu-vision", "note": "user-owned"})
+	_, err := host.capabilityApply(context.Background(), capabilityInput{Provider: "acu-runtime", Agents: []string{"codex"}, SkipVideo: true})
+	var partial *partialToolSetup
+	if !errors.As(err, &partial) {
+		t.Fatalf("want partial tool result, got %v", err)
+	}
+	for _, expected := range []struct{ name, note string }{{"acu-vision", "user-owned"}, {"acu-image", capabilityOwner}} {
+		if !slices.ContainsFunc(f.servers, func(t map[string]any) bool { return t["name"] == expected.name && t["note"] == expected.note }) {
+			t.Fatalf("missing expected tool %s: %+v", expected.name, f.servers)
+		}
 	}
 }
 func TestCapabilityDoesNotExtractModelKeyForSearch(t *testing.T) {

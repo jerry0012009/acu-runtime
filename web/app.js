@@ -182,8 +182,11 @@ function header(eyebrow, title, subtitle, action = '') {
 }
 
 function kernelBanner() {
-  if (ui.status?.ready) return '';
   const status = ui.status;
+  if (status?.ready) {
+    if (!status.kernelUpdate) return '';
+    return `<section class="kernel-banner" role="status"><strong>${status.kernelUpdate === 'manual' ? '当前 Magpie 可继续使用' : 'Magpie 正在后台更新'}</strong>${status.kernelUpdate === 'manual' ? '<button class="button secondary" data-native-view="settings">打开 Magpie 更新设置</button>' : ''}</section>`;
+  }
   if (status?.routePhase) return ui.setupProgress ? '' : `<section class="kernel-banner" role="status"><strong>${escapeHTML(status.routePhase)}</strong></section>`;
   const preparing = status ? status.starting : !ui.error;
   const percent = status?.downloadTotal > 0 ? ` · ${Math.min(100, Math.round(status.downloaded / status.downloadTotal * 100))}%` : '';
@@ -835,18 +838,17 @@ function updateAgents(ids, includeRuntime = false) {
 
 async function setAgentModel(id, value, field = 'model') {
   if (ui.applying || ui.accountBusy || ui.busy || !ui.status?.ready) return;
+  if (!names[id]) return;
   const agent = ui.status.agents?.find(current => current.id === id);
   const role = agent?.roles?.find(current => current.key === field);
-  const allowed = agent?.modelOptions?.some(option => option.value === value) || agent?.catalog?.models?.some(model => model.id === value) || role?.value === value;
-  if (!agent?.connected || !names[id] || !allowed) { toast('模型列表已变化，请刷新后重试'); return; }
-  if ((field === 'model' ? agent.model : role?.value) === value) return;
+  if ((field === 'model' ? agent?.model : role?.value) === value) return;
   ui.applying = true;
   ui.progress = '正在切换模型…';
   render();
   try {
     const result = await request('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: id, field, value }) });
     const updated = result.agents?.find(current => current.id === id);
-    if (!updated?.wired || updated.drift || !updated.fields?.some(current => current.key === field && current.value === value)) throw new Error('未确认模型已生效，请打开高级配置检查');
+    if (!updated?.fields?.some(current => current.key === field && current.value === value)) throw new Error('Magpie 尚未确认所选模型');
     toast(`${names[id]} ${field === 'model' ? '默认模型' : '子任务模型'}已保存；如有重启提示，请重新打开 Agent。`);
   } catch (error) { toast(error.message); }
   finally { ui.applying = false; await refresh(); }
@@ -1266,31 +1268,30 @@ function renderDisconnect() {
   const preview = previewLines.length ? previewLines.slice(0, 36).map(line => `<li><span class="preview-op">${escapeHTML(line.op || '·')}</span><code>${escapeHTML(line.path ? `${line.path}: ` : '')}${escapeHTML(line.text || line.was || '')}</code></li>`).join('') : '<li class="preview-empty">将由内核还原此 Agent 之前保存的配置。</li>';
   const more = previewLines.length > 36 ? `<p class="preview-more">还有 ${previewLines.length - 36} 项变化，完整内容由内核确认。</p>` : '';
   const error = current.error ? `<div class="disconnect-error" role="alert">${escapeHTML(current.error)}<button class="text-button" data-retry-disconnect>重试</button></div>` : '';
-  overlay.innerHTML = `<div class="scrim"><section class="modal disconnect-modal" role="dialog" aria-modal="true" aria-labelledby="disconnect-title"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">${agent?.id === 'workbuddy' ? '模型列表' : '路由开关'}</div><h2 id="disconnect-title">${escapeHTML(agent?.name || names[current.agentId] || 'Agent')} ${disconnectLabel(current.agentId)}</h2><p class="disconnect-summary">${agent?.id === 'workbuddy' ? '移除本地接入管理的附加模型（含 ACU 与其他来源）；实际移除项以下方预览为准。WorkBuddy 内建模型仍在原应用管理。' : '关闭此 Agent 的 ACU 接入，并按内核预览还原接入前配置。ACU、其他 Agent 和 API Key 不受影响。'}</p>${error}<div class="disconnect-preview"><div class="preview-heading"><strong>将要还原的配置</strong>${current.loading ? '<span>读取中…</span>' : `<span>${previewLines.length} 项</span>`}</div><ul>${current.loading ? '<li class="preview-empty">正在读取内核还原预览…</li>' : preview}</ul>${more}</div><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary danger-button" data-confirm-disconnect ${current.loading || current.failed ? 'disabled' : ''}>${current.loading ? '读取中…' : disconnectLabel(current.agentId)} ${icon('arrow')}</button></div></section></div>`;
+  overlay.innerHTML = `<div class="scrim"><section class="modal disconnect-modal" role="dialog" aria-modal="true" aria-labelledby="disconnect-title"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">${agent?.id === 'workbuddy' ? '模型列表' : '路由开关'}</div><h2 id="disconnect-title">${escapeHTML(agent?.name || names[current.agentId] || 'Agent')} ${disconnectLabel(current.agentId)}</h2><p class="disconnect-summary">${agent?.id === 'workbuddy' ? '移除本地接入管理的附加模型（含 ACU 与其他来源）；实际移除项以下方预览为准。WorkBuddy 内建模型仍在原应用管理。' : '关闭此 Agent 的 ACU 接入，并按内核预览还原接入前配置。ACU、其他 Agent 和 API Key 不受影响。'}</p>${error}<div class="disconnect-preview"><div class="preview-heading"><strong>将要还原的配置</strong>${current.loading ? '<span>读取中…</span>' : `<span>${previewLines.length} 项</span>`}</div><ul>${current.loading ? '<li class="preview-empty">正在读取内核还原预览…</li>' : preview}</ul>${more}</div><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary danger-button" data-confirm-disconnect ${ui.applying ? 'disabled' : ''}>${disconnectLabel(current.agentId)} ${icon('arrow')}</button></div></section></div>`;
   document.body.classList.add('overlay-open');
 }
 
 async function openDisconnectDialog(agentId) {
   if (ui.applying || ui.accountBusy || !ui.status?.ready) return;
-  ui.disconnect = { agentId, loading: true, failed: false, preview: null, error: '' };
+  const dialog = ui.disconnect = { agentId, loading: true, preview: null, error: '' };
   renderDisconnect();
   try {
     const preview = await request(`/kernel/api/agents/preview/${encodeURIComponent(agentId)}`);
-    if (!ui.disconnect || ui.disconnect.agentId !== agentId) return;
+    if (ui.disconnect !== dialog) return;
     if (preview.error) throw new Error(preview.error);
     ui.disconnect.preview = preview;
   } catch (error) {
-    if (!ui.disconnect || ui.disconnect.agentId !== agentId) return;
+    if (ui.disconnect !== dialog) return;
     ui.disconnect.error = `无法读取还原预览：${error.message}`;
-    ui.disconnect.failed = true;
   } finally {
-    if (ui.disconnect?.agentId === agentId) { ui.disconnect.loading = false; renderDisconnect(); }
+    if (ui.disconnect === dialog) { ui.disconnect.loading = false; renderDisconnect(); }
   }
 }
 
 async function confirmDisconnect() {
   const current = ui.disconnect;
-  if (!current || current.loading || current.failed || ui.applying) return;
+  if (!current || ui.applying) return;
   ui.applying = true;
   renderDisconnect();
   try {
@@ -1300,7 +1301,7 @@ async function confirmDisconnect() {
     closeOverlay();
     toast(`${names[current.agentId] || 'Agent'} 已${disconnectLabel(current.agentId)}`);
   } catch (error) {
-    if (ui.disconnect) { ui.disconnect.error = `操作未完成：${error.message}`; ui.disconnect.failed = true; }
+    if (ui.disconnect === current) current.error = `操作未完成：${error.message}`;
   } finally { ui.applying = false; if (ui.disconnect) renderDisconnect(); await refresh(); }
 }
 
@@ -1383,27 +1384,20 @@ function renderSetup() {
   document.body.classList.add('overlay-open');
 }
 
-async function applyRecommendedVisibility(agentId, provider, selectedModel) {
-  const catalog = await requestKernel(`/kernel/api/agent-models/${encodeURIComponent(agentId)}`);
+async function applyRecommendedVisibility(agentId, provider, added) {
+  const path = `/kernel/api/agent-models/${encodeURIComponent(agentId)}`;
+  const catalog = await requestKernel(path);
   if (!Array.isArray(catalog?.models)) throw new Error('接入已保存，但无法读取模型清单，请重试推荐配置');
-  const prefix = provider + '/';
-  const choice = ui.status?.connection?.choices?.find(item => item.id === provider);
-  const models = catalog.models.map(model => {
-    if (!model.id.startsWith(prefix) || model.own) return model;
-    const id = model.id.slice(prefix.length);
-    if (successorACUModel(choice, id)) {
-      if (model.inUse || model.id === prefix + selectedModel) throw new Error('默认模型尚未迁移到上位模型，自动配置未完成');
-      return { ...model, hidden: true };
-    }
-    if (!model.hidden || !recommendedModels(choice).includes(id)) return model;
-    return { ...model, hidden: false };
-  });
-  if (!models.some((model, index) => model.hidden !== catalog.models[index].hidden)) return catalog;
-  const body = visibilityPayload({ catalog: { ...catalog, models } });
-  await request('/runtime/agents/models', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({agent:agentId,...body}) });
-  const verified = await requestKernel(`/kernel/api/agent-models/${encodeURIComponent(agentId)}`);
-  if (!Array.isArray(verified?.models) || models.some(model => !model.own && !verified.models.some(current => current.id === model.id && !!current.hidden === !!model.hidden && (model.hidden || !current.kept)))) throw new Error('模型列表尚未同步完成，请重试配置');
-  return verified;
+  const fresh = new Set(added.map(id => `${provider}/${id}`));
+  const pending = [];
+  for (const model of catalog.models) {
+    if (!fresh.has(model.id) || model.own || !(model.hidden || model.kept)) continue;
+    try {
+      await requestKernel(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({show: model.id}) });
+      model.hidden = model.kept = false;
+    } catch { pending.push(model.name || model.id); }
+  }
+  return { ...catalog, pending };
 }
 
 async function confirmSetup() {
@@ -1419,7 +1413,7 @@ async function confirmSetup() {
   render();
   try {
     const connectedAgents = [];
-    const selectedModels = new Map();
+    const roles = [];
     for (const [index, id] of setup.agents.entries()) {
       ui.progress = `配置中 ${index + 1}/${setup.agents.length}`;
       ui.setupProgress = {id, message: '正在写入并核验接入'};
@@ -1433,21 +1427,31 @@ async function confirmSetup() {
         const preserve = setup.mode !== 'single' && !setup.replace && agent?.connected && !replacement;
         const requestedModel = replacement && setup.mode !== 'single' && !setup.replace ? replacement : setup.model;
         const migrations = Object.fromEntries((agent?.roles || []).filter(role => role.key !== 'model' && role.ref?.startsWith(setup.provider + '/')).map(role => [role.key, successorACUModel(choice, role.ref.slice(setup.provider.length + 1))]).filter(([,model]) => model));
-        const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: id, provider: setup.provider, model: requestedModel, auxiliary: setup.auxiliary, ...(preserve ? { preserve: true } : {}), ...(Object.keys(migrations).length ? { migrations } : {}) }) });
+        const input = { agent: id, provider: setup.provider, model: requestedModel, auxiliary: false, ...(preserve ? { preserve: true } : {}) };
+        const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
         const configured = result.agents?.find(current => current.id === id);
         if (!configured?.wired || configured.drift && configured.drift.kind !== 'bypassed') throw new Error('未能确认应用已接入');
         connectedAgents.push(id);
-        selectedModels.set(id, preserve ? currentId : requestedModel);
+        if (setup.auxiliary || Object.keys(migrations).length) roles.push({ ...input, auxiliary: setup.auxiliary, migrations });
         ui.selected?.delete(id);
-        ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : result.runtimeSetup?.reopenDesktop ? '配置已核验 · 重新打开 ChatGPT 后生效' : preserve ? '已接入 · 保留现有模型' : setup.auxiliary && !result.runtimeSetup?.auxiliaryApplied ? '已配置 · 无可同步的辅助项' : '已配置' });
-        if (result.runtimeSetup?.auxiliaryPending) ui.results.at(-1).message += ' · 部分辅助模型待同步';
+        ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : preserve ? '已接入 · 保留现有模型' : '已配置' });
       } catch (error) { ui.results.push({ id, ok: false, message: error.message }); }
     }
+    const tools = setup.tools && connectedAgents.length ? beginToolPreparation(setup.provider, connectedAgents)
+      .catch(error => { ui.results.push({ id: 'tools', ok: false, message: `模型接入已完成，工具需重试：${error.message}` }); }) : null;
     if (connectedAgents.length) {
       ui.setupProgress = {id: '推荐模型', message: '正在同步模型列表'};
       render();
+      let added = [];
       try {
-        await prepareRecommendedModels(setup.provider);
+        const prepared = await prepareRecommendedModels(setup.provider);
+        added = prepared.added || [];
+        const pending = [
+          ...(prepared.pending || []),
+          ...(prepared.contextPending ? ['上下文建议'] : []),
+          ...(prepared.transportPending ? ['流式连接设置'] : []),
+        ];
+        if (pending.length) ui.results.push({id: '推荐模型', ok: false, message: `已保留接入 · 待同步：${pending.join('、')}`});
         if (ui.polling) await ui.polling;
         await refresh(false, true);
       } catch (error) {
@@ -1455,7 +1459,8 @@ async function confirmSetup() {
       }
       for (const id of connectedAgents) {
         try {
-          const catalog = await applyRecommendedVisibility(id, setup.provider, selectedModels.get(id));
+          const catalog = await applyRecommendedVisibility(id, setup.provider, added);
+          if (catalog.pending.length) ui.results.find(item => item.id === id).message += ` · 待显示：${catalog.pending.join('、')}`;
           if (id === 'workbuddy') {
             if (!catalog?.models?.some(m => !m.hidden && !m.kept && m.id.startsWith(setup.provider + '/'))) {
               ui.results.find(item => item.id === id).message = '已接入 Magpie · 所选来源尚无可见模型';
@@ -1466,13 +1471,14 @@ async function confirmSetup() {
         }
       }
     }
-    if (setup.tools && connectedAgents.length) {
-      ui.setupProgress = {id: '一键配置', message: '正在提交工具配置'};
-      render();
+    for (const input of roles) {
       try {
-        await beginToolPreparation(setup.provider,connectedAgents);
-      } catch (error) { ui.results.push({ id: 'tools', ok: false, message: `模型接入已完成，工具需重试：${error.message}` }); }
+        const result = await request('/runtime/agents/configure-roles', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+        if (!result.auxiliaryPending) continue;
+      } catch { /* Keep the completed connection and report the optional step. */ }
+      ui.results.find(item => item.id === input.agent).message += ' · 部分辅助模型待同步';
     }
+    if (tools) await tools;
   } finally { ui.applying = false; ui.setupProgress = null; ui.progress = ''; render(); await refresh(); }
 }
 

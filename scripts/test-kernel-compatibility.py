@@ -179,6 +179,21 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                 print(json.dumps(picks))
                 sys.exit(0)
             assert picks == expected_picks, (picks, expected_picks)
+            # Switch and disconnect through the same proxy used by the desktop.
+            # No separate gateway can be started or stopped by either action.
+            service_before = json.loads(wait("http://" + env["MAGPIE_ADDR"] + "/"))
+            state = request(origin + "/api/state")
+            codex = next(a for a in state["agents"] if a["id"] == "codex")
+            picker = next(f["options"] for f in codex["fields"] if f["key"] == "model")
+            pick = next(o["value"] for o in picker if o.get("ref") == "acu-runtime/gpt-6.1-sol")
+            switched = request(rt + "/api/set", {"agent": "codex", "field": "model", "value": pick}, token)
+            assert next(f["value"] for a in switched["agents"] if a["id"] == "codex" for f in a["fields"] if f["key"] == "model") == pick
+            disconnected = request(rt + "/kernel/api/agents/disconnect/codex", {}, token)
+            assert not next(a for a in disconnected["agents"] if a["id"] == "codex").get("wired", False)
+            assert "existing-fixture-mcp" in (Path(env["CODEX_HOME"]) / "config.toml").read_text()
+            assert not (Path(env["CODEX_HOME"]) / "auth.json").exists()
+            assert json.loads(wait("http://" + env["MAGPIE_ADDR"] + "/"))["pid"] == service_before["pid"]
+            request(rt + "/runtime/agents/configure", {"agent":"codex", "provider":"acu-runtime", "model":"acu-auto"}, token)
             # Explicit Magpie API choice is available and uses its native API.
             request(origin + "/api/set", {"agent": "codex", "field": "login", "value": "api"})
             status = request(rt + "/runtime/status")

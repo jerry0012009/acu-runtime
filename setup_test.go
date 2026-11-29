@@ -20,6 +20,12 @@ func setupRequest(host *server, body string) *httptest.ResponseRecorder {
 	return response
 }
 
+func rolesRequest(host *server, body string) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	host.configureRoles(response, httptest.NewRequest("POST", "/runtime/agents/configure-roles", strings.NewReader(body)))
+	return response
+}
+
 func modelProbe(t *testing.T, status int) accountTransport {
 	t.Helper()
 	return accountTransport(func(request *http.Request) (*http.Response, error) {
@@ -182,11 +188,7 @@ func testNativeDesktopSetup(t *testing.T) {
 				json.NewEncoder(response).Encode(map[string]any{"agents": []setupAgent{{ID: current.agent, Wired: wired, Fields: fields}}})
 			}))
 			host.desktop = true
-			host.kernel.reusedGateway = false
-			host.kernelProbe = func() (string, error) {
-				t.Error("one-click probed gateway ownership/version")
-				return "", errors.New("unavailable")
-			}
+
 			host.cloudTransport = modelProbe(t, 200)
 			body, _ := json.Marshal(map[string]any{"agent": current.agent, "provider": "acu-runtime", "model": "acu-auto", "auxiliary": current.auxiliary})
 			response := setupRequest(host, string(body))
@@ -210,6 +212,9 @@ func testNativeDesktopSetup(t *testing.T) {
 			}
 			expected := 1
 			if current.auxiliary {
+				if len(writes) != 1 || rolesRequest(host, string(body)).Code != http.StatusOK {
+					t.Fatal("optional roles were not isolated from base setup")
+				}
 				expected++
 			}
 			if current.agent == "workbuddy" {
@@ -274,7 +279,7 @@ func TestPreservedSetupMigratesAuxiliaryWithoutReplacingMain(t *testing.T) {
 				}
 				json.NewEncoder(w).Encode(map[string]any{"agents": []setupAgent{{ID: "claude", Wired: true, Fields: fields}}})
 			}))
-			response := setupRequest(host, `{"agent":"claude","provider":"acu-runtime","model":"acu-auto","preserve":true,"migrations":{"opus":"acu-auto"}}`)
+			response := rolesRequest(host, `{"agent":"claude","provider":"acu-runtime","model":"acu-auto","preserve":true,"migrations":{"opus":"acu-auto"}}`)
 			if response.Code != 200 || strings.Contains(response.Body.String(), `"auxiliaryPending":true`) != ignored || writes != 1 || fields[0].Value != "native/main" {
 				t.Fatalf("migration/readback failure: %d %s", response.Code, response.Body)
 			}
@@ -380,15 +385,5 @@ func TestPreservedCodexAutomaticallyAppliesSelectedModelWhenExternallyReplaced(t
 	r := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto","preserve":true}`)
 	if r.Code != http.StatusOK || !repaired {
 		t.Fatalf("one-click did not repair selected model: %d %s", r.Code, r.Body)
-	}
-}
-
-func TestCodexVerificationRejectsUnresolvedWiringButAllowsRestartNotice(t *testing.T) {
-	for _, kind := range []string{"unwired", "replaced", "proxied", "unreachable", "bypassed", ""} {
-		state := map[string]json.RawMessage{"agents": json.RawMessage(fmt.Sprintf(`[{"id":"codex","wired":true,"drift":{"kind":%q},"fields":[{"key":"model","value":"acu-runtime/acu-auto"}]}]`, kind))}
-		err := verifyCodexRouteState(state, []codexFieldChange{{"model", "acu-runtime/acu-auto"}}, false)
-		if (err == nil) != (kind == "bypassed" || kind == "") {
-			t.Fatalf("kind=%q error=%v", kind, err)
-		}
 	}
 }

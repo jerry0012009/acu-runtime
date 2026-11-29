@@ -148,17 +148,19 @@ func (host *server) prepareCapabilities(w http.ResponseWriter, r *http.Request) 
 				result, err = host.capabilityApply(ctx, capabilityInput{Provider: in.Provider, Agents: in.Agents, SkipVideo: true})
 			}
 			host.capabilityMu.Unlock()
-			if err != nil {
+			var partial *partialToolSetup
+			if err != nil && !errors.As(err, &partial) {
 				host.setupProgress(id, "error", "工具配置未完成", false, err)
 				return
 			}
 			if result.VideoReadingEnabled {
 				message := "图片与搜索已就绪 · 正在准备视频组件"
-				if in.VideoOnly {
+				if in.VideoOnly || partial != nil {
 					message = "正在准备视频组件"
 				}
-				host.setupProgress(id, "video", message, !in.VideoOnly, nil)
-				ctx = context.WithValue(ctx, videoProgressKey{}, func(message string) { host.setupProgress(id, "video", message, !in.VideoOnly, nil) })
+				basic := !in.VideoOnly && partial == nil
+				host.setupProgress(id, "video", message, basic, nil)
+				ctx = context.WithValue(ctx, videoProgressKey{}, func(message string) { host.setupProgress(id, "video", message, basic, nil) })
 				err = host.prepareVideoTools(ctx)
 				if err == nil {
 					host.capabilityMu.Lock()
@@ -179,7 +181,10 @@ func (host *server) prepareCapabilities(w http.ResponseWriter, r *http.Request) 
 					host.capabilityMu.Unlock()
 				}
 				if err != nil {
-					host.setupProgress(id, "error", "视频准备未完成", !in.VideoOnly, err)
+					if partial != nil {
+						err = errors.Join(partial, err)
+					}
+					host.setupProgress(id, "error", "视频准备未完成", basic, err)
 					return
 				}
 			}
@@ -188,6 +193,12 @@ func (host *server) prepareCapabilities(w http.ResponseWriter, r *http.Request) 
 				host.toolSetup.view.Phase = "complete"
 				host.toolSetup.view.Message = "工具已就绪 · 重新打开应用后使用"
 				host.toolSetup.view.BasicReady = !in.VideoOnly
+				if partial != nil {
+					host.toolSetup.view.Phase = "error"
+					host.toolSetup.view.Message = "部分工具待同步"
+					host.toolSetup.view.Error = partial.Error()
+					host.toolSetup.view.BasicReady = false
+				}
 				host.toolSetup.Unlock()
 				return
 			}
