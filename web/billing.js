@@ -220,6 +220,11 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       return value != null && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
     };
     const mediaUnits = { image: '/ 张', second: '/ 秒（基础价）', million_image_tokens: '/ 百万图片输出 tokens' };
+    const mediaBases = {
+      standard_image: '标准 API 每张', standard_image_tokens: '标准 API 图片输出 tokens', video_480p: '480p · 每秒',
+      image_medium_1k: '1024 × 1024 · Medium · 单张输出估算',
+      image_medium_4k: '3840 × 2160 · Medium · 单张输出估算',
+    };
     const capabilityScore = model => {
       const value = model.capability_benchmark?.score;
       return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
@@ -244,7 +249,8 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       const mediaUnit = Object.hasOwn(mediaUnits, media?.unit) ? mediaUnits[media.unit] : '';
       const tiers = payable.context_tiers;
       const dynamic = model.model_name === 'acu-auto';
-      const comparison = globalThis.acuPriceComparison(model);
+      const mediaComparison = mediaUnit ? globalThis.acuMediaPriceComparison(media) : undefined;
+      const comparison = mediaUnit ? {} : globalThis.acuPriceComparison(model);
       const multiplier = comparison.standard;
       const multiple = globalThis.acuFormatPriceMultiplier;
       const comparisonReference = comparison.reference;
@@ -260,6 +266,13 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       const sourceNote = officialURL && typeof sourceName === 'string' ? sourceName.split(';').slice(1).map(note => note.trim()).filter(note => note && !note.startsWith('https://')).join(' · ') : '';
       const longComparison = comparison.longInput !== undefined || comparison.longOutput !== undefined ? `<div><dt>&gt; ${comparison.longThreshold.toLocaleString('zh-CN')} tokens 倍率</dt><dd>${comparison.long !== undefined ? multiple(comparison.long) : `${multiple(comparison.longInput)} / ${multiple(comparison.longOutput)}`}</dd></div>` : '';
       const comparisonDetails = comparisonReference ? `<details class="billing-price-reference"><summary>${comparisonReference.source_type === 'official' ? '官方价对照' : '参考价对照'}</summary><dl><div><dt>输入参考价</dt><dd>${money(comparisonReference.input_cny_per_million)}</dd></div><div><dt>输出参考价</dt><dd>${money(comparisonReference.output_cny_per_million)}</dd></div><div><dt>输入 / 输出倍率</dt><dd>${multiple(comparison.input)} / ${multiple(comparison.output)}</dd></div>${longComparison}</dl><p>人民币 / 百万 tokens${comparisonReference.original_currency === 'USD' ? ` · USD/CNY ${esc(comparisonReference.fx_cny_per_usd)}` : ''}<br>${esc(comparisonSource)} · ${esc(comparisonReference.observed_at || '')}${sourceNote ? `<br>${esc(sourceNote)}` : ''}${officialURL ? `<br><a href="${esc(officialURL)}" target="_blank" rel="noopener noreferrer">查看官方定价</a>` : ''}</p></details>` : '';
+      const officialMedia = mediaComparison?.reference;
+      const mediaSource = globalThis.acuPriceSourceURL(officialMedia?.source_url);
+      const mediaBasis = officialMedia ? mediaBases[officialMedia.basis] : '';
+      const mediaDetails = officialMedia ? `<details class="billing-price-reference"><summary>官方价对照</summary><p>${esc(officialMedia.model)}${officialMedia.family_reference ? ' · 系列参考' : ''}<br>${mediaBasis}${officialMedia.estimated ? '<br>仅含图片输出，不含输入与额外费用' : ''}</p><dl><div><dt>官方${officialMedia.estimated ? '估算' : '单价'}</dt><dd>${money(mediaComparison.outputCny)} ${mediaUnit}（US$${esc(officialMedia.output_usd)}）</dd></div></dl><p>采价 ${esc(officialMedia.observed_at || '')}<br>USD/CNY ${Number(officialMedia.fx_cny_per_usd).toFixed(4)} · <a href="https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html" target="_blank" rel="noopener noreferrer">ECB</a> ${esc(officialMedia.fx_date || '')}${mediaSource ? `<br><a href="${esc(mediaSource)}" target="_blank" rel="noopener noreferrer">${officialMedia.estimated ? '查看官方计算器' : '查看官方定价'}</a>` : ''}</p></details>` : '';
+      const multiplierText = mediaComparison
+        ? `<span title="${mediaBasis}">${officialMedia.estimated || officialMedia.family_reference ? '≈' : ''}${multiple(mediaComparison.multiplier)}</span><small>${officialMedia.family_reference ? '系列参考' : officialMedia.estimated ? '输出估算' : media.unit === 'second' ? '480p' : media.unit === 'million_image_tokens' ? '图片输出' : '每张'}</small>`
+        : `<span title="人民币实付价 ÷ 同档位公开参考价折合人民币；输入、输出折扣不同时分别列示">${multiplier !== undefined ? multiple(multiplier) : comparison.input !== undefined || comparison.output !== undefined ? `<small>输入 ${multiple(comparison.input)}<br>输出 ${multiple(comparison.output)}</small>` : '—'}</span>`;
       const benchmark = model.capability_benchmark;
       const score = capabilityScore(model);
       const scoreText = value => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 1 });
@@ -280,7 +293,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
           ? `<small>${priceMoney(media.text_output_cny_per_million)} / 百万文本输出 tokens</small>` : '';
         return `<td data-price="${key}" data-label="${label}"><span class="billing-price-value">${valid ? priceMoney(value) : '—'}</span>${unit ? `<small>${unit}</small>` : ''}${textOutput}${hasTier ? `<small class="billing-price-long" aria-label="超过 ${Number(tiers.thresholdTokens).toLocaleString('zh-CN')} 输入 tokens">${priceMoney(longValue)}</small>` : ''}</td>`;
       }).join('');
-      return `<tr><td class="billing-price-model"><strong>${esc(model.display_name || model.model_name)}</strong>${model.display_name && model.display_name !== model.model_name ? `<small>${esc(model.model_name)}</small>` : ''}${dynamic ? '<small>按实际选中模型计费</small>' : ''}${tiers?.thresholdTokens > 0 ? `<small class="billing-context-label">次行：&gt; ${Number(tiers.thresholdTokens).toLocaleString('zh-CN')} 输入 tokens</small>` : ''}<div class="billing-price-meta">${reference}${comparisonDetails}</div></td><td class="billing-price-multiplier" data-label="实付倍率"><span title="人民币实付价 ÷ 同档位公开参考价折合人民币；输入、输出折扣不同时分别列示">${multiplier !== undefined ? multiple(multiplier) : comparison.input !== undefined || comparison.output !== undefined ? `<small>输入 ${multiple(comparison.input)}<br>输出 ${multiple(comparison.output)}</small>` : '—'}</span></td>${cells}<td class="billing-price-probes" data-probe-model="${esc(model.model_name)}"></td></tr>`;
+      return `<tr><td class="billing-price-model"><strong>${esc(model.display_name || model.model_name)}</strong>${model.display_name && model.display_name !== model.model_name ? `<small>${esc(model.model_name)}</small>` : ''}${dynamic ? '<small>按实际选中模型计费</small>' : ''}${tiers?.thresholdTokens > 0 ? `<small class="billing-context-label">次行：&gt; ${Number(tiers.thresholdTokens).toLocaleString('zh-CN')} 输入 tokens</small>` : ''}<div class="billing-price-meta">${reference}${comparisonDetails}${mediaDetails}</div></td><td class="billing-price-multiplier" data-label="实付倍率">${multiplierText}</td>${cells}<td class="billing-price-probes" data-probe-model="${esc(model.model_name)}"></td></tr>`;
     }).join('');
   }
 

@@ -17,8 +17,9 @@ globalThis.acuPriceModelCategories = model => {
   const domestic = /^(deepseek|glm-|kimi-|qwen|tongyi|minimax|hunyuan|hy[34](?:-|$)|tencent-hy|mimo-|doubao|seed(?:ance|ream)|step(?:-|[0-9])|ling-|baichuan|yi-|internlm|telechat|skywork|aquila|pangu|chatglm|baidu-|ernie-)/i.test(name)
     || /(deepseek|zhipu|moonshot|kimi|alibaba|qwen|minimax|hunyuan|tencent|xiaomi|stepfun|bytedance|doubao|baichuan|01\\.ai)/i.test(vendor);
   const openSource = /^(deepseek|glm-|qwen|mimo-|mistral|llama|gemma|gpt-oss|nemotron|granite|yi-|step-|internlm|hunyuan|ling-|baichuan|solar-|falcon|olmo|phi-|command-r)/i.test(name);
-  const image = endpoints.some(endpoint => /image-generation/i.test(endpoint)) || /(^|[-/])(gpt-image|dall-e|imagen|imagine-image|[^/]*-image(?:-|$))/i.test(name);
-  const video = endpoints.some(endpoint => /video/i.test(endpoint)) || /(^|[-/])(sora|veo|kling|seedance|hailuo|runway|wanx?|luma|imagine-video)([-/]|$)/i.test(name);
+  const unit = model?.media_pricing?.unit;
+  const image = unit === 'image' || unit === 'million_image_tokens' || endpoints.some(endpoint => /image-generation/i.test(endpoint)) || /(^|[-/])(gpt-image|dall-e|imagen|imagine-image|[^/]*-image(?:-|$))/i.test(name);
+  const video = unit === 'second' || endpoints.some(endpoint => /video/i.test(endpoint)) || /(^|[-/])(sora|veo|kling|seedance|hailuo|runway|wanx?|luma|imagine-video)([-/]|$)/i.test(name);
   return {
     open_source: openSource,
     overseas: !domestic && !name.startsWith('acu-'),
@@ -26,7 +27,7 @@ globalThis.acuPriceModelCategories = model => {
     video,
     openai: /^(gpt-|gpt$|o[1-9](?:-|$)|chatgpt-|codex(?:-|$)|dall-e|gpt-image)/i.test(name) || /openai/i.test(vendor),
     claude: /^claude-/i.test(name) || /anthropic/i.test(vendor),
-    gemini: /^gemini-/i.test(name) || /google/i.test(vendor),
+    gemini: /^(gemini-|nano-banana-)/i.test(name) || /google/i.test(vendor),
     grok: /^grok-/i.test(name) || /x\\.ai|xai/i.test(vendor)
   };
 };
@@ -46,6 +47,26 @@ globalThis.acuFilterPriceModels = (models, selected) => {
     });
   });
 };
+globalThis.acuMediaPriceComparison = media => {
+  const reference = media?.official_reference;
+  if (!reference || media.unit !== reference.unit) return;
+  const expectedUnit = Object.hasOwn(mediaReferenceBases, reference.basis) && mediaReferenceBases[reference.basis];
+  if (expectedUnit !== media.unit || typeof reference.model !== 'string' || !reference.model.trim()) return;
+  if (![reference.output_usd, reference.fx_cny_per_usd].every(value => Number.isFinite(value) && value > 0)) return;
+  const outputCny = reference.output_usd * reference.fx_cny_per_usd;
+  if (!Number.isFinite(outputCny) || outputCny <= 0 || !Number.isFinite(media.output_cny) || media.output_cny < 0) return;
+  const multiplier = media.output_cny / outputCny;
+  if (Number.isFinite(multiplier)) return { reference, outputCny, multiplier };
+};
+
+const mediaReferenceBases = Object.freeze({
+  standard_image: 'image',
+  standard_image_tokens: 'million_image_tokens',
+  video_480p: 'second',
+  image_medium_1k: 'image',
+  image_medium_4k: 'image',
+});
+
 globalThis.acuPriceComparison = model => {
   const reference = model.comparison_reference;
   const payable = model.payable;
