@@ -222,7 +222,7 @@ func TestQuietCodexNativeIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	repairHost := &server{kernel: k, desktop: true}
-	err = repairHost.prepareCodexSetupRoute(ctx, "acu-runtime", []string{"acu-auto"})
+	_, err = repairHost.repairPreservedCodex(ctx, codexFieldChange{"model", "acu-runtime/acu-auto"})
 	if err != nil {
 		t.Fatal("preserved Codex drift repair", err)
 	}

@@ -1404,27 +1404,24 @@ async function applyRecommendedVisibility(agentId, provider, selectedModel) {
 async function confirmSetup() {
   if (ui.applying || ui.accountBusy || !ui.status?.ready || !ui.setup || ui.setup.loading || !ui.setup.model || !ui.setup.agents.size) return;
   const setup = { ...ui.setup, agents: [...ui.setup.agents] };
+  const status = ui.status;
   ui.lastSetup = setup;
   closeOverlay();
   ui.applying = true;
-  ui.results = ui.results.filter(result => !setup.agents.includes(result.id));
-  ui.progress = '准备模型目录';
-  ui.setupProgress = {id: '一键配置', message: '正在准备模型目录'};
+  ui.results = ui.results.filter(result => !setup.agents.includes(result.id) && result.id !== '推荐模型');
+  ui.progress = '正在接入';
+  ui.setupProgress = {id: '一键配置', message: '正在接入所选应用'};
   render();
   try {
-    await prepareRecommendedModels(setup.provider);
-    if (ui.polling) await ui.polling;
-    await refresh(false, true);
-    if (!ui.status?.ready || !ui.status.connection?.known) throw new Error('本机内核尚未恢复，未开始写入应用配置');
-    if (!ui.status.connection.choices?.some(choice => choice.id === setup.provider && choice.models?.includes(setup.model))) throw new Error('所选 Key 或模型已变化，请重新选择');
     const connectedAgents = [];
+    const selectedModels = new Map();
     for (const [index, id] of setup.agents.entries()) {
       ui.progress = `配置中 ${index + 1}/${setup.agents.length}`;
       ui.setupProgress = {id, message: '正在写入并核验接入'};
       render();
       try {
-        const agent = ui.status?.agents?.find(agent => agent.id === id);
-        const choice = ui.status?.connection?.choices?.find(item => item.id === setup.provider);
+        const agent = status.agents?.find(agent => agent.id === id);
+        const choice = status.connection?.choices?.find(item => item.id === setup.provider);
         const current = agent?.modelOptions?.find(option => option.value === agent.model)?.ref || agent?.roles?.find(role => role.key === 'model')?.ref || agent?.model;
         const currentId = current?.startsWith(setup.provider + '/') ? current.slice(setup.provider.length + 1) : '';
         const replacement = successorACUModel(choice, currentId);
@@ -1433,12 +1430,30 @@ async function confirmSetup() {
         const migrations = Object.fromEntries((agent?.roles || []).filter(role => role.key !== 'model' && role.ref?.startsWith(setup.provider + '/')).map(role => [role.key, successorACUModel(choice, role.ref.slice(setup.provider.length + 1))]).filter(([,model]) => model));
         const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: id, provider: setup.provider, model: requestedModel, auxiliary: setup.auxiliary, ...(preserve ? { preserve: true } : {}), ...(Object.keys(migrations).length ? { migrations } : {}) }) });
         const configured = result.agents?.find(current => current.id === id);
-        if (!configured?.wired || configured.drift && configured.drift.kind !== 'bypassed') throw new Error('自动配置未通过核验，原配置已保留');
+        if (!configured?.wired || configured.drift && configured.drift.kind !== 'bypassed') throw new Error('未能确认应用已接入');
         connectedAgents.push(id);
-        await applyRecommendedVisibility(id, setup.provider, preserve ? currentId : requestedModel);
+        selectedModels.set(id, preserve ? currentId : requestedModel);
         ui.selected?.delete(id);
         ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : result.runtimeSetup?.reopenDesktop ? '配置已核验 · 重新打开 ChatGPT 后生效' : preserve ? '已接入 · 保留现有模型' : setup.auxiliary && !result.runtimeSetup?.auxiliaryApplied ? '已配置 · 无可同步的辅助项' : '已配置' });
       } catch (error) { ui.results.push({ id, ok: false, message: error.message }); }
+    }
+    if (connectedAgents.length) {
+      ui.setupProgress = {id: '推荐模型', message: '正在同步模型列表'};
+      render();
+      try {
+        await prepareRecommendedModels(setup.provider);
+        if (ui.polling) await ui.polling;
+        await refresh(false, true);
+      } catch (error) {
+        ui.results.push({id: '推荐模型', ok: false, message: `应用已接入，推荐目录未刷新：${error.message}`});
+      }
+      for (const id of connectedAgents) {
+        try {
+          await applyRecommendedVisibility(id, setup.provider, selectedModels.get(id));
+        } catch (error) {
+          ui.results.find(item => item.id === id).message += ` · 模型列表未同步：${error.message}`;
+        }
+      }
     }
     if (setup.tools && connectedAgents.length) {
       ui.setupProgress = {id: '一键配置', message: '正在提交工具配置'};
@@ -1447,8 +1462,7 @@ async function confirmSetup() {
         await beginToolPreparation(setup.provider,connectedAgents);
       } catch (error) { ui.results.push({ id: 'tools', ok: false, message: `模型接入已完成，工具需重试：${error.message}` }); }
     }
-  } catch (error) { ui.results.push(...setup.agents.map(id => ({id, ok: false, message: `模型目录准备未完成：${error.message}`}))); }
-  finally { ui.applying = false; ui.setupProgress = null; ui.progress = ''; render(); await refresh(); }
+  } finally { ui.applying = false; ui.setupProgress = null; ui.progress = ''; render(); await refresh(); }
 }
 
 async function beginToolPreparation(provider, agents, videoOnly = false) {
