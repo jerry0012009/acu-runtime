@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -70,16 +69,6 @@ func nativeCatalogManagement(ctx context.Context, executable string, action func
 	return action(control)
 }
 
-func (host *server) catalogMutation(ctx context.Context, action func(*kernelState) error) error {
-	if !host.useQuietSetup() {
-		return action(host.kernel)
-	}
-	_, err := host.kernel.changeCodexQuietlyWith(ctx, nil, false, func(executable string) error {
-		return nativeCatalogManagement(ctx, executable, action)
-	})
-	return err
-}
-
 func runCatalogCLI(ctx context.Context, executable string, args []string) error {
 	command := exec.CommandContext(ctx, executable, args...)
 	hideProcess(command)
@@ -116,22 +105,7 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 	})
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
-	if host.desktop && runtime.GOOS == "windows" {
-		if !host.allowCodexDesktopChange(w) {
-			return
-		}
-		valid := false
-		for _, choice := range host.connection(ctx).Choices {
-			if choice.ID == input.Provider {
-				valid = true
-			}
-		}
-		if !valid {
-			host.json(w, http.StatusBadRequest, map[string]string{"error": "所选 ACU Key 不可用，未更改配置"})
-			return
-		}
-	}
-	err := host.catalogMutation(ctx, func(k *kernelState) error {
+	err := func(k *kernelState) error {
 		var providers struct {
 			Providers []syncProvider `json:"providers"`
 		}
@@ -231,7 +205,7 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		return nil
-	})
+	}(host.kernel)
 	if err != nil {
 		host.json(w, 409, map[string]string{"error": err.Error()})
 		return
@@ -285,13 +259,10 @@ func (host *server) syncAgentModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if input.Agent == "codex" && !host.allowCodexDesktopChange(w) {
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	var result map[string]any
-	err := host.catalogMutation(ctx, func(k *kernelState) error {
+	err := func(k *kernelState) error {
 		if input.Expected != nil {
 			var current agentCatalog
 			if err := k.exchange(ctx, "GET", "/api/agent-models/"+input.Agent, nil, &current); err != nil {
@@ -329,7 +300,7 @@ func (host *server) syncAgentModels(w http.ResponseWriter, r *http.Request) {
 			body["widen"] = input.Widen
 		}
 		return k.exchange(ctx, "POST", "/api/agent-models/"+input.Agent, body, &result)
-	})
+	}(host.kernel)
 	if err != nil {
 		host.json(w, 409, map[string]string{"error": err.Error()})
 		return

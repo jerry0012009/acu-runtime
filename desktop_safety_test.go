@@ -63,19 +63,6 @@ func TestDesktopGuardAllowsCompatibleAndBlocksOldOrUnknownKernel(t *testing.T) {
 	}
 }
 
-func TestRecommendationBlocksBeforeCloudOrKernel(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("Windows Codex compatibility guard")
-	}
-	host, _ := testServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("blocked recommendation reached kernel") }))
-	host.desktop = true
-	host.kernelProbe = func() (string, error) { return "0.1.3359", nil }
-	w := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto"}`)
-	if w.Code != http.StatusConflict {
-		t.Fatalf("status %d: %s", w.Code, w.Body)
-	}
-}
-
 func TestCompatibleKernelCannotBypassQuietRoutingViaRestartOrCatalog(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows quiet routing")

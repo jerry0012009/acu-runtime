@@ -194,211 +194,122 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 			supported = true
 		}
 	}
-	if !supported || input.Provider == "" || input.Model == "" {
+	if !supported || input.Provider == "" {
 		host.json(response, 400, map[string]string{"error": "请选择 Agent、Key 和模型"})
 		return
 	}
 	ctx, cancel := context.WithTimeout(request.Context(), 120*time.Second)
 	defer cancel()
-	if input.Agent == "codex" && runtime.GOOS == "windows" && !host.allowCodexDesktopChange(response) {
-		return
-	}
-	available := false
-	availableModels := map[string]bool{}
-	for _, choice := range host.connection(ctx).Choices {
-		if choice.ID != input.Provider {
-			continue
-		}
-		for _, model := range choice.Models {
-			availableModels[model] = true
-			if model == input.Model {
-				available = true
-			}
-		}
-	}
-	if !available {
-		host.json(response, 400, map[string]string{"error": "所选 Key 或模型已删除、停用，请重新选择"})
-		return
-	}
-	state, err := host.kernel.readState(ctx)
-	var agents []setupAgent
-	if err != nil || json.Unmarshal(state["agents"], &agents) != nil {
-		host.json(response, 400, map[string]string{"error": "无法读取 Agent 配置"})
-		return
-	}
-	var target *setupAgent
-	for index := range agents {
-		if agents[index].ID == input.Agent {
-			target = &agents[index]
-		}
-	}
-	if target == nil || target.CLIMissing {
-		host.json(response, 400, map[string]string{"error": "未检测到此 Agent"})
-		return
-	}
-	migrations, migrationErr := setupMigrations(target.Fields, input.Provider, input.Migrations, availableModels)
-	if migrationErr != nil {
-		host.json(response, 400, map[string]string{"error": migrationErr.Error()})
-		return
-	}
-	if input.Agent == "codex" && input.Preserve && target.Wired && target.needsRepair() {
-		model := pickACU(target.Fields, "model", input.Provider, input.Model)
-		for _, field := range target.Fields {
-			if field.Key != "model" {
-				continue
-			}
-			for _, option := range field.Options {
-				if option.Value == field.Value && strings.HasPrefix(option.Ref, input.Provider+"/") {
-					model = field.Value
-				}
-			}
-		}
-		if model == "" {
-			host.json(response, http.StatusConflict, map[string]string{"error": "当前 Key 无可用 Codex 模型，自动配置未写入"})
-			return
-		}
-		result, repairErr := host.repairPreservedCodex(ctx, append([]codexFieldChange{{"model", model}}, migrations...)...)
-		if repairErr != nil {
-			host.json(response, http.StatusConflict, map[string]string{"error": "Codex 自动修复未完成：" + repairErr.Error()})
-			return
-		}
-		result["runtimeSetup"], _ = json.Marshal(map[string]any{"reopenDesktop": host.desktop})
-		host.json(response, http.StatusOK, result)
-		return
-	}
-	if input.Preserve && target.Wired && target.Drift == nil && host.useQuietSetup() && input.Agent == "codex" {
-		for _, field := range target.Fields {
-			if field.Key != "model" {
-				continue
-			}
-			for _, option := range field.Options {
-				if option.Value == field.Value && strings.HasPrefix(option.Ref, input.Provider+"/") {
-					input.Model = strings.TrimPrefix(option.Ref, input.Provider+"/")
-					input.Preserve = false
-					break
-				}
-			}
-		}
-	}
-	if input.Preserve && target.Wired && len(migrations) == 0 {
-		host.json(response, 200, state)
-		return
-	}
-	main := pickACU(target.Fields, "model", input.Provider, input.Model)
-	if input.Preserve && target.Wired {
-		for _, field := range target.Fields {
-			if field.Key == "model" {
-				main = field.Value
-			}
-		}
-	}
-	if input.Agent != "workbuddy" && main == "" {
-		host.json(response, 400, map[string]string{"error": "此 Agent 暂不支持所选 ACU 模型，请更换模型"})
-		return
-	}
 	var result map[string]json.RawMessage
-	if host.useQuietSetup() && input.Agent == "codex" {
-		fields := []string{"model"}
-		if input.Auxiliary {
-			fields = append(fields, "small", "opus", "sonnet", "haiku", "fable", "subagent", "subagent_model")
-		}
-		changes := []codexFieldChange{}
-		for _, field := range fields {
-			if _, migrating := input.Migrations[field]; migrating {
-				continue
-			}
-			if input.Preserve && target.Wired {
-				if field == "model" {
-					changes = append(changes, codexFieldChange{field, main})
-				}
-				continue
-			}
-			if value := pickACU(target.Fields, field, input.Provider, input.Model); value != "" {
-				changes = append(changes, codexFieldChange{field, value})
-			}
-		}
-		changes = append(changes, migrations...)
-		result, err = host.kernel.changeCodexQuietly(ctx, changes, false)
+	path := "/api/agents/connect/" + input.Agent
+	body := map[string]string{}
+	main := ""
+	if input.Agent != "workbuddy" && (input.Model != "" || input.Preserve) {
+		// Resolve the exact native picker value, not a guessed model slug.
+		state, err := host.kernel.readState(ctx)
 		if err != nil {
-			host.json(response, 409, map[string]string{"error": err.Error()})
+			host.json(response, 503, map[string]string{"error": err.Error()})
 			return
 		}
-		result["runtimeSetup"], _ = json.Marshal(map[string]any{"reopenDesktop": true, "auxiliaryApplied": len(changes) - 1})
-		host.json(response, 200, result)
-		return
-	}
-	if !target.Wired {
-		if err := host.kernel.exchange(ctx, "POST", "/api/agents/connect/"+input.Agent, map[string]any{}, &result); err != nil {
-			host.json(response, 400, map[string]string{"error": err.Error()})
-			return
-		}
-	}
-	fields := []string{"model"}
-	if input.Auxiliary {
-		fields = append(fields, "small", "opus", "sonnet", "haiku", "fable", "subagent", "subagent_model")
-	}
-	auxiliaryApplied := 0
-	changes := []codexFieldChange{}
-	for _, field := range fields {
-		if _, migrating := input.Migrations[field]; migrating {
-			continue
-		}
-		if input.Preserve && target.Wired {
-			continue
-		}
-		value := pickACU(target.Fields, field, input.Provider, input.Model)
-		if value == "" {
-			continue
-		}
-		changes = append(changes, codexFieldChange{field, value})
-	}
-	changes = append(changes, migrations...)
-	for _, change := range changes {
-		if err := host.kernel.exchange(ctx, "POST", "/api/set", map[string]string{"agent": input.Agent, "field": change.Field, "value": change.Value}, &result); err != nil {
-			host.json(response, 400, map[string]string{"error": "部分配置已写入，请重试：" + err.Error()})
-			return
-		}
-		if change.Field != "model" {
-			auxiliaryApplied++
+		before := setupAgentFrom(state, input.Agent)
+		switch {
+		case input.Preserve && before.Wired && !before.needsRepair():
+			result = state
+		case input.Preserve && before.Wired && before.Drift != nil && before.Drift.Kind == "unwired":
+			path = "/api/agents/reapply/" + input.Agent
+		case input.Model != "":
+			main = pickACU(before.Fields, "model", input.Provider, input.Model)
+			if main == "" {
+				host.json(response, 400, map[string]string{"error": "Magpie 当前没有所选来源的模型选项，未替换成其他来源"})
+				return
+			}
+			if before.Wired && !before.needsRepair() && before.hasValue("model", main) {
+				result = state
+			}
+			path = "/api/set"
+			body = map[string]string{"agent": input.Agent, "field": "model", "value": main}
 		}
 	}
 	if result == nil {
-		result, err = host.kernel.readState(ctx)
-	}
-	if err != nil {
-		host.json(response, 400, map[string]string{"error": "配置后读取状态失败，请重新检测"})
-		return
-	}
-	var verified []setupAgent
-	confirmed := false
-	if json.Unmarshal(result["agents"], &verified) == nil {
-		for _, agent := range verified {
-			if agent.ID != input.Agent || !agent.Wired || agent.needsRepair() {
-				continue
-			}
-			confirmed = input.Agent == "workbuddy"
-			for _, field := range agent.Fields {
-				if field.Key == "model" && field.Value == main {
-					confirmed = true
-				}
-			}
-			for _, change := range changes {
-				matched := false
-				for _, field := range agent.Fields {
-					if field.Key == change.Field && field.Value == change.Value {
-						matched = true
-					}
-				}
-				confirmed = confirmed && matched
+		if err := host.kernel.exchange(ctx, "POST", path, body, &result); err != nil {
+			// The response may have been lost after the write. Read, never replay.
+			result, _ = host.kernel.readState(ctx)
+			actual := setupAgentFrom(result, input.Agent)
+			if !actual.Wired || actual.needsRepair() || main != "" && !actual.hasValue("model", main) {
+				host.json(response, 400, map[string]string{"error": err.Error()})
+				return
 			}
 		}
 	}
-	if !confirmed {
-		host.json(response, 400, map[string]string{"error": "未确认所选模型已生效，部分配置可能已写入，请重新检测"})
+	actual := setupAgentFrom(result, input.Agent)
+	if !actual.Wired || actual.needsRepair() || main != "" && !actual.hasValue("model", main) {
+		host.json(response, 409, map[string]string{"error": "Magpie 尚未确认所选接入配置，未撤回已保存的设置"})
 		return
 	}
-	result["runtimeSetup"], _ = json.Marshal(map[string]int{"auxiliaryApplied": auxiliaryApplied})
+	// Optional role changes cannot veto or undo the native connection.
+	applied := 0
+	pending := false
+	if input.Auxiliary || len(input.Migrations) > 0 {
+		// Native mutation responses may use the same interned option lists as GET state.
+		if err := expandKernelOptions(result); err != nil {
+			pending = true
+		}
+		fields := setupAgentFrom(result, input.Agent).Fields
+		for key, model := range input.Migrations {
+			changes, err := setupMigrations(fields, input.Provider, map[string]string{key: model}, map[string]bool{model: true})
+			if err != nil {
+				pending = true
+				continue
+			}
+			if !host.applySetupRole(ctx, input.Agent, changes[0]) {
+				pending = true
+			} else {
+				applied++
+			}
+		}
+		if input.Auxiliary && !input.Preserve {
+			for _, key := range []string{"small", "opus", "sonnet", "haiku", "fable", "subagent", "subagent_model"} {
+				if _, migrating := input.Migrations[key]; migrating {
+					continue
+				}
+				if value := pickACU(fields, key, input.Provider, input.Model); value != "" {
+					if !host.applySetupRole(ctx, input.Agent, codexFieldChange{key, value}) {
+						pending = true
+					} else {
+						applied++
+					}
+				}
+			}
+		}
+	}
+	result["runtimeSetup"], _ = json.Marshal(map[string]any{"auxiliaryApplied": applied, "auxiliaryPending": pending})
 	host.json(response, 200, result)
+}
+
+func setupAgentFrom(state map[string]json.RawMessage, id string) setupAgent {
+	var agents []setupAgent
+	_ = json.Unmarshal(state["agents"], &agents)
+	for _, a := range agents {
+		if a.ID == id {
+			return a
+		}
+	}
+	return setupAgent{}
+}
+
+func (a setupAgent) hasValue(field, value string) bool {
+	for _, f := range a.Fields {
+		if f.Key == field && f.Value == value {
+			return true
+		}
+	}
+	return false
+}
+
+func (host *server) applySetupRole(ctx context.Context, id string, change codexFieldChange) bool {
+	var result map[string]json.RawMessage
+	err := host.kernel.exchange(ctx, "POST", "/api/set", map[string]string{"agent": id, "field": change.Field, "value": change.Value}, &result)
+	return err == nil && setupAgentFrom(result, id).hasValue(change.Field, change.Value)
 }
 
 func setupMigrations(fields []setupField, provider string, requested map[string]string, available map[string]bool) ([]codexFieldChange, error) {

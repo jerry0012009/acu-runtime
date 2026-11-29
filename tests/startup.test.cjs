@@ -397,13 +397,33 @@ test('recommendation follows the selected model and only offers supported Agent 
   assert.equal(JSON.parse(posts(instance)[0].body).model, 'gpt-6.1-sol');
 });
 
-test('no compatible models blocks confirmation instead of guessing from the account list', async () => {
+test('empty native model options use native connect without guessing a default', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), modelOptions: [] }] });
   await instance.run('configureAgent("codex")');
-  assert(instance.elements.overlay.innerHTML.includes('暂无兼容模型'));
-  assert(instance.elements.overlay.innerHTML.includes('data-confirm-setup disabled'));
+  assert(instance.elements.overlay.innerHTML.includes('使用 Magpie 原生接入'));
+  assert(!instance.elements.overlay.innerHTML.includes('data-confirm-setup disabled'));
   await instance.run('confirmSetup()');
-  assert.equal(posts(instance).length, 0);
+  assert.equal(JSON.parse(posts(instance)[0].body).model, '');
+});
+
+test('WorkBuddy needs no default model even while optional settings are loading', async () => {
+  const connection = connected();
+  connection.choices[0].models = [];
+  let resolveSettings;
+  const pending = new Promise(resolve => { resolveSettings = resolve; });
+  const instance = await setup({ready:true, connection, agents:[{id:'workbuddy',name:'WorkBuddy',detected:true}]}, route => {
+    if (route === '/api/settings') return pending;
+    if (route === '/runtime/agents/configure') return {body:{agents:[{id:'workbuddy',wired:true}]}};
+  });
+  const opening = instance.run('configureAgent("workbuddy")');
+  await new Promise(resolve => setImmediate(resolve));
+  assert(instance.run('ui.setup.loading'));
+  assert(!instance.elements.overlay.innerHTML.includes('data-confirm-setup disabled'));
+  await instance.run('confirmSetup()');
+  resolveSettings({body:{}});
+  await opening;
+  assert.equal(JSON.parse(posts(instance)[0].body).model, '');
+  assert.equal(instance.run('ui.results.find(r=>r.id==="workbuddy").ok'), true);
 });
 
 test('one-click accepts native restart-only drift and explains reopening', async () => {
@@ -461,8 +481,6 @@ test('a dismissed recommendation does not reopen when settings arrive', async ()
   const opening = instance.run('configureAgent("codex")');
   await new Promise(resolve => setImmediate(resolve));
   assert(instance.run('ui.setup.loading'));
-  await instance.run('confirmSetup()');
-  assert.equal(posts(instance).length, 0);
   instance.run('closeOverlay()');
   resolveSettings({ body: {} });
   await opening;
@@ -891,7 +909,7 @@ test('existing Agent setup reveals available recommended models without replacin
   const result=await instance.run('applyRecommendedVisibility("codex","acu-runtime","acu-auto",true)');
   assert.deepEqual(JSON.parse(posts(instance).at(-1).body),{agent:'codex',hidden:['acu-runtime/gemini-4-carbon']});
   assert.equal(instance.run('ui.status.agents[0].model'),native.model);
-  assert.equal(result,undefined);
+  assert(result.models.some(m=>m.id==='acu-runtime/claude-fable-5-2' && !m.hidden));
 });
 
 for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) {

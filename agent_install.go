@@ -209,12 +209,7 @@ func (host *server) configureInstalledAgent(ctx context.Context, id, provider, m
 		}
 		return errors.New("应用已安装，模型配置未完成，请重试")
 	}
-	host.capabilityMu.Lock()
-	defer host.capabilityMu.Unlock()
-	toolsCtx, cancel := context.WithTimeout(ctx, 8*time.Minute)
-	defer cancel()
-	_, err := host.capabilityApply(toolsCtx, capabilityInput{Provider: provider, Agents: []string{id}})
-	return err
+	return nil
 }
 
 func (host *server) runAgentInstall(ctx context.Context, id, provider, model string, update bool) {
@@ -383,7 +378,15 @@ func (host *server) runAgentInstall(ctx context.Context, id, provider, model str
 		message += " 没有 ChatGPT 账号时，ACU 内核自动使用 API 模式。已有窗口请保存工作后重新打开；云端账号功能仍需官方登录。"
 	}
 	if id == "workbuddy" {
-		message += " 如应用要求登录，请使用微信、手机号等官方方式完成；ACU 模型已准备。请保存工作后重新打开应用，让新增模型和工具生效。"
+		message += " 如应用要求登录，请使用微信、手机号等官方方式完成。"
+	}
+	host.capabilityMu.Lock()
+	toolsCtx, cancelTools := context.WithTimeout(ctx, 8*time.Minute)
+	_, toolsErr := host.capabilityApply(toolsCtx, capabilityInput{Provider: provider, Agents: []string{id}})
+	cancelTools()
+	host.capabilityMu.Unlock()
+	if toolsErr != nil {
+		message += " 部分工具待同步，可在图片、视频与搜索中继续。"
 	}
 	s.phase("complete", message)
 	if err = openInstalledAgent(ctx, id); err != nil {
@@ -424,7 +427,7 @@ func (host *server) agentInstaller(w http.ResponseWriter, r *http.Request) {
 		host.json(w, 400, map[string]string{"error": "此应用请使用客户端内更新"})
 		return
 	}
-	if !in.Update && (in.Provider == "" || in.Model == "") {
+	if !in.Update && in.Provider == "" {
 		host.json(w, 400, map[string]string{"error": "请先连接 ACU 并选择可用模型"})
 		return
 	}
@@ -440,9 +443,7 @@ func (host *server) agentInstaller(w http.ResponseWriter, r *http.Request) {
 	if !in.Update {
 		for _, p := range host.connection(ctx).Choices {
 			if p.ID == in.Provider {
-				for _, m := range p.Models {
-					valid = valid || m == in.Model
-				}
+				valid = true
 			}
 		}
 	}

@@ -80,10 +80,10 @@ func TestAgentSetupRejectsInvalidSelectionBeforeWrites(t *testing.T) {
 		`{"agent":"codex","provider":"acu-runtime","model":"not-enabled"}`,
 	} {
 		host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-			if request.Method != "GET" || request.URL.Path != "/api/providers" {
+			if request.Method != "GET" || request.URL.Path != "/api/state" {
 				t.Errorf("invalid selection triggered a write: %s", request.URL.Path)
 			}
-			io.WriteString(response, setupProviders)
+			io.WriteString(response, `{"agents":[]}`)
 		}))
 		if response := setupRequest(host, body); response.Code != 400 {
 			t.Fatalf("invalid selection accepted: %s", response.Body)
@@ -93,6 +93,25 @@ func TestAgentSetupRejectsInvalidSelectionBeforeWrites(t *testing.T) {
 
 func TestAgentSetupUsesExactNativeModelAndPreservesOtherSettings(t *testing.T) {
 	testNativeDesktopSetup(t)
+}
+
+func TestNativeWriteLostResponseReadsBackWithoutReplaying(t *testing.T) {
+	writes := 0
+	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/agents/connect/workbuddy":
+			writes++
+			http.Error(w, "fixture lost acknowledgement", 502)
+		case "/api/state":
+			io.WriteString(w, `{"agents":[{"id":"workbuddy","wired":true}]}`)
+		default:
+			t.Errorf("unexpected preflight or recovery %s", r.URL.Path)
+		}
+	}))
+	response := setupRequest(host, `{"agent":"workbuddy","provider":"acu-runtime"}`)
+	if response.Code != 200 || writes != 1 {
+		t.Fatalf("status=%d writes=%d", response.Code, writes)
+	}
 }
 
 func testNativeDesktopSetup(t *testing.T) {
@@ -121,6 +140,7 @@ func testNativeDesktopSetup(t *testing.T) {
 			host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 				switch request.URL.Path {
 				case "/api/providers":
+					t.Error("basic setup rechecked the provider registry")
 					io.WriteString(response, setupProviders)
 					return
 				case "/api/provider/key":
@@ -142,6 +162,7 @@ func testNativeDesktopSetup(t *testing.T) {
 						return
 					}
 					if input["field"] == "model" && !current.ignored {
+						wired = true
 						selected = input["value"]
 					}
 					for index := range fields {
@@ -161,8 +182,11 @@ func testNativeDesktopSetup(t *testing.T) {
 				json.NewEncoder(response).Encode(map[string]any{"agents": []setupAgent{{ID: current.agent, Wired: wired, Fields: fields}}})
 			}))
 			host.desktop = true
-			host.kernel.reusedGateway = true
-			host.kernelProbe = func() (string, error) { return kernelVersion, nil }
+			host.kernel.reusedGateway = false
+			host.kernelProbe = func() (string, error) {
+				t.Error("one-click probed gateway ownership/version")
+				return "", errors.New("unavailable")
+			}
 			host.cloudTransport = modelProbe(t, 200)
 			body, _ := json.Marshal(map[string]any{"agent": current.agent, "provider": "acu-runtime", "model": "acu-auto", "auxiliary": current.auxiliary})
 			response := setupRequest(host, string(body))
@@ -173,7 +197,7 @@ func testNativeDesktopSetup(t *testing.T) {
 				return
 			}
 			if current.failed || current.ignored {
-				if response.Code != 400 || !strings.Contains(response.Body.String(), "部分配置") {
+				if response.Code < 400 {
 					t.Fatalf("partial write was claimed successful: %s", response.Body)
 				}
 				return
@@ -181,7 +205,7 @@ func testNativeDesktopSetup(t *testing.T) {
 			if response.Code != 200 || strings.Contains(response.Body.String(), "fixture-secret") {
 				t.Fatalf("setup failed or leaked key: %s", response.Body)
 			}
-			if (connects == 0) != current.wired || connects > 1 {
+			if (connects == 1) != (current.agent == "workbuddy") || connects > 1 {
 				t.Fatalf("unexpected reconnect count: %d", connects)
 			}
 			expected := 1
@@ -251,7 +275,7 @@ func TestPreservedSetupMigratesAuxiliaryWithoutReplacingMain(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"agents": []setupAgent{{ID: "claude", Wired: true, Fields: fields}}})
 			}))
 			response := setupRequest(host, `{"agent":"claude","provider":"acu-runtime","model":"acu-auto","preserve":true,"migrations":{"opus":"acu-auto"}}`)
-			if (response.Code == 200) == ignored || writes != 1 || fields[0].Value != "native/main" {
+			if response.Code != 200 || strings.Contains(response.Body.String(), `"auxiliaryPending":true`) != ignored || writes != 1 || fields[0].Value != "native/main" {
 				t.Fatalf("migration/readback failure: %d %s", response.Code, response.Body)
 			}
 		})
