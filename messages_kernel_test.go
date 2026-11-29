@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -92,10 +93,39 @@ func TestMessagesToolStreamThroughRuntimeKernel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k.exe, k.enforceVersion = binary, true
-	defer k.shutdown()
-	if err := k.start(ctx); err != nil {
-		t.Fatal(err)
+	if os.Getenv("ACU_MESSAGES_LAUNCH") == "direct" {
+		admin, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := admin.Addr().String()
+		admin.Close()
+		key := secret()
+		t.Setenv("ACU_KERNEL_KEY", key)
+		t.Setenv("MAGPIE_WEB_KEY", key)
+		k, err = newKernel("http://" + addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(binary, "web", "--addr", addr, "--no-open", "--gateway")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+		ready, stop := context.WithTimeout(ctx, 30*time.Second)
+		defer stop()
+		for k.authenticate(ready) != nil {
+			if ready.Err() != nil {
+				t.Fatal("standalone kernel did not start")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	} else {
+		k.exe, k.enforceVersion = binary, true
+		defer k.shutdown()
+		if err := k.start(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	p := acuConnectionFields(networkRoute{Base: up.URL, Proxy: "direct"}, "not-a-real-key")
 	chat := os.Getenv("ACU_MESSAGES_WIRE") == "chat"
