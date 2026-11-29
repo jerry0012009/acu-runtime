@@ -186,20 +186,27 @@ func TestCodexResponsesHistoryOverNativeGateway(t *testing.T) {
 
 	// Windows incident: the bulk of an 8.9 MB replay was inline images in
 	// function results. A per-model cap is opt-in; ordinary routes keep them.
-	var pngData bytes.Buffer
 	encoder := png.Encoder{CompressionLevel: png.NoCompression}
-	if err := encoder.Encode(&pngData, image.NewNRGBA(image.Rect(0, 0, 375, 400))); err != nil {
-		t.Fatal(err)
+	// Distinct screenshots exercise the cap independently of the kernel's
+	// deduplication of identical history images.
+	imagePart := func(index byte) map[string]string {
+		t.Helper()
+		var pngData bytes.Buffer
+		img := image.NewNRGBA(image.Rect(0, 0, 375, 400))
+		img.Pix[0], img.Pix[3] = index, 255
+		if err := encoder.Encode(&pngData, img); err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"type": "input_image", "image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngData.Bytes())}
 	}
-	imagePart := map[string]string{"type": "input_image", "image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngData.Bytes())}
 	textPart := func(text string) map[string]string { return map[string]string{"type": "input_text", "text": text} }
 	input := []map[string]any{{"role": "user", "content": "history-marker: inspect screenshots"}}
 	for i := range 11 {
 		callID := fmt.Sprintf("call_%d", i)
 		input = append(input, map[string]any{"type": "function_call", "call_id": callID, "name": "screenshot", "arguments": "{}"},
-			map[string]any{"type": "function_call_output", "call_id": callID, "output": []map[string]string{textPart("screenshot-result-marker"), imagePart}})
+			map[string]any{"type": "function_call_output", "call_id": callID, "output": []map[string]string{textPart("screenshot-result-marker"), imagePart(byte(i))}})
 	}
-	input = append(input, map[string]any{"role": "user", "content": []map[string]string{textPart("latest-message-marker"), imagePart}})
+	input = append(input, map[string]any{"role": "user", "content": []map[string]string{textPart("latest-message-marker"), imagePart(11)}})
 	for _, count := range []int{12, 2} {
 		if count == 2 {
 			config["new"] = false
