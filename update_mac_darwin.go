@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,75 @@ import (
 	"syscall"
 	"time"
 )
+
+func (host *server) installOrPrepareMacUpdate(ctx context.Context, release *updateRelease) error {
+	var autoErr error
+	if release.URL != "" {
+		autoErr = host.downloadMacUpdate(ctx, release)
+		if autoErr == nil {
+			return nil
+		}
+		log.Printf("Mac automatic update deferred: %v", autoErr)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if release.DMGURL == "" {
+		return errors.New("当前版本仍可使用；请从官网下载对应的 Mac 安装包")
+	}
+	return host.prepareMacInstaller(ctx, release, macInstallerDirectories(), updateClient(6*time.Minute), openMacInstaller)
+}
+
+func openMacInstaller(ctx context.Context, path string) error {
+	return exec.CommandContext(ctx, "/usr/bin/open", path).Run()
+}
+
+func (host *server) prepareMacInstaller(ctx context.Context, release *updateRelease, dirs []string, client *http.Client, open func(context.Context, string) error) error {
+	for _, dir := range dirs {
+		root, err := os.MkdirTemp(dir, "ACU-Runtime-Update-"+release.Version+"-")
+		if err != nil {
+			continue
+		}
+		name := fmt.Sprintf("ACU-Runtime-%s-macos-%s.dmg", release.Version, runtime.GOARCH)
+		file := filepath.Join(root, name)
+		if err := downloadUpdatePackage(ctx, client, updateDownloadSources(release.DMGURL), file, release.DMGSHA, host.macUpdateProgress); err != nil {
+			_ = os.RemoveAll(root)
+			log.Printf("Mac manual installer download: %v", err)
+			return errors.New("当前版本仍可使用；未能下载已校验的安装包，请重试或从官网下载")
+		}
+		message := "安装包已下载：" + file
+		openCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		if err := open(openCtx, file); err == nil {
+			message = "安装包已打开，可退出旧版后将新版拖入「应用程序」。"
+		}
+		cancel()
+		host.update.mu.Lock()
+		host.update.view.Phase = "manual"
+		host.update.view.Message = message
+		host.update.manualFile = file
+		host.update.mu.Unlock()
+		return nil
+	}
+	return errors.New("当前版本仍可使用；无法保存安装包，请从官网下载")
+}
+
+func macInstallerDirectories() []string {
+	var dirs []string
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, "Downloads"))
+	}
+	if cache, err := os.UserCacheDir(); err == nil {
+		dirs = append(dirs, cache)
+	}
+	return append(dirs, os.TempDir())
+}
+
+func (host *server) macUpdateProgress(done, total int64) {
+	host.update.mu.Lock()
+	host.update.view.Downloaded = done
+	host.update.view.Total = total
+	host.update.mu.Unlock()
+}
 
 type macUpdatePlan struct {
 	Target        string `json:"target"`
@@ -156,12 +226,7 @@ func (host *server) downloadMacUpdate(ctx context.Context, release *updateReleas
 		}
 	}()
 	archive := filepath.Join(root, "update.zip")
-	err = downloadUpdatePackage(ctx, updateClient(6*time.Minute), updateDownloadSources(release.URL), archive, release.SHA256, func(done, total int64) {
-		host.update.mu.Lock()
-		host.update.view.Downloaded = done
-		host.update.view.Total = total
-		host.update.mu.Unlock()
-	})
+	err = downloadUpdatePackage(ctx, updateClient(6*time.Minute), updateDownloadSources(release.URL), archive, release.SHA256, host.macUpdateProgress)
 	if err != nil {
 		return fmt.Errorf("更新包下载或校验失败，当前安装未变更：%w", err)
 	}
@@ -248,10 +313,14 @@ func (host *server) downloadMacUpdate(ctx context.Context, release *updateReleas
 }
 
 func applyMacUpdate(path string) error {
-	return applyMacUpdateWith(path, launchUpdatedMac, func(target string) { _ = exec.Command("/usr/bin/open", "-n", target).Run() })
+	return applyMacUpdateWith(path, launchUpdatedMac, func(target string) { _ = exec.Command("/usr/bin/open", "-n", target).Run() }, func(bundle string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(ctx, "/usr/bin/open", "-R", bundle).Run()
+	})
 }
 
-func applyMacUpdateWith(path string, launch func(context.Context, string, string, string) (*os.Process, error), restartOld func(string)) error {
+func applyMacUpdateWith(path string, launch func(context.Context, string, string, string) (*os.Process, error), restartOld, revealCandidate func(string)) error {
 	root := filepath.Dir(path)
 	if !filepath.IsAbs(path) || filepath.Base(path) != "plan.json" || !strings.HasPrefix(filepath.Base(root), ".acu-runtime-update-") {
 		return errors.New("Invalid update plan path")
@@ -309,6 +378,8 @@ func applyMacUpdateWith(path string, launch func(context.Context, string, string
 	// Renames stay on the same volume and preserve a full rollback bundle.
 	backup := filepath.Join(root, "previous.app")
 	if err = os.Rename(plan.Target, backup); err != nil {
+		restartOld(plan.Target)
+		revealCandidate(candidate)
 		return err
 	}
 	if err = os.Rename(candidate, plan.Target); err != nil {
@@ -316,6 +387,7 @@ func applyMacUpdateWith(path string, launch func(context.Context, string, string
 			return fmt.Errorf("Old bundle retained at %s: %w", backup, restoreErr)
 		}
 		restartOld(plan.Target)
+		revealCandidate(candidate)
 		return err
 	}
 	process, healthErr := launch(ctx, plan.Target, plan.Version, plan.KernelVersion)
@@ -330,7 +402,7 @@ func applyMacUpdateWith(path string, launch func(context.Context, string, string
 				return fmt.Errorf("New process did not exit; old bundle retained at %s", backup)
 			}
 		}
-		if err = os.Rename(plan.Target, filepath.Join(root, "failed.app")); err != nil {
+		if err = os.Rename(plan.Target, candidate); err != nil {
 			return fmt.Errorf("New application failed; backup retained at %s: %w", backup, err)
 		}
 		if err = os.Rename(backup, plan.Target); err != nil {
@@ -338,6 +410,7 @@ func applyMacUpdateWith(path string, launch func(context.Context, string, string
 		}
 		restartOld(plan.Target)
 		_ = os.WriteFile(filepath.Join(root, "result.json"), []byte(`{"status":"rolled_back"}`), 0600)
+		revealCandidate(candidate)
 		return healthErr
 	}
 	result, _ := json.Marshal(map[string]any{"status": "completed", "pid": process.Pid})
@@ -362,6 +435,13 @@ func launchUpdatedMac(ctx context.Context, target, version, kernel string) (*os.
 	if err = command.Start(); err != nil {
 		return nil, err
 	}
+	if err := waitUpdatedMac(ctx, address, command.Process.Pid, version, kernel); err != nil {
+		return command.Process, err
+	}
+	return command.Process, nil
+}
+
+func waitUpdatedMac(ctx context.Context, address string, pid int, version, kernel string) error {
 	client := &http.Client{Timeout: 2 * time.Second}
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
@@ -379,18 +459,18 @@ func launchUpdatedMac(ctx context.Context, target, version, kernel string) (*os.
 			}
 			e = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&status)
 			response.Body.Close()
-			if e == nil && status.PID == command.Process.Pid && status.Desktop && status.Ready && status.Version == version && status.Update.Kernel == kernel {
-				serving, probeErr := readServingKernel(ctx)
-				if probeErr == nil && !desktopVersionNewer(kernel, serving.Version) {
-					return command.Process, nil
-				}
+			if response.StatusCode == http.StatusOK && e == nil && status.PID == pid && status.Desktop && status.Ready && status.Version == version && status.Update.Kernel == kernel {
+				// The bundle and its packaged kernel were verified before replacement.
+				// Ready verifies the control connection; an independent Magpie can
+				// legitimately keep serving an older version after Runtime restarts.
+				return nil
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return command.Process, ctx.Err()
+			return ctx.Err()
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	return command.Process, errors.New("新版未完成启动验证，已尝试恢复旧应用")
+	return errors.New("新版未完成启动验证，已尝试恢复旧应用")
 }

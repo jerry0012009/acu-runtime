@@ -1,7 +1,10 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package main
 
-import "net/url"
+import (
+	"net/http"
+	"net/url"
+)
 
-func systemUpdateProxy(string) *url.URL { return nil }
+func systemUpdateProxy(*http.Request) *url.URL { return nil }

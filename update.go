@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.1.150"
+const appVersion = "0.1.151"
 const updateRepository = "https://github.com/jerry0012009/acu-runtime"
 const updateAPI = "https://api.github.com/repos/jerry0012009/acu-runtime/releases/latest"
 const updateDownloadCDN = "https://cdn.gh-proxy.com/" // Same mirror as the website installer downloads.
@@ -33,6 +33,8 @@ type updateRelease struct {
 	Version string `json:"version"`
 	URL     string `json:"-"`
 	SHA256  string `json:"-"`
+	DMGURL  string `json:"-"`
+	DMGSHA  string `json:"-"`
 	Notes   string `json:"notes"`
 	Page    string `json:"page"`
 }
@@ -47,8 +49,9 @@ type updateView struct {
 	Total      int64          `json:"total,omitempty"`
 }
 type updateState struct {
-	mu   sync.Mutex
-	view updateView
+	mu         sync.Mutex
+	view       updateView
+	manualFile string
 }
 
 func (u *updateState) snapshot(desktop bool) updateView {
@@ -193,7 +196,7 @@ func updateProxy(request *http.Request) (*url.URL, error) {
 			return http.ProxyFromEnvironment(request)
 		}
 	}
-	return systemUpdateProxy(request.URL.Scheme), nil
+	return systemUpdateProxy(request), nil
 }
 
 func parseSystemProxy(value, scheme string) *url.URL {
@@ -264,6 +267,17 @@ func checkUpdate(ctx context.Context, client *http.Client, endpoint, current, pl
 	if platform == "darwin" {
 		name = fmt.Sprintf("ACU-Runtime-%s-macos-%s.app.zip", version, arch)
 	}
+	var dmgURL, dmgSHA string
+	if platform == "darwin" && updatePlatformSupported(platform, arch) {
+		dmgName := strings.TrimSuffix(name, ".app.zip") + ".dmg"
+		for _, a := range release.Assets {
+			digest := strings.TrimPrefix(a.Digest, "sha256:")
+			if a.Name == dmgName && a.URL == updateRepository+"/releases/download/"+release.Tag+"/"+dmgName && digestPattern.MatchString(digest) && a.Size > 0 && a.Size <= 128<<20 {
+				dmgURL, dmgSHA = a.URL, digest
+				break
+			}
+		}
+	}
 	for _, a := range release.Assets {
 		if a.Name != name {
 			continue
@@ -271,13 +285,19 @@ func checkUpdate(ctx context.Context, client *http.Client, endpoint, current, pl
 		expected := updateRepository + "/releases/download/" + release.Tag + "/" + name
 		digest := strings.TrimPrefix(a.Digest, "sha256:")
 		if !updatePlatformSupported(platform, arch) || a.URL != expected || !digestPattern.MatchString(digest) || a.Size <= 0 || a.Size > 128<<20 {
+			if dmgURL != "" {
+				break
+			}
 			return nil, errors.New("更新包缺少可信校验信息，未下载")
 		}
 		notes := release.Body
 		if len(notes) > 6000 {
 			notes = notes[:6000]
 		}
-		return &updateRelease{Version: version, URL: a.URL, SHA256: digest, Notes: notes, Page: updateRepository + "/releases/tag/" + release.Tag}, nil
+		return &updateRelease{Version: version, URL: a.URL, SHA256: digest, DMGURL: dmgURL, DMGSHA: dmgSHA, Notes: notes, Page: updateRepository + "/releases/tag/" + release.Tag}, nil
+	}
+	if dmgURL != "" {
+		return &updateRelease{Version: version, DMGURL: dmgURL, DMGSHA: dmgSHA, Page: updateRepository + "/releases/tag/" + release.Tag}, nil
 	}
 	return nil, errors.New("新版尚未提供适合此设备的安装包，当前版本可继续使用")
 }
@@ -298,6 +318,22 @@ func (host *server) updates(response http.ResponseWriter, request *http.Request)
 		return
 	}
 	action := strings.TrimPrefix(request.URL.Path, "/runtime/update/")
+	if action == "open-installer" {
+		file, release := u.manualFile, u.view.Release
+		u.mu.Unlock()
+		if runtime.GOOS != "darwin" || file == "" || release == nil || !verifyKernel(file, release.DMGSHA) {
+			host.json(response, 400, map[string]string{"error": "本机安装包不可用，请重新下载"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(request.Context(), 10*time.Second)
+		defer cancel()
+		if err := openMacInstaller(ctx, file); err != nil {
+			host.json(response, 400, map[string]string{"error": "请在 Finder 中打开：" + file})
+			return
+		}
+		host.json(response, 200, u.snapshot(host.desktop))
+		return
+	}
 	if action == "install" {
 		host.agentInstall.mu.Lock()
 		installingAgent := host.agentInstall.running
@@ -312,6 +348,7 @@ func (host *server) updates(response http.ResponseWriter, request *http.Request)
 	switch action {
 	case "check":
 		u.view = updateView{Phase: "checking"}
+		u.manualFile = ""
 	case "install":
 		if candidate == nil || !newerVersion(candidate.Version, appVersion) {
 			u.mu.Unlock()
@@ -361,7 +398,7 @@ func (host *server) updates(response http.ResponseWriter, request *http.Request)
 }
 func (host *server) downloadUpdate(ctx context.Context, release *updateRelease) error {
 	if runtime.GOOS == "darwin" {
-		return host.downloadMacUpdate(ctx, release)
+		return host.installOrPrepareMacUpdate(ctx, release)
 	}
 	return host.downloadWindowsUpdate(ctx, release)
 }
