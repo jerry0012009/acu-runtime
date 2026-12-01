@@ -2,7 +2,7 @@
 
 精简一键配置推荐模型，默认保留 14 个常用候选：`acu-auto`、GPT-6.2
 Sol/Astra、GPT-6.1 Terra、GPT-6 Luna、Claude Opus 5.5、Claude Fable 5.2、
-Claude Haiku 5.5、DeepSeek V4.1 Flash/Pro、Gemini 4 Hydrogen、GLM 5.3、
+Claude Haiku 5.5、DeepSeek V4.1 Flash、DeepSeek V4 Pro、Gemini 4 Hydrogen、GLM 5.3、
 Kimi K3.1 Pro 和 Grok 4.7。GPT-6.1 Sol 退出默认推荐；同产品线旧版本
 仍留在其他可选模型中。
 同一产品线的旧版本继续留在其他可选模型中，不再自动进入推荐组。
