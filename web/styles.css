@@ -331,6 +331,7 @@ h1{font-size:25px;font-weight:650;letter-spacing:-.5px}
 .batch-configure { font-size: 11px; min-height: 34px; }
 .model-summary { margin-top: 12px; flex: 1; }
 .model-flow { list-style: none; padding: 0; margin: 8px 0; }
+.model-list-section { padding: 12px 0 4px; font-size: .82rem; font-weight: 600; color: var(--acu-muted); }
 .flow-row { border-bottom: 1px solid var(--acu-line); }
 .flow-row:last-child { border-bottom: 0; }
 .flow-line { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 10px 2px; list-style: none; }

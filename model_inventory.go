@@ -14,6 +14,7 @@ type agentCatalogModel struct {
 	InUse  bool   `json:"inUse,omitempty"`
 	Own    bool   `json:"own,omitempty"`
 	Kept   bool   `json:"kept,omitempty"`
+	Off    bool   `json:"off,omitempty"`
 }
 
 type agentCatalog struct {
@@ -21,6 +22,7 @@ type agentCatalog struct {
 	Own       bool                `json:"own"`
 	OwnHidden bool                `json:"ownHidden"`
 	Only      bool                `json:"only"`
+	Joins     bool                `json:"joins,omitempty"`
 }
 
 type agentRole struct {

@@ -90,24 +90,24 @@ type syncProvider struct {
 
 func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Provider       string            `json:"provider"`
-		Models         []string          `json:"models"`
-		ModelPrefixes  []string          `json:"modelPrefixes"`
-		ExcludedModels []string          `json:"excludedModels"`
-		Superseded     map[string]string `json:"superseded"`
+		Provider string   `json:"provider"`
+		Agents   []string `json:"agents"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&input) != nil || input.Provider == "" || len(input.Models) > 100 || len(input.ExcludedModels) > 100 {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&input) != nil || input.Provider == "" || len(input.Agents) > len(supportedAgents) {
 		host.json(w, 400, map[string]string{"error": "无法读取模型同步配置"})
 		return
 	}
-	input.Models = slices.DeleteFunc(input.Models, func(id string) bool {
-		return slices.Contains(input.ExcludedModels, id)
-	})
 	ctx, cancel := context.WithTimeout(r.Context(), 180*time.Second)
 	defer cancel()
-	added := []string{}
+	host.recommendationMu.Lock()
+	if host.recommendationEvidence == nil {
+		host.recommendationEvidence = map[string]map[string]map[string]bool{}
+	}
+	delete(host.recommendationEvidence, input.Provider)
+	delete(host.recommendationDropped, input.Provider)
+	dropped := []string{}
+	enabled := []string{}
 	transportPending := false
-	pending := []string{}
 	err := func(k *kernelState) error {
 		var providers struct {
 			Providers []syncProvider `json:"providers"`
@@ -116,13 +116,13 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		found, setTransport := false, false
-		previouslyEnabled := map[string]bool{}
+		previouslyListed := map[string]bool{}
 		for _, p := range providers.Providers {
 			if p.ID != input.Provider || p.Off {
 				continue
 			}
 			for _, model := range p.Models {
-				previouslyEnabled[model.ID] = model.On
+				previouslyListed[model.ID] = true
 			}
 			for _, address := range []string{p.Chat, p.Responses, p.Anthropic} {
 				if _, err := acuBase(address); err == nil {
@@ -143,6 +143,15 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 		}
 		var refreshed struct {
 			Provider syncProvider `json:"provider"`
+			Dropped  []string     `json:"dropped"`
+		}
+		before := map[string]agentCatalog{}
+		for _, id := range input.Agents {
+			if supportsRecommendationSync(id) {
+				if catalog, err := host.readAgentCatalog(ctx, id); err == nil {
+					before[id] = catalog
+				}
+			}
 		}
 		if err := k.exchange(ctx, "POST", "/api/provider/models", map[string]string{"id": input.Provider}, &refreshed); err != nil {
 			return err
@@ -150,78 +159,53 @@ func (host *server) prepareModels(w http.ResponseWriter, r *http.Request) {
 		if setTransport && (refreshed.Provider.Socket == nil || *refreshed.Provider.Socket != "off") {
 			transportPending = true
 		}
-		wanted := map[string]bool{}
-		for _, id := range input.Models {
-			wanted[id] = true
+		if refreshed.Provider.ID != input.Provider || refreshed.Provider.Models == nil {
+			return errors.New("无法核验所选 Key 的模型目录")
 		}
-		args := []string{"provider", "models", input.Provider}
-		available := map[string]bool{}
-		for _, m := range refreshed.Provider.Models {
-			available[m.ID] = true
+		for _, model := range refreshed.Provider.Models {
+			if model.On {
+				enabled = append(enabled, model.ID)
+			}
 		}
-		for _, m := range refreshed.Provider.Models {
-			if slices.Contains(input.ExcludedModels, m.ID) {
+		for _, id := range refreshed.Dropped {
+			if !slices.Contains(enabled, id) {
+				dropped = append(dropped, id)
+			}
+		}
+		if host.recommendationDropped == nil {
+			host.recommendationDropped = map[string]map[string]bool{}
+		}
+		host.recommendationDropped[input.Provider] = map[string]bool{}
+		for _, id := range dropped {
+			host.recommendationDropped[input.Provider][id] = true
+		}
+		evidence := map[string]map[string]bool{}
+		for id, previous := range before {
+			current, err := host.readAgentCatalog(ctx, id)
+			if err != nil || current.Only != previous.Only || current.Joins != previous.Joins {
 				continue
 			}
-			if successor := input.Superseded[m.ID]; successor != "" && available[successor] {
-				continue
-			}
-			matches := wanted[m.ID]
-			for _, prefix := range input.ModelPrefixes {
-				if prefix == "gemini-4-" && strings.HasPrefix(m.ID, prefix) {
-					matches = true
+			newlyVisible := map[string]bool{}
+			for _, model := range current.Models {
+				modelID, matches := strings.CutPrefix(model.ID, input.Provider+"/")
+				if matches && !previouslyListed[modelID] && slices.Contains(enabled, modelID) && !model.Kept && !model.Off && !slices.ContainsFunc(previous.Models, func(old agentCatalogModel) bool { return old.ID == model.ID }) {
+					newlyVisible[model.ID] = true
 				}
 			}
-			if matches && m.ID != "" && !strings.ContainsAny(m.ID, "\r\n, ") {
-				if !m.On {
-					args = append(args, "+"+m.ID)
-				} else if !previouslyEnabled[m.ID] {
-					added = append(added, m.ID)
-				}
-			}
+			evidence[id] = newlyVisible
 		}
-		if len(args) == 3 {
-			return nil
-		}
-		k.mu.Lock()
-		executable := k.exe
-		k.mu.Unlock()
-		if executable == "" {
-			return errors.New("无法找到配套内核")
-		}
-		// Reconcile the native result even if its CLI failed after writing.
-		_ = runCatalogCLI(ctx, executable, args)
-		var verified struct {
-			Providers []syncProvider `json:"providers"`
-		}
-		if err := k.exchange(ctx, "GET", "/api/providers", nil, &verified); err != nil {
-			return err
-		}
-		for _, argument := range args[3:] {
-			id, found := strings.TrimPrefix(argument, "+"), false
-			for _, p := range verified.Providers {
-				if p.ID == input.Provider {
-					for _, m := range p.Models {
-						if m.ID == id && m.On {
-							found = true
-						}
-					}
-				}
-			}
-			if !found {
-				pending = append(pending, id)
-				continue
-			}
-			added = append(added, id)
-		}
+		host.recommendationEvidence[input.Provider] = evidence
+		// Do not change provider picks: native JoinPicks can affect other
+		// Agents, and an existing provider-off model may be user-disabled.
 		return nil
 	}(host.kernel)
+	host.recommendationMu.Unlock()
 	if err != nil {
 		host.json(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
 	contextPending := host.ensureACUContext(ctx, input.Provider) != nil
-	host.json(w, 200, map[string]any{"ok": true, "added": added, "pending": pending, "contextPending": contextPending, "transportPending": transportPending})
+	host.json(w, 200, map[string]any{"ok": true, "enabled": enabled, "dropped": dropped, "contextPending": contextPending, "transportPending": transportPending})
 }
 
 func (host *server) syncAgentModels(w http.ResponseWriter, r *http.Request) {
@@ -269,6 +253,8 @@ func (host *server) syncAgentModels(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
 	var result map[string]any
+	host.recommendationMu.Lock()
+	defer host.recommendationMu.Unlock()
 	err := func(k *kernelState) error {
 		if input.Expected != nil {
 			var current agentCatalog
@@ -277,6 +263,9 @@ func (host *server) syncAgentModels(w http.ResponseWriter, r *http.Request) {
 			}
 			if !reflect.DeepEqual(current, *input.Expected) {
 				return errors.New("模型列表已在其他位置变化，请取消后重新打开再修改")
+			}
+			if err := host.rememberManualVisibility(input.Agent, current, input.Operations); err != nil {
+				return err
 			}
 		}
 		if len(input.Operations) > 0 {

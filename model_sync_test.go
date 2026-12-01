@@ -270,13 +270,13 @@ func TestPrepareModelsRejectsUnknownOrForeignProviders(t *testing.T) {
 	}
 }
 
-func TestPrepareModelsDoesNotEnableSupersededCandidate(t *testing.T) {
+func TestPrepareModelsDoesNotEnableUnpickedCandidate(t *testing.T) {
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/providers":
 			io.WriteString(w, setupProviders)
 		case "/api/provider/models":
-			io.WriteString(w, `{"provider":{"models":[{"id":"claude-fable-5-1","on":false},{"id":"claude-fable-5-2","on":true}]}}`)
+			io.WriteString(w, `{"provider":{"id":"acu-runtime","models":[{"id":"claude-fable-5-1","on":false},{"id":"claude-fable-5-2","on":true}]}}`)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
@@ -294,7 +294,7 @@ func TestPrepareModelsDoesNotWidenExcludedModel(t *testing.T) {
 		case "/api/providers":
 			io.WriteString(w, setupProviders)
 		case "/api/provider/models":
-			io.WriteString(w, `{"provider":{"models":[{"id":"gemini-4-carbon","on":false},{"id":"gemini-4-hydrogen","on":true}]}}`)
+			io.WriteString(w, `{"provider":{"id":"acu-runtime","models":[{"id":"gemini-4-carbon","on":false},{"id":"gemini-4-hydrogen","on":true}]}}`)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}

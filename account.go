@@ -580,6 +580,17 @@ func (host *server) saveConnection(ctx context.Context, address, key string, kee
 		delete(body, "proxy")
 	}
 	body["models"], body["new"] = ids, !found
+	var before map[string]agentCatalog
+	if !found && host.recommendationFile != "" {
+		host.recommendationMu.Lock()
+		defer host.recommendationMu.Unlock()
+		before = map[string]agentCatalog{}
+		for _, agent := range supportedAgents {
+			if catalog, err := host.readAgentCatalog(ctx, agent.ID); err == nil {
+				before[agent.ID] = catalog
+			}
+		}
+	}
 	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/provider/save", body, nil); err != nil {
 		return err
 	}
@@ -593,6 +604,11 @@ func (host *server) saveConnection(ctx context.Context, address, key string, kee
 	// catalog. Refresh the saved provider as the native editor does.
 	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/provider/models", map[string]string{"id": "acu-runtime"}, nil); err != nil {
 		return err
+	}
+	if len(before) > 0 {
+		// The connection is already saved. A failed receipt leaves its
+		// models of unknown origin, so later sync will preserve them.
+		_ = host.recordNewConnection(ctx, networkProviderID, before)
 	}
 	if err := host.applyClaudeCompactsLocked(ctx); err != nil {
 		return err

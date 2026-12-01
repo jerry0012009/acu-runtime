@@ -201,8 +201,10 @@ function activeChoice() {
 }
 
 // Recommended candidates are intersected with the account's current model list.
-const recommendedACUModels = ['acu-auto', 'claude-fable-5-2', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-astra', 'gpt-6-luna', 'gemini-4-hydrogen', 'gemini-4-argon', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'glm-5.3-flash', 'glm-5.3', 'deepseek-v4-pro', 'deepseek-v4.1-flash', 'deepseek-v4.1-flash-1017', 'kimi-k3.1-pro', 'kimi-k3', 'grok-4.7', 'gemini-3.8-flash', 'claude-sonnet-5', 'claude-fable-5-1'];
-const manualOnlyACUModels = ['gemini-4-carbon'];
+// Keep the default small and predictable: automatic routing, two current
+// frontier variants, one stable Claude pair, one general Gemini and one
+// inexpensive general model. The provider's full list remains available.
+const recommendedACUModels = ['acu-auto', 'claude-fable-5-2', 'claude-opus-5-5', 'deepseek-v4.1-flash', 'gemini-4-hydrogen', 'gpt-6.2-astra', 'gpt-6.2-sol'];
 const supersedingACUModels = {
   'claude-opus-4-8': 'claude-opus-5-5', 'claude-opus-4.8': 'claude-opus-5-5', 'claude-opus-5': 'claude-opus-5-5', 'claude-opus-5.5': 'claude-opus-5-5',
   'claude-fable-5': 'claude-fable-5-2', 'claude-fable-5-1': 'claude-fable-5-2',
@@ -213,6 +215,7 @@ const supersedingACUModels = {
   'claude-sonnet-4-6': 'claude-sonnet-5-5',
   'gpt-5.4': 'gpt-6.2-sol', 'gpt-5.5': 'gpt-6.2-sol', 'gpt-5.6': 'gpt-6.2-sol',
   'gpt-5.6-sol': 'gpt-6.2-sol', 'gpt-5.6-sol-fast': 'gpt-6.2-sol',
+  'gpt-6-sol': 'gpt-6.2-sol', 'gpt-6.1-sol': 'gpt-6.2-sol', 'gpt-6-astra': 'gpt-6.2-astra',
   'gpt-5.6-terra': 'gpt-6.1-terra', 'gpt-5.6-terra-fast': 'gpt-6.1-terra',
   'gpt-5.6-luna': 'gpt-6-luna', 'gpt-5.6-luna-fast': 'gpt-6-luna',
   'deepseek-v4-flash': 'deepseek-v4.1-flash',
@@ -222,19 +225,26 @@ function successorACUModel(choice, model) {
   return successor && choice?.models?.includes(successor) ? successor : '';
 }
 function recommendedModels(choice) {
-  return [...recommendedACUModels.filter(model => choice?.models?.includes(model) && !successorACUModel(choice, model)), ...(choice?.models || []).filter(model => model.startsWith('gemini-4-') && !recommendedACUModels.includes(model))]
-    .filter(model => !manualOnlyACUModels.includes(model));
+  return recommendedACUModels.filter(model => choice?.models?.includes(model) && !successorACUModel(choice, model));
 }
 
 function setupModels(choice, accepts = () => true) {
-  const preferred = recommendedModels(choice).filter(accepts);
-  return preferred.length ? preferred : (choice?.models || []).filter(accepts);
+  const recommended = recommendedModels(choice).filter(accepts);
+  return [...recommended, ...(choice?.models || []).filter(model => !recommended.includes(model) && accepts(model)).sort((a, b) => a.localeCompare(b))];
+}
+
+function setupModelOptions(choice, models, selected) {
+  const recommended = new Set(recommendedModels(choice));
+  return [[true, '推荐模型'], [false, '其他可选']].map(([preferred, label]) => {
+    const options = models.filter(model => recommended.has(model) === preferred).map(model => `<option value="${escapeHTML(model)}" ${selected === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('');
+    return options ? `<optgroup label="${label}">${options}</optgroup>` : '';
+  }).join('');
 }
 
 function agentRecommendation(agent, choice, selectedModel, settings) {
   const options = agent?.modelOptions || [];
   const nativeModels = [...new Set(options.filter(option => !option.ref && option.value).map(option => option.label || option.value))];
-  const availableModels = setupModels(choice, model => agent.id === 'workbuddy' || options.some(option => option.ref === `${choice.id}/${model}`) || agent.catalog?.models?.some(option => option.id === `${choice.id}/${model}`));
+  const availableModels = setupModels(choice, model => agent.id === 'workbuddy' || (options.some(option => option.ref === `${choice.id}/${model}`) && !agent.catalog?.models?.some(row => row.id === `${choice.id}/${model}` && modelIsHidden(agent, row))));
   const recommendedModel = availableModels.includes('acu-auto') ? 'acu-auto' : availableModels[0] || '';
   const model = availableModels.includes(selectedModel) ? selectedModel : recommendedModel;
   const namesByAgent = {
@@ -396,7 +406,7 @@ function modelFacts(agent) {
   const label = role => ({ model: '默认模型', small: '快速任务', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable', subagent: '子任务模型', subagent_model: '子任务模型', memories: '记忆任务' })[role.key] || role.key;
   const roleRows = roles.map(role => ({ key: role.key, value: role.value, name: role.name, label: label(role), model: role.name || role.ref?.split('/').slice(1).join('/') || role.value, destination: role.group && !role.ref ? role.group : routeName(role.ref), ref: role.ref }));
   const configured = agent.connected && !agent.needsRepair;
-  const enabled = acu.filter(model => !model.hidden && !(model.own && catalog?.ownHidden) && !manualOnlyACUModels.includes(model.id.split('/').slice(1).join('/')));
+  const enabled = acu.filter(model => !modelIsHidden(agent, model));
   const recommendationRank = model => {const index=recommendedACUModels.indexOf(model.id.split('/').slice(1).join('/'));return index<0?999:index;};
   const top = [...enabled].sort((left, right) => recommendationRank(left)-recommendationRank(right)).slice(0, 3);
   const nativeEntries = [...new Map((agent.modelOptions || []).filter(option => !option.ref && option.value).map(option => [option.value, { id: option.value, name: option.label || option.value, group: `${agent.name} 原生`, own: true, nativeOption: true, inUse: option.value === agent.model }])).values()];
@@ -404,7 +414,7 @@ function modelFacts(agent) {
 }
 
 function modelIsHidden(agent, model) {
-  return Boolean(model.hidden || (model.own && agent.catalog?.ownHidden));
+  return Boolean(model.hidden || model.off || (model.own && agent.catalog?.ownHidden));
 }
 
 function isRoutingGroup(model) {
@@ -420,13 +430,12 @@ function modelOptionLabel(option, agent) {
 
 function modelOptionGroup(option, agent) {
   if (isRoutingGroup(option)) return '高级配置';
-  const ref = option.ref || option.value || '';
+  const ref = option.ref || option.id || option.value || '';
   const source = (ui.status?.connection?.choices || []).find(choice => ref.startsWith(choice.id + '/'));
   if (source) {
     const model = ref.slice(source.id.length + 1);
     if (recommendedModels(source).includes(model)) return '推荐模型 · ACU';
-    if (manualOnlyACUModels.includes(model)) return '手动选用 · ACU';
-    return '其他来源';
+    return '其他可选 · ACU';
   }
   if (!option.ref) return `${agent.name} 原生`;
   return '其他来源';
@@ -442,14 +451,10 @@ function agentModelSelect(agent, role = null) {
   options = options.filter(option => {
     if (option.value === current) return true;
     if (isRoutingGroup(option)) return false;
-    const ref = option.ref || option.value || '';
-    const choice = (ui.status?.connection?.choices || []).find(item => ref.startsWith(item.id + '/'));
-    if (!choice) return true;
-    const model = ref.slice(choice.id.length + 1);
-    return recommendedModels(choice).includes(model) || manualOnlyACUModels.includes(model);
+    const model = agent.catalog?.models?.find(model => model.id === (option.ref || option.value));
+    return !model || !modelIsHidden(agent, model);
   });
-  const groupRank = { '推荐模型 · ACU': 0, [`${agent.name} 原生`]: 1, '手动选用 · ACU': 2, '其他来源': 3, '高级配置': 4 };
-  const acuRank = new Map(recommendedACUModels.map((model, index) => [model, index]));
+  const groupRank = { '推荐模型 · ACU': 0, '其他可选 · ACU': 1, [`${agent.name} 原生`]: 2, '其他来源': 3, '高级配置': 4 };
   options.sort((left, right) => {
     const leftGroup = modelOptionGroup(left, agent);
     const rightGroup = modelOptionGroup(right, agent);
@@ -458,7 +463,7 @@ function agentModelSelect(agent, role = null) {
     const rightRef = right.ref || right.value || '';
     const leftModel = leftRef.includes('/') ? leftRef.split('/').slice(1).join('/') : leftRef;
     const rightModel = rightRef.includes('/') ? rightRef.split('/').slice(1).join('/') : rightRef;
-    return (acuRank.get(leftModel) ?? 999) - (acuRank.get(rightModel) ?? 999) || String(left.label || left.value).localeCompare(String(right.label || right.value));
+    return String(left.label || leftModel).localeCompare(String(right.label || rightModel));
   });
   const optionHTML = group => options.filter(option => modelOptionGroup(option, agent) === group).map(option => `<option value="${escapeHTML(option.value)}" ${option.value === current ? 'selected' : ''}>${escapeHTML(modelOptionLabel(option, agent))}</option>`).join('');
   const groups = Object.keys(groupRank).map(group => {
@@ -471,16 +476,8 @@ function agentModelSelect(agent, role = null) {
   return `<select id="${inputID}" data-agent-model="${agent.id}"${roleAttribute} aria-label="${escapeHTML(agent.name)} ${escapeHTML(role?.label || '默认模型')}" ${disabled ? 'disabled' : ''}>${groups}</select>`;
 }
 
-const legacyOpusID = 'claude-opus-5.5';
-function replacedOpus(agent, model) {
-  if (model.own || !model.id.endsWith('/' + legacyOpusID)) return false;
-  const provider = model.id.slice(0, -(legacyOpusID.length + 1));
-  const choice = ui.status?.connection?.choices?.find(item => item.id === provider);
-  const successor = successorACUModel(choice, legacyOpusID);
-  return !!successor && agent.catalog?.models?.some(item => item.id === `${provider}/${successor}`);
-}
 function inventoryChoice(agent, model) {
-  return !isRoutingGroup(model) && (model.inUse || !replacedOpus(agent, model));
+  return !isRoutingGroup(model);
 }
 function modelFlow(agent, compact = false, inventory = null, summary = false) {
   const facts = modelFacts(agent);
@@ -502,10 +499,17 @@ function modelFlow(agent, compact = false, inventory = null, summary = false) {
   const catalogModels = (facts.catalog?.models || []).filter(model => inventoryChoice(agent, model));
   const catalogIDs = new Set(catalogModels.map(model => model.id));
   const fallbackNative = facts.nativeEntries.filter(model => !catalogIDs.has(model.id));
-  const models = compact ? [...facts.top.filter(model => !previewed.has(model.id)), ...fallbackNative.filter(model => !modelIsHidden(agent, model)).slice(0, 1)] : inventory?.tab === 'order' ? catalogModels.filter(model => !modelIsHidden(agent, model)) : [...catalogModels, ...fallbackNative].sort((left, right) => Number(right.id.endsWith('/acu-auto')) - Number(left.id.endsWith('/acu-auto')));
+  const recommended = model => !model.own && modelOptionGroup(model, agent) === '推荐模型 · ACU';
+  const models = compact ? [...facts.top.filter(model => !previewed.has(model.id)), ...fallbackNative.filter(model => !modelIsHidden(agent, model)).slice(0, 1)] : inventory?.tab === 'order' ? catalogModels.filter(model => !modelIsHidden(agent, model)) : [...catalogModels, ...fallbackNative].sort((a, b) => Number(recommended(b)) - Number(recommended(a)) || (a.name || a.id).localeCompare(b.name || b.id) || a.id.localeCompare(b.id));
   if (summary) models.length = 0;
+  let lastSection;
   models.forEach(model => {
     if (!inventoryChoice(agent, model) || inventory?.tab === 'shown' && modelIsHidden(agent, model)) return;
+    if (inventory && inventory.tab !== 'order') {
+      const section = recommended(model) ? '推荐模型' : '其他可选';
+      if (section !== lastSection) entries.push(`<li class="model-list-section" data-inventory-section>${section}</li>`);
+      lastSection = section;
+    }
     const group = (ui.status?.routingGroups || []).find(item => item.ref === model.id);
     const source = group ? '自动路由' : facts.routeName(model.id);
     const hidden = modelIsHidden(agent, model);
@@ -514,8 +518,7 @@ function modelFlow(agent, compact = false, inventory = null, summary = false) {
     const provider = !model.own && !group && model.id.includes('/') ? model.id.split('/')[0] : '';
     const visibility = inventory && inventory.tab !== 'order' && model.inUse ? '<span class="model-in-use" title="请先切换默认模型或子任务模型，再隐藏此模型">使用中 · 保留显示</span>' : inventory && inventory.tab !== 'order' ? `<button type="button" class="model-visibility ${hidden ? '' : 'is-on'}" data-model-visibility data-agent-id="${escapeHTML(agent.id)}" data-model-id="${escapeHTML(model.id)}" role="switch" aria-checked="${!hidden}" ${model.nativeOption || ui.inventorySaving ? 'disabled' : ''} title="${escapeHTML(model.nativeOption ? '原生模型由上方开关控制' : hidden ? '显示此模型' : '隐藏此模型')}"><span aria-hidden="true"></span><span class="sr-only">${hidden ? '隐藏' : '显示'}</span></button>` : '';
     const order = inventory?.tab === 'order' ? `<span class="model-order-actions"><button type="button" data-model-move="up" data-agent-id="${escapeHTML(agent.id)}" data-model-id="${escapeHTML(model.id)}" ${models.indexOf(model) === 0 || ui.inventorySaving ? 'disabled' : ''} aria-label="上移">↑</button><button type="button" data-model-move="down" data-agent-id="${escapeHTML(agent.id)}" data-model-id="${escapeHTML(model.id)}" ${models.indexOf(model) === models.length - 1 || ui.inventorySaving ? 'disabled' : ''} aria-label="下移">↓</button></span>` : '';
-    const canonicalOpus = !model.own && model.id === `${provider}/${supersedingACUModels[legacyOpusID]}` && ui.status?.connection?.choices?.some(choice => choice.id === provider);
-    add('model:' + model.id, model.own ? 'native' : 'add', canonicalOpus ? 'Claude Opus 5.5' : model.name || model.id, '', replacedOpus(agent, model) ? '当前使用旧配置 · 可一键迁移' : mode, detail, hidden, '', visibility || order, provider, canonicalOpus ? `${legacyOpusID} ${model.id}` : '');
+    add('model:' + model.id, model.own ? 'native' : 'add', model.name || model.id, '', mode, detail, hidden, '', visibility || order, provider);
   });
   if ((!inventory || inventory.tab !== 'order') && facts.configured && agent.id === 'workbuddy') {
     add('native:workbuddy', 'native', 'WorkBuddy 原生模型', '', '保留');
@@ -560,6 +563,11 @@ function filterModelInventory() {
   for (const row of overlay.querySelectorAll?.('[data-flow-search]') || []) {
     row.hidden = !row.dataset.flowSearch.includes(query);
     if (!row.hidden) count += 1;
+  }
+  for (const section of overlay.querySelectorAll?.('[data-inventory-section]') || []) {
+    let row = section.nextElementSibling;
+    while (row?.hasAttribute('data-flow-search') && row.hidden) row = row.nextElementSibling;
+    section.hidden = !row?.hasAttribute('data-flow-search');
   }
   const empty = overlay.querySelector('[data-flow-empty]');
   if (empty) empty.hidden = count > 0 || !query;
@@ -633,7 +641,7 @@ function visibilityPayload(agent) {
 function toggleModelVisibility(agentId, modelId) {
   const agent = inventoryAgent(agentId);
   const model = agent?.catalog?.models?.find(item => item.id === modelId);
-  if (!agent?.catalog || !model || model.inUse || replacedOpus(agent, model) || ui.inventorySaving) return;
+  if (!agent?.catalog || !model || model.inUse || model.off || ui.inventorySaving) return;
   if (model.own && agent.catalog.ownHidden) {
     // The native master switch gates every own model. Preserve that effective
     // selection as per-model hides before revealing just the clicked entry.
@@ -664,7 +672,7 @@ function bulkInventory(agentId, action) {
   ui.inventoryBulk = null;
   for (const model of models) {
     if (model.inUse || model.own || isRoutingGroup(model)) continue;
-    model.hidden = action === 'hide' || replacedOpus(agent, model);
+    if (!model.off) model.hidden = action === 'hide';
   }
   redrawInventory();
 }
@@ -1335,8 +1343,12 @@ async function connectKernel() {
   }
 }
 
-function prepareRecommendedModels(provider) {
-  return request('/runtime/models/prepare', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider,models:recommendedACUModels,modelPrefixes:['gemini-4-'],excludedModels:manualOnlyACUModels,superseded:supersedingACUModels})});
+function prepareRecommendedModels(provider, agents) {
+  return request('/runtime/models/prepare', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider,agents})});
+}
+
+async function syncRecommendedCatalog(agentId, provider) {
+  return request('/runtime/models/recommendations/sync', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:agentId,provider,recommended:recommendedACUModels})});
 }
 
 async function applyAgents() {
@@ -1383,28 +1395,13 @@ function renderSetup() {
     }
     const capabilityRows = rows.map(([label, route, change]) => `<tr><th>${escapeHTML(label)}</th><td>${escapeHTML(route)}</td><td>${escapeHTML(change)}</td></tr>`).join('');
     const inApp = setup.agentId === 'workbuddy';
-    const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型 · 推荐已选好</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${!recommendation.availableModels.length ? '<option>使用 Magpie 原生接入</option>' : recommendation.availableModels.map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`;
+    const keep = agent.connected && !setup.explicitModel;
+    const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${agent.connected ? `<option value="" ${keep ? 'selected' : ''}>保留当前模型</option>` : ''}${!recommendation.availableModels.length && !agent.connected ? '<option>使用 Magpie 原生接入</option>' : setupModelOptions(choice, recommendation.availableModels, keep ? '' : setup.model)}</select>${keep ? '' : `<p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`}`;
     overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">推荐配置</div><h2 id="setup-title">${escapeHTML(agent.name)} 接入 ACU</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked || '已选 Key')}</p></div><div class="recommendation-body"><p class="recommendation-summary">${escapeHTML(recommendation.summary)}</p><div class="recommendation-route">${modelControl}</div><p class="recommendation-impact">${escapeHTML(recommendation.change)}</p><details class="recommendation-models"><summary>查看原有与 ACU 模型 · ${recommendation.availableModels.length} 个可选</summary><dl class="recommendation-list"><div><dt>原有模型</dt><dd>${currentModels}</dd></div><div><dt>ACU 模型</dt><dd>${addedModels}</dd></div><div><dt>保持不变</dt><dd>${escapeHTML(recommendation.retained)}</dd></div></dl></details><div class="recommendation-block"><h3>图片、视频与搜索</h3>${setupToolsControl(setup)}${setup.loading ? '<p class="capability-caption">正在读取现有配置…</p>' : ''}<table class="capability-table"><thead><tr><th>能力</th><th>处理方式 / 来源</th><th>配置状态</th></tr></thead><tbody>${capabilityRows}</tbody></table></div></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup >${inApp ? '同意并添加模型' : '同意并接入'} ${icon('arrow')}</button></div></div></section></div>`;
   } else {
     overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${setupModels(choice).map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details><p class="setup-footnote">配置完成后，重新打开对应应用。</p></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;
   }
   document.body.classList.add('overlay-open');
-}
-
-async function applyRecommendedVisibility(agentId, provider, added) {
-  const path = `/kernel/api/agent-models/${encodeURIComponent(agentId)}`;
-  const catalog = await requestKernel(path);
-  if (!Array.isArray(catalog?.models)) throw new Error('接入已保存，但无法读取模型清单，请重试推荐配置');
-  const fresh = new Set(added.map(id => `${provider}/${id}`));
-  const pending = [];
-  for (const model of catalog.models) {
-    if (!fresh.has(model.id) || model.own || !(model.hidden || model.kept)) continue;
-    try {
-      await requestKernel(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({show: model.id}) });
-      model.hidden = model.kept = false;
-    } catch { pending.push(model.name || model.id); }
-  }
-  return { ...catalog, pending };
 }
 
 async function confirmSetup() {
@@ -1428,18 +1425,15 @@ async function confirmSetup() {
       try {
         const agent = status.agents?.find(agent => agent.id === id);
         const choice = status.connection?.choices?.find(item => item.id === setup.provider);
-        const current = agent?.modelOptions?.find(option => option.value === agent.model)?.ref || agent?.roles?.find(role => role.key === 'model')?.ref || agent?.model;
-        const currentId = current?.startsWith(setup.provider + '/') ? current.slice(setup.provider.length + 1) : '';
-        const replacement = successorACUModel(choice, currentId);
-        const preserve = setup.mode !== 'single' && !setup.replace && agent?.connected && !replacement;
-        const requestedModel = replacement && setup.mode !== 'single' && !setup.replace ? replacement : setup.model;
-        const migrations = Object.fromEntries((agent?.roles || []).filter(role => role.key !== 'model' && role.ref?.startsWith(setup.provider + '/')).map(role => [role.key, successorACUModel(choice, role.ref.slice(setup.provider.length + 1))]).filter(([,model]) => model));
+        const preserve = !setup.replace && !setup.explicitModel && agent?.connected;
+        const available = agentRecommendation(agent, choice, setup.model);
+        const requestedModel = preserve ? '' : available.model;
         const input = { agent: id, provider: setup.provider, model: requestedModel, auxiliary: false, ...(preserve ? { preserve: true } : {}) };
         const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
         const configured = result.agents?.find(current => current.id === id);
         if (!configured?.wired || configured.drift && configured.drift.kind !== 'bypassed') throw new Error('未能确认应用已接入');
         connectedAgents.push(id);
-        if (setup.auxiliary || Object.keys(migrations).length) roles.push({ ...input, auxiliary: setup.auxiliary, migrations });
+        if (setup.auxiliary && !preserve) roles.push({ ...input, auxiliary: true });
         ui.selected?.delete(id);
         ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : preserve ? '已接入 · 保留现有模型' : '已配置' });
       } catch (error) { ui.results.push({ id, ok: false, message: error.message }); }
@@ -1449,10 +1443,9 @@ async function confirmSetup() {
     if (connectedAgents.length) {
       ui.setupProgress = {id: '推荐模型', message: '正在同步模型列表'};
       render();
-      let added = [];
+      let prepared;
       try {
-        const prepared = await prepareRecommendedModels(setup.provider);
-        added = prepared.added || [];
+        prepared = await prepareRecommendedModels(setup.provider, connectedAgents);
         const pending = [
           ...(prepared.pending || []),
           ...(prepared.contextPending ? ['上下文建议'] : []),
@@ -1464,17 +1457,26 @@ async function confirmSetup() {
       } catch (error) {
         ui.results.push({id: '推荐模型', ok: false, message: `应用已接入，推荐目录未刷新：${error.message}`});
       }
-      for (const id of connectedAgents) {
+      for (const id of prepared ? connectedAgents : []) {
+        const result = ui.results.find(item => item.id === id);
         try {
-          const catalog = await applyRecommendedVisibility(id, setup.provider, added);
-          if (catalog.pending.length) ui.results.find(item => item.id === id).message += ` · 待显示：${catalog.pending.join('、')}`;
-          if (id === 'workbuddy') {
-            if (!catalog?.models?.some(m => !m.hidden && !m.kept && m.id.startsWith(setup.provider + '/'))) {
-              ui.results.find(item => item.id === id).message = '已接入 Magpie · 所选来源尚无可见模型';
-            }
-          }
+          const catalog = await syncRecommendedCatalog(id, setup.provider);
+          if (!catalog?.models?.some(m => !m.hidden && !m.kept && !m.off && m.id.startsWith(setup.provider + '/'))) result.message += ' · 所选来源暂无可见模型';
         } catch (error) {
-          ui.results.find(item => item.id === id).message += ` · 模型列表未同步：${error.message}`;
+          result.message += ` · 推荐列表未同步：${error.message}`;
+        }
+        const agent = status.agents?.find(item => item.id === id);
+        const prefix = setup.provider + '/';
+        const current = agent?.modelOptions?.find(option => option.value === agent.model)?.ref || agent?.roles?.find(role => role.key === 'model')?.ref || agent?.model;
+        const retired = current?.startsWith(prefix) ? current.slice(prefix.length) : '';
+        if (agent?.connected && id !== 'workbuddy' && !setup.replace && !setup.explicitModel && prepared.dropped?.includes(retired)) {
+          const replacement = successorACUModel({models:prepared.enabled}, retired);
+          if (!replacement) { result.message += ` · 默认模型 ${retired} 已从该 Key 下架，请手动选择`; continue; }
+          try {
+            const migration = await request('/runtime/agents/configure', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:id,provider:setup.provider,model:replacement,unavailable:retired,expectedModel:agent.model})});
+            if (!migration.agents?.find(item => item.id === id)?.wired) throw new Error('未能核验新模型');
+            result.message += ` · ${retired} 已从该 Key 下架，默认模型已切换为 ${replacement}`;
+          } catch { result.message += ` · 默认模型 ${retired} 已从该 Key 下架，未能自动替换，请检查`; }
         }
       }
     }
@@ -1743,6 +1745,7 @@ overlay.addEventListener('change', event => {
   if (event.target.id === 'setup-model') {
     ui.setup.model = event.target.value;
     if (ui.setup.mode === 'single') {
+      ui.setup.explicitModel = Boolean(ui.setup.model);
       renderSetup();
       overlay.querySelector('#setup-model')?.focus();
     }

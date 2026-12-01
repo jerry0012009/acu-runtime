@@ -88,38 +88,42 @@ type kernelState struct {
 }
 
 type server struct {
-	kernel           *kernelState
-	token            string
-	host             string
-	web              http.Handler
-	desktop          bool
-	background       bool
-	quitRequests     chan struct{}
-	desktopActions   chan desktopAction
-	lifecycle        context.Context
-	account          accountState
-	accountFile      string
-	accountFileMu    sync.Mutex
-	networkMu        sync.Mutex
-	networkFile      string
-	networkChecked   bool
-	networkChecking  bool
-	networkRevision  uint64
-	networkMessage   string
-	prices           priceCache
-	modelProbes      billingProbeCache
-	loginRequests    chan loginTicket
-	cloudTransport   http.RoundTripper
-	update           updateState
-	capabilityMu     sync.Mutex
-	toolSetup        toolSetupState
-	videoPreparation videoPreparationState
-	setKernelSetting func(context.Context, string, string) error
-	imageSkillSource func() (string, error)
-	videoToolPath    func(context.Context) (string, error)
-	agentInstall     agentInstallState
-	agentVersions    agentVersionCache
-	tapnow           tapnowState
+	kernel                 *kernelState
+	token                  string
+	host                   string
+	web                    http.Handler
+	desktop                bool
+	background             bool
+	quitRequests           chan struct{}
+	desktopActions         chan desktopAction
+	lifecycle              context.Context
+	account                accountState
+	accountFile            string
+	accountFileMu          sync.Mutex
+	networkMu              sync.Mutex
+	networkFile            string
+	networkChecked         bool
+	networkChecking        bool
+	networkRevision        uint64
+	networkMessage         string
+	prices                 priceCache
+	modelProbes            billingProbeCache
+	loginRequests          chan loginTicket
+	cloudTransport         http.RoundTripper
+	update                 updateState
+	capabilityMu           sync.Mutex
+	toolSetup              toolSetupState
+	videoPreparation       videoPreparationState
+	recommendationMu       sync.Mutex
+	recommendationEvidence map[string]map[string]map[string]bool
+	recommendationDropped  map[string]map[string]bool
+	recommendationFile     string
+	setKernelSetting       func(context.Context, string, string) error
+	imageSkillSource       func() (string, error)
+	videoToolPath          func(context.Context) (string, error)
+	agentInstall           agentInstallState
+	agentVersions          agentVersionCache
+	tapnow                 tapnowState
 }
 
 func secret() string {
@@ -738,6 +742,8 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 			host.configureRoles(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/models/prepare":
 			host.prepareModels(response, request)
+		case request.Method == http.MethodPost && request.URL.Path == "/runtime/models/recommendations/sync":
+			host.syncRecommendations(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/models":
 			host.syncAgentModels(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/kernel/start":
@@ -880,6 +886,7 @@ func main() {
 	host.lifecycle = ctx
 	if dataDirectory, err := os.UserConfigDir(); err == nil && kernel.enforceVersion {
 		host.networkFile = filepath.Join(dataDirectory, "ACURuntime", "network.json")
+		host.recommendationFile = filepath.Join(dataDirectory, "ACURuntime", "recommendations.json")
 		kernel.onReady = func(ctx context.Context) {
 			if err := host.applyClaudeCompacts(ctx); err != nil {
 				log.Print("ACU Claude compact recommendation not refreshed")
