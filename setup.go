@@ -53,12 +53,14 @@ func (a setupAgent) needsRepair() bool {
 type codexFieldChange struct{ Field, Value string }
 
 type agentSetupInput struct {
-	Agent      string            `json:"agent"`
-	Provider   string            `json:"provider"`
-	Model      string            `json:"model"`
-	Auxiliary  bool              `json:"auxiliary"`
-	Preserve   bool              `json:"preserve"`
-	Migrations map[string]string `json:"migrations"`
+	Agent         string            `json:"agent"`
+	Provider      string            `json:"provider"`
+	Model         string            `json:"model"`
+	Auxiliary     bool              `json:"auxiliary"`
+	Preserve      bool              `json:"preserve"`
+	Migrations    map[string]string `json:"migrations"`
+	Unavailable   string            `json:"unavailable"`
+	ExpectedModel string            `json:"expectedModel"`
 }
 
 func pickACU(fields []setupField, field, provider, model string) string {
@@ -113,6 +115,28 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 			return
 		}
 		before := setupAgentFrom(state, input.Agent)
+		if input.Unavailable != "" {
+			host.recommendationMu.Lock()
+			confirmed := host.recommendationDropped[input.Provider][input.Unavailable]
+			host.recommendationMu.Unlock()
+			ref := input.Provider + "/" + input.Unavailable
+			oldValue := input.ExpectedModel
+			matches := oldValue == ref || strings.HasSuffix(oldValue, "/"+ref)
+			for _, field := range before.Fields {
+				if field.Key != "model" || field.Value != oldValue {
+					continue
+				}
+				for _, option := range field.Options {
+					if option.Value == oldValue && option.Ref == ref {
+						matches = true
+					}
+				}
+			}
+			if !confirmed || !matches || !before.Wired || !before.hasValue("model", oldValue) || pickACU(before.Fields, "model", input.Provider, input.Unavailable) != "" {
+				host.json(response, 409, map[string]string{"error": "未确认默认模型已下架，保留原选项"})
+				return
+			}
+		}
 		switch {
 		case input.Preserve && before.Wired && !before.needsRepair():
 			result = state
@@ -129,6 +153,18 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 			}
 			path = "/api/set"
 			body = map[string]string{"agent": input.Agent, "field": "model", "value": main}
+		}
+	}
+	if input.Preserve && input.Agent == "workbuddy" {
+		state, err := host.kernel.readState(ctx)
+		if err == nil {
+			before := setupAgentFrom(state, input.Agent)
+			if before.Wired && !before.needsRepair() {
+				result = state
+			}
+			if before.Wired && before.Drift != nil && before.Drift.Kind == "unwired" {
+				path = "/api/agents/reapply/" + input.Agent
+			}
 		}
 	}
 	if result == nil {

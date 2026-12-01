@@ -239,6 +239,20 @@ test('inventory preserves namespaced identity and escapes model labels', async (
   assert(!instance.elements.overlay.innerHTML.includes('data-model-id="auto/image"'));
 });
 
+test('id-only agent catalogs render the recommended section before other ACU models', async () => {
+  const choice = { id: 'acu-runtime', models: ['acu-auto', 'gpt-6.2-sol', 'gpt-6.1-sol'] };
+  const agent = { ...codex(), connected: true, catalog: { models: [
+    { id: 'acu-runtime/gpt-6.1-sol' },
+    { id: 'acu-runtime/acu-auto' },
+    { id: 'acu-runtime/gpt-6.2-sol' },
+  ] } };
+  const instance = await setup({ ready: true, connection: { ...connected(), choices: [choice] }, agents: [agent] });
+  instance.run('openModelInventory("codex")');
+  const html = instance.elements.overlay.innerHTML;
+  assert.match(html, /data-inventory-section>推荐模型<\/li>[\s\S]*acu-runtime\/acu-auto/);
+  assert.match(html, /data-inventory-section>其他可选<\/li>[\s\S]*acu-runtime\/gpt-6\.1-sol/);
+});
+
 test('catalog polling refreshes an open inventory and reports unavailable data', async () => {
   const state = { ready: true, agents: [{ ...codex(), connected: true, catalog: inventory() }] };
   const instance = await setup(state);
@@ -365,7 +379,7 @@ test('an unconnected Agent opens a per-Agent recommendation instead of the batch
   const instance = await setup({ ready: true, connection: connected(), agents: [{ ...codex(), connected: false }] });
   await instance.run('configureAgent("codex")');
   const html = instance.elements.overlay.innerHTML;
-  for (const phrase of ['Codex 接入 ACU', '原有模型', 'ACU 模型', '默认模型', '看图', '读文档', '联网搜索', '推荐已选好', '同意并接入', '已有聊天保留原来的模型']) assert(html.includes(phrase), phrase);
+  for (const phrase of ['Codex 接入 ACU', '原有模型', 'ACU 模型', '默认模型', '看图', '读文档', '联网搜索', '同意并接入', '已有聊天保留原来的模型']) assert(html.includes(phrase), phrase);
   assert(!html.includes('同步辅助模型'));
   assert(html.includes('id="setup-tools"'));
   assert.equal(posts(instance).length, 0);
@@ -563,7 +577,7 @@ test('one click previews options, and only confirmation configures selected agen
   assert(!instance.elements.overlay.innerHTML.includes('role="switch"'));
   assert.equal(instance.run('ui.setup.model'), 'acu-auto');
   await instance.run('confirmSetup()');
-  assert.deepEqual(posts(instance).map(call => call.route), ['/runtime/agents/configure', '/runtime/capabilities/prepare']);
+  assert.deepEqual(posts(instance).map(call => call.route), ['/runtime/agents/configure', '/runtime/capabilities/prepare', '/runtime/models/recommendations/sync']);
   assert.deepEqual(JSON.parse(posts(instance)[0].body), { agent: 'codex', provider: 'acu-runtime', model: 'acu-auto', auxiliary: false });
   assert.equal(instance.run('ui.selected.has("codex")'), false);
 });
@@ -822,21 +836,21 @@ test('recommendations do not rewrite native model visibility', async () => {
   });
   await instance.run('configureAgent("codex")');
   assert(!posts(instance).some(call=>call.route.startsWith('/kernel/api/agent-models/')));
-  assert.equal(instance.run('recommendedModels({ models: ["gpt-image-1", "gpt-6.1-sol", "glm-5.3-flash"] }).join(",")'), 'gpt-6.1-sol,glm-5.3-flash');
+  assert.equal(instance.run('recommendedModels({ models: ["gpt-image-1", "gpt-6.1-sol", "glm-5.3-flash"] }).length'), 0);
 });
 
-test('DeepSeek V4.1 Flash variants are recommended while legacy V4 Flash is omitted', async () => {
+test('only the canonical DeepSeek Flash is recommended', async () => {
   const instance = await setup({ ready: true, agents: [codex()] });
   const models = instance.run('recommendedACUModels');
-  assert(models.includes('deepseek-v4-pro'));
+  assert(!models.includes('deepseek-v4-pro'));
   assert(models.includes('deepseek-v4.1-flash'));
-  assert(models.includes('deepseek-v4.1-flash-1017'));
+  assert(!models.includes('deepseek-v4.1-flash-1017'));
   assert(!models.includes('deepseek-v4-flash'));
 });
 
 test('Fable 5.2 is recommended ahead of 5.1 and respects the account model list', async () => {
   const instance = await setup({ ready: true, agents: [codex()] });
-  assert.equal(instance.run('recommendedModels({ models: ["claude-fable-5", "claude-fable-5-1", "claude-opus-5-5"] }).join(",")'), 'claude-opus-5-5,claude-fable-5-1');
+  assert.equal(instance.run('recommendedModels({ models: ["claude-fable-5", "claude-fable-5-1", "claude-opus-5-5"] }).join(",")'), 'claude-opus-5-5');
   assert.equal(instance.run('recommendedModels({ models: ["claude-fable-5-1", "claude-fable-5-2"] }).join(",")'), 'claude-fable-5-2');
   assert.equal(instance.run('recommendedModels({ models: ["claude-fable-5"] }).length'), 0);
   const options = [
@@ -847,7 +861,7 @@ test('Fable 5.2 is recommended ahead of 5.1 and respects the account model list'
   instance.run(`ui.status.agents[0].modelOptions = ${JSON.stringify(options)}`);
   const html = instance.run('agentModelSelect(ui.status.agents[0])');
   assert(html.includes('value="acu-runtime/claude-fable-5-1"'));
-  assert(!html.includes('value="acu-runtime/claude-fable-5"'));
+  assert(html.includes('value="acu-runtime/claude-fable-5"'));
   instance.run('ui.status.agents[0].model = "acu-runtime/claude-fable-5"');
   const selected = instance.run('agentModelSelect(ui.status.agents[0])');
   assert(selected.includes('value="acu-runtime/claude-fable-5" selected'));
@@ -856,10 +870,10 @@ test('Fable 5.2 is recommended ahead of 5.1 and respects the account model list'
 
 test('new frontier Gemini models and Fable 5.2 are recommended in the saved deterministic order', async () => {
   const instance = await setup({ready:true,agents:[codex()]});
-  const models=['acu-auto','claude-fable-5-2','gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-sol','gpt-6-astra','gemini-4-hydrogen','claude-opus-5-5'];
+  const models=['acu-auto','claude-fable-5-2','claude-opus-5-5','deepseek-v4.1-flash','gemini-4-hydrogen','gpt-6.2-astra','gpt-6.2-sol'];
   assert.equal(instance.run('recommendedModels({models:'+JSON.stringify(models.slice().reverse())+'}).join(",")'),models.join(','));
-  assert.equal(instance.run('recommendedModels({models:["gemini-4-hydrogen","gpt-6-astra","claude-fable-5-2"]}).join(",")'),'claude-fable-5-2,gpt-6-astra,gemini-4-hydrogen');
-  assert.equal(instance.run('recommendedModels({models:["gemini-4-carbon","gemini-4-argon","gemini-4-future","unknown"]}).join(",")'),'gemini-4-argon,gemini-4-future');
+  assert.equal(instance.run('recommendedModels({models:["gemini-4-hydrogen","gpt-6-astra","claude-fable-5-2"]}).join(",")'),'claude-fable-5-2,gemini-4-hydrogen');
+  assert.equal(instance.run('recommendedModels({models:["gemini-4-carbon","gemini-4-argon","gemini-4-future","unknown"]}).length'),0);
 });
 
 test('Carbon can be enabled manually from all models and stays outside recommendations', async () => {
@@ -870,7 +884,7 @@ test('Carbon can be enabled manually from all models and stays outside recommend
   ] }, modelOptions: [...codex().modelOptions, { value: carbon, ref: carbon }] };
   const instance = await setup({ready:true,connection:{...connected(),choices:[choice]},agents:[agent]});
   const select = instance.run('agentModelSelect(ui.status.agents[0])');
-  assert.match(select, /<optgroup label="手动选用 · ACU"><option value="acu-runtime\/gemini-4-carbon"/);
+  assert(!select.includes(carbon));
   instance.run('openModelInventory("codex"); toggleModelVisibility("codex","acu-runtime/gemini-4-carbon")');
   assert.equal(instance.run('ui.inventoryEditor.catalog.models[1].hidden'), false);
   await instance.run('saveInventoryDraft()');
@@ -898,46 +912,27 @@ for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) for (const agentID of ['co
   });
 }
 
-test('existing Agent setup reveals available recommended models without replacing saved model', async () => {
-  const native={...codex(),connected:true,wired:true,modelOptions:[
-    {value:'acu-runtime/acu-auto',ref:'acu-runtime/acu-auto'},
-    {value:'acu-runtime/claude-fable-5-2',ref:'acu-runtime/claude-fable-5-2'},
-    {value:'acu-runtime/gemini-4-carbon',ref:'acu-runtime/gemini-4-carbon',hidden:true},
-    {value:'native/model',label:'Native'},
-  ]};
-  const instance=await setup({ready:true,connection:{...connected(),choices:[{id:'acu-runtime',name:'ACU',masked:'fixture',models:['acu-auto','claude-fable-5-2','gemini-4-carbon']}]},agents:[native]},async(route,options)=>route==='/kernel/api/agent-models/codex'&&!options.method?{body:{models:[{id:'acu-runtime/acu-auto'},{id:'acu-runtime/claude-fable-5-2',hidden:true},{id:'acu-runtime/gemini-4-carbon',hidden:true}]}}:undefined);
-  const result=await instance.run('applyRecommendedVisibility("codex","acu-runtime",["claude-fable-5-2"])');
-  assert.deepEqual(JSON.parse(posts(instance).at(-1).body),{show:'acu-runtime/claude-fable-5-2'});
-  assert.equal(instance.run('ui.status.agents[0].model'),native.model);
-  assert(result.models.some(m=>m.id==='acu-runtime/claude-fable-5-2' && !m.hidden));
-});
-
-test('one rejected recommendation does not hide active or manual models or stop other additions', async () => {
-  const agent = {...codex(), connected:true, model:'acu-runtime/gpt-5.6-sol'};
-  const catalog = {only:true, models:[
-    {id:'acu-runtime/gpt-5.6-sol',inUse:true},
-    {id:'acu-runtime/gpt-6.2-sol',hidden:true},
-    {id:'acu-runtime/gemini-4-hydrogen',hidden:true},
-    {id:'acu-runtime/manual-hide',hidden:true},
-    {id:'other/gpt-6.2-sol',hidden:true},
-  ]};
-  const path = '/kernel/api/agent-models/codex';
+test('single-agent confirmation preserves the default unless the user explicitly picks a model', async () => {
+  const agent = {...codex(), connected:true, model:'acu-runtime/acu-auto'};
   const instance = await setup({ready:true, agents:[agent]}, (route, options) => {
-    if (route !== path) return;
-    if (!options.method) return {body:catalog};
-    if (JSON.parse(options.body).show === 'acu-runtime/gpt-6.2-sol') return {ok:false,status:409,body:{error:'fixture'}};
-    return {body:{count:2}};
+    if (route !== '/runtime/agents/configure') return;
+    const body = JSON.parse(options.body);
+    if (!body.preserve) agent.model = `acu-runtime/${body.model}`;
+    return {body:{agents:[{id:'codex',wired:true}]}};
   });
-  const result = await instance.run('applyRecommendedVisibility("codex","acu-runtime",["gpt-6.2-sol","gemini-4-hydrogen"])');
-  assert.equal(result.pending.join(), 'acu-runtime/gpt-6.2-sol');
-  assert.equal(result.models[2].hidden, false);
-  assert.equal(result.models[3].hidden, true);
-  assert.equal(result.models[4].hidden, true);
-  assert.equal(posts(instance).filter(call=>call.route===path).length, 2);
+  await instance.run('configureAgent("codex")');
+  assert.match(instance.elements.overlay.innerHTML, /<option value="" selected>保留当前模型/);
+  await instance.run('confirmSetup()');
+  assert.equal(agent.model, 'acu-runtime/acu-auto');
+  await instance.run('configureAgent("codex")');
+  instance.listeners.overlay.change({target:{id:'setup-model',value:'gpt-6.1-sol'}});
+  await instance.run('confirmSetup()');
+  assert.equal(agent.model, 'acu-runtime/gpt-6.1-sol');
+  assert(!instance.elements.app.innerHTML.includes('data-action="agent-configure"'));
 });
 
 for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) {
-  test(`${agentID} one-click migrates superseded defaults and roles without rewriting visibility`, async () => {
+  test(`${agentID} one-click preserves available superseded defaults and auxiliary roles`, async () => {
     const models = ['acu-auto','gpt-6.2-sol','gpt-6.2-astra','gpt-6-sol','gpt-6.1-sol','claude-opus-4-8','claude-opus-5-5','gpt-5.6-sol'];
     const agent = { id:agentID, name:agentID, detected:true, connected:true,
       model: agentID === 'workbuddy' ? '' : 'old-native-option',
@@ -954,9 +949,9 @@ for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) {
     instance.run(`ui.selected = new Set(["${agentID}"])`);
     await instance.run('applyAgents()'); instance.run('ui.setup.tools=false'); await instance.run('confirmSetup()');
     const config=JSON.parse(posts(instance).find(call=>call.route==='/runtime/agents/configure').body);
-    assert.equal(config.model,agentID==='workbuddy'?'acu-auto':'claude-opus-5-5');
-    assert.equal(config.preserve===true,agentID==='workbuddy');
-    if(agentID==='claude')assert.deepEqual(JSON.parse(posts(instance).find(call=>call.route==='/runtime/agents/configure-roles').body).migrations,{opus:'claude-opus-5-5'});
+    assert.equal(config.model,'');
+    assert.equal(config.preserve,true);
+    assert(!posts(instance).some(call=>call.route==='/runtime/agents/configure-roles'));
     assert(!posts(instance).some(call=>call.route==='/runtime/agents/models'));
     assert.equal(instance.run('ui.results[0].ok'),true);
     assert.equal(instance.run('recommendedModels(ui.status.connection.choices[0]).includes("claude-opus-4-8")'),false);
@@ -970,7 +965,7 @@ test('supersession requires the successor in the Key', async () => {
   assert.equal(instance.run('successorACUModel({models:["claude-opus-5-5"]},"claude-opus-4-8")'),'claude-opus-5-5');
 });
 
-test('Opus inventory hides the unused spelling only when its ACU replacement exists', async () => {
+test('inventory groups actual id-only rows and retains older names in other choices', async () => {
   const old = 'claude-opus-5.5', current = 'claude-opus-5-5', provider = 'acu-runtime';
   for (const [hasCurrent, inUse] of [[true,false],[true,true],[false,false]]) {
     const ids = hasCurrent ? [old,current] : [old];
@@ -980,17 +975,14 @@ test('Opus inventory hides the unused spelling only when its ACU replacement exi
     const instance = await setup({ready:true,connection:{...connected(),choices:[{id:provider,models:ids}]},agents:[agent]});
     instance.run('openModelInventory("codex")');
     const html = instance.elements.overlay.innerHTML;
-    assert.equal(html.includes(`data-model-id="${provider}/${old}"`), !hasCurrent && !inUse);
-    assert.equal(html.includes('当前使用旧配置 · 可一键迁移'), hasCurrent && inUse);
+    assert.equal(html.includes(`data-model-id="${provider}/${old}"`), !inUse);
     assert(html.includes(`data-model-id="other/${old}"`));
-    if (hasCurrent) assert.match(html,/data-flow-search="[^"]*claude-opus-5\.5[^"]*acu-runtime\/claude-opus-5-5[^"]*"[^>]*>.*?Claude Opus 5\.5/s);
-    instance.run('bulkInventory("codex","show"); bulkInventory("codex","show")');
-    assert.equal(instance.run('ui.inventoryEditor.catalog.models[0].hidden'), hasCurrent && !inUse);
+    if (hasCurrent) assert.match(html,/data-inventory-section>推荐模型<\/li>[\s\S]*?data-model-id="acu-runtime\/claude-opus-5-5"[\s\S]*?data-inventory-section>其他可选<\/li>/);
   }
 });
 
 for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) for (const only of [false, true]) {
-  test(`${agentID} one-click reveals all GPT-6.2 and Gemini4 choices including native source filters, only=${only}`, async () => {
+  test(`${agentID} passes scoped sync to Runtime without posting native visibility, only=${only}`, async () => {
     const targets = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gemini-4-argon', 'gemini-4-hydrogen'];
     const models = ['acu-auto', ...targets, 'gemini-4-carbon'];
     const current = 'acu-runtime/acu-auto';
@@ -1005,7 +997,8 @@ for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) for (const onl
     ] };
     const instance = await setup({ ready: true, connection: { known: true, configured: true, provider: 'acu-runtime', choices: [{ id: 'acu-runtime', models }] }, agents: [agent] }, async (route, options) => {
       if (route === '/runtime/agents/configure') return { body: { agents: [{ id: agentID, wired: true }] } };
-      if (route === '/runtime/models/prepare') return {body:{added:targets}};
+      if (route === '/runtime/models/prepare') return {body:{added:targets,enabled:models}};
+      if (route === '/runtime/models/recommendations/sync') return {body:catalog};
       if (route === `/kernel/api/agent-models/${agentID}` && !options.method) return { body: structuredClone(catalog) };
     });
     instance.run(`ui.selected = new Set(["${agentID}"])`);
@@ -1014,17 +1007,21 @@ for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) for (const onl
     instance.run('ui.setup.tools = false');
     await instance.run('confirmSetup()');
     const prep = JSON.parse(instance.calls.find(call => call.route === '/runtime/models/prepare').body);
-    assert(!prep.models.includes('gemini-4-carbon'));
-    assert(prep.excludedModels.includes('gemini-4-carbon'));
+    assert.deepEqual(prep, {provider:'acu-runtime',agents:[agentID]});
+    const sync = JSON.parse(posts(instance).find(call=>call.route==='/runtime/models/recommendations/sync').body);
+    assert.equal(sync.agent, agentID);
+    assert(!sync.recommended.includes('gemini-4-carbon'));
+    assert(!sync.recommended.includes('gemini-4-argon'));
+    assert(!('added' in sync));
     assert.equal(JSON.parse(posts(instance).find(call => call.route === '/runtime/agents/configure').body).preserve, true);
     const shown = posts(instance).filter(call=>call.route===`/kernel/api/agent-models/${agentID}`).map(call=>JSON.parse(call.body));
-    assert.deepEqual(shown, targets.map(model=>({show:'acu-runtime/'+model})));
+    assert.deepEqual(shown, []);
     assert.equal(instance.run('ui.status.agents[0].model'), current);
     assert.equal(instance.run('ui.results[0].ok'), true);
   });
 }
 
-test('WorkBuddy one-click setup exposes Fable 5.1 and preserves active legacy and unrelated models', async () => {
+test('WorkBuddy one-click does not attempt to reveal a previously hidden legacy model', async () => {
   const choice = {id:'acu-runtime',name:'ACU',models:['acu-auto','claude-fable-5','claude-fable-5-1']};
   const catalog = {models:[
     {id:'acu-runtime/acu-auto'},
@@ -1041,12 +1038,11 @@ test('WorkBuddy one-click setup exposes Fable 5.1 and preserves active legacy an
   });
   await instance.run('configureAgent("workbuddy")');
   assert(instance.elements.overlay.innerHTML.includes('claude-fable-5-1'));
-  assert(!instance.elements.overlay.innerHTML.includes('claude-fable-5、'));
   await instance.run('confirmSetup()');
-  assert.deepEqual(posts(instance).filter(c=>c.route==='/kernel/api/agent-models/workbuddy').map(c=>JSON.parse(c.body)), [{show:'acu-runtime/claude-fable-5-1'}]);
+  assert(!posts(instance).some(c=>c.route==='/kernel/api/agent-models/workbuddy'));
 });
 
-test('repeated WorkBuddy setup reveals current recommendations without replacing existing model visibility', async () => {
+test('repeated WorkBuddy setup requests scoped sync without changing native visibility in the browser', async () => {
   const choice={id:'acu-runtime',name:'ACU',models:['acu-auto','claude-fable-5','claude-fable-5-1']};
   const instance=await setup({ready:true,connection:{known:true,configured:true,provider:choice.id,choices:[choice]},agents:[{id:'workbuddy',name:'WorkBuddy',detected:true,connected:true,modelOptions:[]}]},async(route,options)=>{
     if(route==='/runtime/agents/configure')return {body:{agents:[{id:'workbuddy',wired:true}]}};
@@ -1062,7 +1058,7 @@ test('repeated WorkBuddy setup reveals current recommendations without replacing
   await instance.run('applyAgents()');await instance.run('confirmSetup()');
   const configure=posts(instance).find(call=>call.route==='/runtime/agents/configure');
   assert.equal(JSON.parse(configure.body).preserve,true);
-  assert.deepEqual(posts(instance).filter(c=>c.route==='/kernel/api/agent-models/workbuddy').map(c=>JSON.parse(c.body)), [{show:'acu-runtime/claude-fable-5-1'}]);
+  assert(!posts(instance).some(c=>c.route==='/kernel/api/agent-models/workbuddy'));
 });
 
 test('desktop settings exposes compatibility update status and the check action', async () => {
