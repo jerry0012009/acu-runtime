@@ -139,10 +139,13 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 		default:
 			if evidence[id] && !model.InUse {
 				if wanted[id] {
-					if model.Hidden && !catalog.Only {
-						continue
+					if !model.Hidden {
+						marks[id], dirty = managedShown, true
+					} else if catalog.Only {
+						// Only-picked hides new arrivals by default. Evidence
+						// excludes rows that were already there and hidden.
+						changes[id] = true
 					}
-					marks[id], dirty = managedShown, true
 				} else if !model.Hidden {
 					changes[id] = false
 				}

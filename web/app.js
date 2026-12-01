@@ -225,7 +225,7 @@ function successorACUModel(choice, model) {
   return successor && choice?.models?.includes(successor) ? successor : '';
 }
 function recommendedModels(choice) {
-  return recommendedACUModels.filter(model => choice?.models?.includes(model) && !successorACUModel(choice, model));
+  return recommendedACUModels.filter(model => choice?.models?.includes(model)).sort((a, b) => a.localeCompare(b));
 }
 
 function setupModels(choice, accepts = () => true) {

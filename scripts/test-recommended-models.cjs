@@ -8,43 +8,40 @@ const web = path.resolve(__dirname, '../web');
 const output = path.join(root, 'output/runtime-recommendations');
 fs.mkdirSync(output, { recursive: true });
 
+const recommended = [
+  'acu-auto', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-5',
+  'deepseek-v4-pro', 'deepseek-v4.1-flash', 'gemini-4-hydrogen', 'glm-5.3',
+  'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'grok-4.7', 'kimi-k3.1-pro',
+];
+const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini-4-carbon', 'gpt-6.1-sol'];
+
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     for (const theme of ['light', 'dark']) for (const width of [390, 1440]) for (const connected of [false, true]) for (const agentId of ['workbuddy','codex','claude','hermes']) {
       const page = await browser.newPage({ viewport: { width, height: 950 }, colorScheme: theme });
-      const errors = [], changes = [], configurations = [];
+      const errors = [], syncs = [], configurations = [], directWrites = [];
       page.on('pageerror', error => errors.push(error.message));
-      const choice = { id: 'acu-runtime', name: 'ACU', masked: 'fixture', models: ['acu-auto', 'gpt-6.2-sol', 'gpt-6.2-astra', 'claude-opus-4-8', 'claude-opus-5-5', 'gpt-6-sol', 'gpt-6.1-sol', 'claude-fable-5', 'claude-fable-5-1','claude-fable-5-2','gemini-4-carbon','gemini-4-hydrogen','kimi-k3.1-pro','grok-4.7','gemini-3.8-flash'] };
-      const agent = { id: agentId, name: agentId, detected: true, connected, wired: connected, model: connected ? 'acu-runtime/claude-fable-5' : '', modelOptions: choice.models.map(model=>({value:'acu-runtime/'+model,ref:'acu-runtime/'+model})) };
+      const choice = { id: 'acu-runtime', name: 'ACU', masked: 'fixture', models: [...legacy, ...recommended].reverse().filter(model => !connected || model !== 'gpt-6-luna') };
+      const compatible = choice.models.filter(model => !connected || agentId !== 'claude' || model !== 'grok-4.7');
+      const agent = { id: agentId, name: agentId, detected: true, connected, wired: connected, model: connected ? 'acu-runtime/claude-fable-5' : '', modelOptions: compatible.map(model=>({value:'acu-runtime/'+model,ref:'acu-runtime/'+model})) };
       if (agentId === 'codex' && connected) { agent.needsRepair = true; agent.driftKind = 'unwired'; }
-      const catalog = { models: [
-        { id: 'acu-runtime/acu-auto' },
-        { id: 'acu-runtime/gpt-6.2-sol', hidden: true },
-        { id: 'acu-runtime/gpt-6.2-astra', hidden: true },
-        { id: 'acu-runtime/claude-fable-5-1', hidden: true },
-        { id: 'acu-runtime/claude-fable-5-2', hidden: true },
-        { id: 'acu-runtime/gemini-4-carbon', hidden: true },
-        { id: 'acu-runtime/gemini-4-hydrogen', hidden: true },
-        { id: 'acu-runtime/kimi-k3.1-pro', hidden: true },
-        { id: 'acu-runtime/grok-4.7', hidden: true },
-        { id: 'acu-runtime/gemini-3.8-flash', hidden: true },
-        { id: 'acu-runtime/claude-fable-5' },
-        { id: 'acu-runtime/claude-opus-4-8' },
-        { id: 'acu-runtime/claude-opus-5-5', hidden: true },
-        { id: 'acu-runtime/gpt-6-sol', hidden: true },
-        { id: 'acu-runtime/gpt-6.1-sol', hidden: true },
-        { id: 'other/visible' },
-      ] };
+      const catalog = { models: compatible.map(model => ({ id: 'acu-runtime/'+model, hidden: connected && model === 'gemini-4-hydrogen' })) };
       await page.route('http://recommendations.test/**', async route => {
         const request = route.request();
         const url = new URL(request.url());
-        if (url.pathname === '/runtime/status') return route.fulfill({ json: { ready: true, desktop: false, agents: [agent], connection: { known: true, configured: true, provider: choice.id, choices: [choice] } } });
-        if (url.pathname === '/kernel/api/provider/models') return route.fulfill({json:{}});
+        if (url.pathname === '/runtime/status') return route.fulfill({ json: { ready: true, desktop: false, agents: [{ ...agent, catalog }], connection: { known: true, configured: true, provider: choice.id, choices: [choice] } } });
+        if (request.method() === 'POST' && /^\/kernel\/api\/(provider\/models|agent-models\/)/.test(url.pathname)) {
+          directWrites.push(url.pathname);
+          return route.fulfill({status:409,json:{error:'unexpected native catalog write'}});
+        }
         if (url.pathname === '/runtime/models/prepare') {
-          for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) assert(request.postDataJSON().models.includes(model));
-          assert(request.postDataJSON().excludedModels.includes('gemini-4-carbon'));
-          return route.fulfill({json:{ok:true,added:['gemini-4-hydrogen']}});
+          assert.deepEqual(request.postDataJSON(), {provider:choice.id,agents:[agentId]});
+          return route.fulfill({json:{ok:true,enabled:choice.models,dropped:[]}});
+        }
+        if (url.pathname === '/runtime/models/recommendations/sync') {
+          syncs.push(request.postDataJSON());
+          return route.fulfill({json:catalog});
         }
         if (url.pathname === '/runtime/agents/configure') {
           const body = request.postDataJSON();
@@ -54,14 +51,7 @@ fs.mkdirSync(output, { recursive: true });
           catalog.models = catalog.models.map(model => model.id === `acu-runtime/${body.model}` ? { ...model, hidden: false } : model);
           return route.fulfill({ json: { agents: [{ id: agentId, wired: true }] } });
         }
-        if (url.pathname === '/kernel/api/agent-models/'+agentId) {
-          if (request.method() === 'POST') {
-            const body = request.postDataJSON(); changes.push(body);
-            catalog.models = catalog.models.map(model=>model.id === body.show ? {...model,hidden:false} : model);
-            return route.fulfill({ json: {} });
-          }
-          return route.fulfill({ json: catalog });
-        }
+        if (url.pathname === '/kernel/api/agent-models/'+agentId) return route.fulfill({ json: catalog });
         if (url.pathname === '/runtime/capabilities') return route.fulfill({ json: { searchReady: true, tools: [] } });
         if (url.pathname.startsWith('/runtime/') || url.pathname.startsWith('/api/')) return route.fulfill({ json: {} });
         const file = path.join(web, url.pathname === '/' ? 'index.html' : url.pathname.replace('/ui/', ''));
@@ -71,31 +61,51 @@ fs.mkdirSync(output, { recursive: true });
       await page.goto('http://recommendations.test/');
       await page.locator('[data-action="apply-agents"]').click();
       await page.locator('.setup-adjustments > summary').click();
-      assert.equal(await page.locator('#setup-model option[value="claude-fable-5-1"]').count(), 0);
-      assert.equal(await page.locator('#setup-model option[value="claude-opus-4-8"]').count(), 0);
-      for (const model of ['claude-opus-5-5','gpt-6-sol','gpt-6.1-sol']) assert.equal(await page.locator(`#setup-model option[value="${model}"]`).count(),1);
-      assert.equal(await page.locator('#setup-model option[value="claude-fable-5-2"]').count(), 1);
-      assert.equal(await page.locator('#setup-model option[value="gemini-4-carbon"]').count(), 0);
-      assert.equal(await page.locator('#setup-model option[value="gemini-4-hydrogen"]').count(), 1);
-      for (const model of ['gpt-6.2-sol', 'gpt-6.2-astra']) assert.equal(await page.locator(`#setup-model option[value="${model}"]`).count(), 1);
-      assert.equal(await page.locator('#setup-model option[value="claude-fable-5"]').count(), 0);
-      for (const model of ['kimi-k3.1-pro','grok-4.7']) assert.equal(await page.locator(`#setup-model option[value="${model}"]`).count(), 1);
+      for (const model of choice.models) assert.equal(await page.locator(`#setup-model option[value="${model}"]`).count(),1);
       assert.equal(await page.locator('#setup-model').inputValue(), 'acu-auto');
-      if (!connected && agentId !== 'workbuddy') await page.locator('#setup-model').selectOption(theme === 'light' ? 'gpt-6.2-sol' : 'gpt-6.2-astra');
+      const selected = theme === 'light' ? 'gpt-6.2-sol' : 'gpt-6.2-astra';
+      if (!connected && agentId !== 'workbuddy') {
+        await page.locator('#setup-model').selectOption(selected);
+      }
       assert(await page.locator('body').evaluate(body => body.scrollWidth <= innerWidth));
       assert(await page.locator('.setup-modal').evaluate(modal => modal.scrollWidth <= modal.clientWidth));
       await page.screenshot({ path: path.join(output, `${agentId}-${connected ? 'existing' : 'fresh'}-${theme}-${width}.png`), fullPage: true });
-      const visibilitySaved = page.waitForResponse(response => response.url().endsWith('/kernel/api/agent-models/'+agentId) && response.request().method() === 'POST');
+      const visibilitySaved = page.waitForResponse(response => response.url().endsWith('/runtime/models/recommendations/sync') && response.request().method() === 'POST');
       await page.locator('[data-confirm-setup]').click();
       await visibilitySaved;
       assert.equal(configurations.length, 1);
-      assert.equal(configurations[0].model, connected ? 'claude-fable-5-2' : agentId !== 'workbuddy' ? (theme === 'light' ? 'gpt-6.2-sol' : 'gpt-6.2-astra') : 'acu-auto');
-      assert.equal(configurations[0].preserve === true, false);
-      if (connected && agentId !== 'workbuddy') assert.equal(agent.model,'acu-runtime/claude-fable-5-2');
-      assert.deepEqual(changes, [{ show:'acu-runtime/gemini-4-hydrogen' }]);
+      assert.equal(configurations[0].model, connected ? '' : agentId !== 'workbuddy' ? selected : 'acu-auto');
+      assert.equal(configurations[0].preserve === true, connected);
+      if (connected && agentId !== 'workbuddy') assert.equal(agent.model,'acu-runtime/claude-fable-5');
+      assert.equal(syncs.length, 1);
+      assert.equal(syncs[0].agent, agentId);
+      assert.equal(syncs[0].recommended.length, 14);
+      assert(!syncs[0].recommended.includes('gpt-6.1-sol'));
+      assert(!('added' in syncs[0]));
+      await page.locator('[data-action="model-inventory"]').click();
+      const sections = page.locator('[data-inventory-section]');
+      assert.deepEqual(await sections.allTextContents(), ['推荐模型','其他可选']);
+      const groups = await page.locator('.inventory-modal .model-flow > li').evaluateAll(rows => {
+        const groups = {};
+        let group = '';
+        for (const row of rows) {
+          if (row.hasAttribute('data-inventory-section')) {
+            group = row.textContent;
+            groups[group] = [];
+          } else if (group) {
+            const marker = row.querySelector('[data-model-id]');
+            if (marker) groups[group].push(marker.dataset.modelId.split('/')[1]);
+          }
+        }
+        return groups;
+      });
+      assert.deepEqual(groups['推荐模型'], recommended.filter(model => compatible.includes(model)).sort((a,b)=>a.localeCompare(b)));
+      assert.deepEqual(groups['其他可选'], legacy);
+      assert.deepEqual([...syncs[0].recommended].sort(), [...recommended].sort());
+      assert.deepEqual(directWrites, []);
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('PASS: GPT-6.2 recommendations, explicit model selection and preserved existing setup for four Agents across both themes and widths.');
+    console.log('PASS: 32 combinations: 14 candidates, Key/Agent filtering, alphabetical recommendation and legacy groups, preserved defaults and scoped sync.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
