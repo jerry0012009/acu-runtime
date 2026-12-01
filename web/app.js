@@ -204,7 +204,7 @@ function activeChoice() {
 // Keep the default small and predictable: automatic routing, two current
 // frontier variants, one stable Claude pair, one general Gemini and one
 // inexpensive general model. The provider's full list remains available.
-const recommendedACUModels = ['acu-auto', 'claude-fable-5-2', 'claude-opus-5-5', 'deepseek-v4.1-flash', 'gemini-4-hydrogen', 'gpt-6.2-astra', 'gpt-6.2-sol'];
+const recommendedACUModels = ['acu-auto', 'claude-fable-5-2', 'claude-opus-5-5', 'claude-haiku-5-5', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'gemini-4-hydrogen', 'glm-5.3', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'grok-4.7', 'kimi-k3.1-pro'];
 const supersedingACUModels = {
   'claude-opus-4-8': 'claude-opus-5-5', 'claude-opus-4.8': 'claude-opus-5-5', 'claude-opus-5': 'claude-opus-5-5', 'claude-opus-5.5': 'claude-opus-5-5',
   'claude-fable-5': 'claude-fable-5-2', 'claude-fable-5-1': 'claude-fable-5-2',
