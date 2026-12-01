@@ -1,4 +1,5 @@
-# ACU Runtime 0.1.152
+# ACU Runtime 0.1.153
+发布校验修订：补齐 14 项推荐候选、推荐/其他可选分组及 Agent 级同步的 Playwright 全矩阵验收。
 
 精简一键配置推荐模型，默认保留 14 个常用候选：`acu-auto`、GPT-6.2
 Sol/Astra、GPT-6.1 Terra、GPT-6 Luna、Claude Opus 5.5、Claude Fable 5.2、
