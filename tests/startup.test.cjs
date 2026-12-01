@@ -839,10 +839,10 @@ test('recommendations do not rewrite native model visibility', async () => {
   assert.equal(instance.run('recommendedModels({ models: ["gpt-image-1", "gpt-6.1-sol", "glm-5.3-flash"] }).length'), 0);
 });
 
-test('only the canonical DeepSeek Flash is recommended', async () => {
+test('DeepSeek Flash and Pro are both recommended while legacy variants are omitted', async () => {
   const instance = await setup({ ready: true, agents: [codex()] });
   const models = instance.run('recommendedACUModels');
-  assert(!models.includes('deepseek-v4-pro'));
+  assert(models.includes('deepseek-v4-pro'));
   assert(models.includes('deepseek-v4.1-flash'));
   assert(!models.includes('deepseek-v4.1-flash-1017'));
   assert(!models.includes('deepseek-v4-flash'));
@@ -874,6 +874,13 @@ test('new frontier Gemini models and Fable 5.2 are recommended in the saved dete
   assert.equal(instance.run('recommendedModels({models:'+JSON.stringify(models.slice().reverse())+'}).join(",")'),models.join(','));
   assert.equal(instance.run('recommendedModels({models:["gemini-4-hydrogen","gpt-6-astra","claude-fable-5-2"]}).join(",")'),'claude-fable-5-2,gemini-4-hydrogen');
   assert.equal(instance.run('recommendedModels({models:["gemini-4-carbon","gemini-4-argon","gemini-4-future","unknown"]}).length'),0);
+});
+
+test('the recommendation set keeps independent Terra, Luna, Haiku and Pro tiers', async () => {
+  const instance = await setup({ready:true,agents:[codex()]});
+  const models = instance.run('recommendedACUModels');
+  for (const model of ['gpt-6.1-terra','gpt-6-luna','claude-haiku-5-5','deepseek-v4-pro','glm-5.3','kimi-k3.1-pro','grok-4.7']) assert(models.includes(model), model);
+  assert(!models.includes('gpt-6.1-sol'));
 });
 
 test('Carbon can be enabled manually from all models and stays outside recommendations', async () => {
