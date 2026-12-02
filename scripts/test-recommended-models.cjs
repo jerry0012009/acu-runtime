@@ -48,11 +48,11 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
         if (url.pathname === '/runtime/agents/configure') {
           const body = request.postDataJSON();
           configurations.push(body);
-          if (agentId === 'codex' && connected) assert.equal(syncs.length, 1, 'Codex verifies the final catalog, not the pre-sync state');
-          if (agentId === 'codex' && connected) agent.needsRepair=false;
+          assert.equal(syncs.length, 0, 'use the native configure result before syncing recommendations');
+          if (agentId === 'codex' && connected && !repairing) agent.needsRepair=false;
           if (body.preserve !== true && agentId !== 'workbuddy') agent.model = `acu-runtime/${body.model}`;
           catalog.models = catalog.models.map(model => model.id === `acu-runtime/${body.model}` ? { ...model, hidden: false } : model);
-          return route.fulfill({ json: { agents: [{ id: agentId, wired: true }] } });
+          return route.fulfill({ json: { agents: [{ id: agentId, wired: true, ...(repairing ? {drift:{kind:'proxied'}} : {}) }] } });
         }
         if (url.pathname === '/kernel/api/agent-models/'+agentId) return route.fulfill({ json: catalog });
         if (url.pathname === '/runtime/capabilities') return route.fulfill({ json: { searchReady: true, tools: [] } });
@@ -76,7 +76,7 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       const visibilitySaved = page.waitForResponse(response => response.url().endsWith('/runtime/models/recommendations/sync') && response.request().method() === 'POST');
       await page.locator('[data-confirm-setup]').click();
       await visibilitySaved;
-      if (agentId === 'codex' && connected) await page.getByText('已接入 · 保留现有模型', {exact:true}).waitFor();
+      if (agentId === 'codex' && connected) await page.getByText(repairing ? '配置已保存 · 生效状态以 Magpie 为准' : '已接入 · 保留现有模型', {exact:true}).waitFor();
       assert.equal(configurations.length, 1);
       assert.equal(configurations[0].model, connected ? '' : agentId !== 'workbuddy' ? selected : 'acu-auto');
       assert.equal(configurations[0].preserve === true, connected);

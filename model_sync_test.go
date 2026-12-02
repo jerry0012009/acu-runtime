@@ -269,7 +269,7 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 			deadline := time.Now().Add(10 * time.Second)
 			for {
 				state, err := k.readState(ctx)
-				if a := setupAgentFrom(state, "codex"); err == nil && a.Wired && a.needsRepair() && a.hasValue("model", prefix+"acu-auto") {
+				if a := setupAgentFrom(state, "codex"); err == nil && a.Wired && a.Drift != nil && a.Drift.Kind == "unwired" && a.hasValue("model", prefix+"acu-auto") {
 					break
 				}
 				if time.Now().After(deadline) {
@@ -286,8 +286,8 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 				t.Fatalf("Codex sync: %d %s", w.Code, w.Body)
 			}
 			setup := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","preserve":true}`)
-			if setup.Code != http.StatusConflict || !strings.Contains(setup.Body.String(), "接入未完成") {
-				t.Fatalf("profile override should not be reported as a successful connection: %d %s", setup.Code, setup.Body)
+			if setup.Code != http.StatusOK || !strings.Contains(setup.Body.String(), `"kind":"unwired"`) {
+				t.Fatalf("profile override should remain visible without blocking setup: %d", setup.Code)
 			}
 			deadline = time.Now().Add(10 * time.Second)
 			for {

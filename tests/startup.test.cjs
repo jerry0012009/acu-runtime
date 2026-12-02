@@ -440,16 +440,17 @@ test('WorkBuddy needs no default model even while optional settings are loading'
   assert.equal(instance.run('ui.results.find(r=>r.id==="workbuddy").ok'), true);
 });
 
-test('one-click does not report Codex ready while its running copy still bypasses ACU', async () => {
+test('one-click displays the native diagnostic without blocking catalog or tools', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true }] }, async route => {
     if (route === '/runtime/agents/configure') return { body: { agents: [{ id: 'codex', wired: true, drift: { kind: 'bypassed' } }] } };
-    if (route === '/kernel/api/agent-models/codex') return { body: { models: [] } };
+    if (route === '/runtime/models/recommendations/sync') return { body: inventory() };
   });
-  instance.run('ui.setup = {provider:"acu-runtime",model:"acu-auto",agents:new Set(["codex"]),tools:false}');
+  instance.run('ui.setup = {provider:"acu-runtime",model:"acu-auto",agents:new Set(["codex"]),tools:true}');
   await instance.run('confirmSetup()');
-  assert.equal(instance.run('ui.results[0].ok'), false);
-  assert(instance.run('ui.results[0].message').includes('接入未完成'));
-  assert(!posts(instance).some(call => call.route === '/runtime/capabilities/prepare'));
+  assert.equal(instance.run('ui.results[0].ok'), true);
+  assert(instance.run('ui.results[0].message').includes('配置已保存'));
+  assert(posts(instance).some(call => call.route === '/runtime/capabilities/prepare'));
+  assert(posts(instance).some(call => call.route === '/runtime/models/recommendations/sync'));
 });
 
 test('summary shows each canonical model once without removing provider catalog entries', async () => {
@@ -755,8 +756,8 @@ test('repeated confirmations cannot start concurrent writes', async () => {
   release(); await first;
 });
 
-test('HTTP success without wired state is not reported as setup success', async () => {
-  const instance = await setup({ ready: true, agents: [codex()] }, async route => route === '/runtime/agents/configure' ? { body: { agents: [{ id: 'codex', wired: false }] } } : undefined);
+test('native setup failure still blocks that Agent', async () => {
+  const instance = await setup({ ready: true, agents: [codex()] }, async route => route === '/runtime/agents/configure' ? { ok:false, status:409, body:{error:'Magpie 尚未确认所选接入配置'} } : undefined);
   await instance.run('applyAgents()'); await instance.run('confirmSetup()');
   assert.equal(instance.run('ui.results[0].ok'), false);
 });
@@ -1221,10 +1222,11 @@ test('repeated one-click setup preserves connected app model and visibility by d
  instance.run('ui.selected = new Set(["codex"])');
  await instance.run('applyAgents()');await instance.run('confirmSetup()');
  const writes = posts(instance);
- const verify = writes.findIndex(call=>call.route==='/runtime/agents/configure');
- assert(verify > writes.findIndex(call=>call.route==='/runtime/models/recommendations/sync'));
- assert(writes.findIndex(call=>call.route==='/runtime/capabilities/prepare') > verify);
- assert.equal(JSON.parse(writes[verify].body).preserve,true);
+ const configure = writes.findIndex(call=>call.route==='/runtime/agents/configure');
+ assert.equal(writes.filter(call=>call.route==='/runtime/agents/configure').length,1);
+ assert(configure < writes.findIndex(call=>call.route==='/runtime/models/recommendations/sync'));
+ assert(writes.findIndex(call=>call.route==='/runtime/capabilities/prepare') > configure);
+ assert.equal(JSON.parse(writes[configure].body).preserve,true);
  assert(!posts(instance).some(call=>call.route==='/kernel/api/agent-models/codex'));
 });
 

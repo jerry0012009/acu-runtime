@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -37,6 +38,23 @@ func TestCodexResponsesHistoryOverNativeGateway(t *testing.T) {
 	}
 	for _, name := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "CODEX_HOME"} {
 		t.Setenv(name, t.TempDir())
+	}
+	codex := os.Getenv("ACU_PROXY_TEST_CODEX")
+	var rejected atomic.Int32
+	if codex != "" {
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/responses") {
+				rejected.Add(1)
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer proxy.Close()
+		for _, v := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+			t.Setenv(v, proxy.URL)
+		}
+		for _, v := range []string{"NO_PROXY", "no_proxy"} {
+			t.Setenv(v, "fixture.invalid")
+		}
 	}
 	t.Setenv("MAGPIE_NO_ACCOUNTS", "1")
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -100,7 +118,7 @@ func TestCodexResponsesHistoryOverNativeGateway(t *testing.T) {
 	}
 	config := map[string]any{
 		"id": "acu-runtime", "new": true, "name": "ACU fixture", "key": key,
-		"responses": base, "socket": "off", "models": []string{model},
+		"responses": base, "socket": "off", "models": []string{model}, "proxy": "direct",
 	}
 	if err := kernel.exchange(ctx, "POST", "/api/provider/save", config, nil); err != nil {
 		t.Fatal(err)
@@ -171,6 +189,68 @@ func TestCodexResponsesHistoryOverNativeGateway(t *testing.T) {
 		return turn(conn, []map[string]any{{"role": "user", "content": text}}, previous)
 	}
 	if !live {
+		if codex != "" {
+			t.Run("Proxy rejects Codex until one-click repairs its local connection", func(t *testing.T) {
+				dir := codexConfigDirectory()
+				path := filepath.Join(dir, "config.toml")
+				if err := os.WriteFile(path, []byte("# proxy fixture\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				ref := "acu-runtime/" + model
+				if err := kernel.exchange(ctx, "POST", "/api/set", map[string]string{"agent": "codex", "field": "model", "value": ref}, nil); err != nil {
+					t.Fatal(err)
+				}
+				env := filepath.Join(dir, ".env")
+				original := []byte("# existing config\nNO_PROXY=fixture.invalid\nKEEP_EXISTING=1\n")
+				if err := os.WriteFile(env, original, 0600); err != nil {
+					t.Fatal(err)
+				}
+				run := func() ([]byte, error) {
+					c, stop := context.WithTimeout(ctx, 25*time.Second)
+					defer stop()
+					cmd := exec.CommandContext(c, codex, "exec", "--ephemeral", "--skip-git-repo-check", "--json", "-c", "model_providers.magpie.request_max_retries=0", "-c", "model_providers.magpie.stream_max_retries=0", "history-marker: reply with OK")
+					cmd.Dir = dir
+					return cmd.CombinedOutput()
+				}
+				if _, err := run(); err == nil || rejected.Load() == 0 || calls.Load() != 0 {
+					t.Fatalf("expected the proxy, not the gateway, to see the failed request: rejected=%d upstream=%d", rejected.Load(), calls.Load())
+				}
+				deadline := time.Now().Add(10 * time.Second)
+				for {
+					state, err := kernel.readState(ctx)
+					a := setupAgentFrom(state, "codex")
+					if err == nil && a.Drift != nil && a.Drift.Kind == "proxied" {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("Magpie did not observe the proxy failure: %#v", a.Drift)
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				host := &server{kernel: kernel}
+				input := `{"agent":"codex","provider":"acu-runtime","preserve":true}`
+				w := setupRequest(host, input)
+				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"kind":"proxied"`) {
+					t.Fatalf("native result was blocked or altered: %d", w.Code)
+				}
+				priorRejected := rejected.Load()
+				if out, err := run(); err != nil || calls.Load() != 1 || rejected.Load() != priorRejected {
+					t.Fatalf("Codex did not complete through the original ACU route: upstream=%d rejected=%d err=%v\n%.3000s", calls.Load(), rejected.Load()-priorRejected, err, out)
+				}
+				<-uploads
+				calls.Store(0)
+				data, err := os.ReadFile(env)
+				if err != nil || !bytes.HasPrefix(data, original) || bytes.Count(data, []byte(codexLoopbackEnv)) != 1 {
+					t.Fatal("existing dotenv configuration was not retained")
+				}
+				w = setupRequest(host, input)
+				again, err := os.ReadFile(env)
+				if w.Code != http.StatusOK || err != nil || !bytes.Equal(again, data) {
+					t.Fatalf("repeat was not idempotent: HTTP %d", w.Code)
+				}
+			})
+			return
+		}
 		t.Run("One-click repairs the saved Codex route without switching its model", func(t *testing.T) {
 			path := filepath.Join(codexConfigDirectory(), "config.toml")
 			if err := os.WriteFile(path, []byte("# one-click route fixture\n"), 0600); err != nil {
