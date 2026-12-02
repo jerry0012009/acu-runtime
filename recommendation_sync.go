@@ -19,26 +19,23 @@ const (
 	managedRetired recommendationMark = "managed-retired"
 	manualChoice   recommendationMark = "manual"
 	initialVisible recommendationMark = "initial-visible"
+	observedHidden recommendationMark = "observed-hidden"
 )
 
 // The receipt stores only verified changes and explicit overrides, keyed by
 // Agent and exact provider/model reference. Old lists contain no such evidence.
 type recommendationState struct {
 	Agents map[string]map[string]recommendationMark `json:"agents"`
-	// v0.1.155's legacy151Migrated covered only the former recommendation IDs.
-	Migrated map[string]map[string]bool `json:"defaultRosterMigrated,omitempty"`
 }
 
-// Older connections imported the whole Key catalog. In default mode Magpie
-// records exclusions, not whether a visible model was ever explicitly enabled.
-// Do not apply the one-time cleanup to custom pick lists or a catalog with no
-// visible recommended models.
-func canMigrateDefaultRoster(catalog agentCatalog, provider string, wanted map[string]bool) bool {
-	if provider != networkProviderID || catalog.Only || catalog.Joins {
+// Magpie's only-picked list can be seeded from the entire visible roster on
+// entry. Neither visibility mode proves an individual manual choice.
+func canPruneUnrecordedModels(catalog agentCatalog, provider string, wanted map[string]bool) bool {
+	if provider != networkProviderID {
 		return false
 	}
 	return slices.ContainsFunc(catalog.Models, func(row agentCatalogModel) bool {
-		return wanted[row.ID] && !row.Own && !row.Kept && !row.Off && !row.Hidden
+		return wanted[row.ID] && !row.Own && !row.Kept && !row.Off
 	})
 }
 
@@ -129,34 +126,38 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 	}
 	changes := map[string]bool{} // true means reveal
 	dirty := false
-	migrate := host.recommendationFile != "" && !state.Migrated[input.Agent][input.Provider] && canMigrateDefaultRoster(catalog, input.Provider, wanted)
+	prune := host.recommendationFile != "" && canPruneUnrecordedModels(catalog, input.Provider, wanted)
 	for _, model := range catalog.Models {
 		id := model.ID
 		if !strings.HasPrefix(id, prefix) || model.Own || model.Off || model.Kept {
 			continue
 		}
+		// In-use entries are protected while in use, not recorded as manual picks.
+		if prune && !wanted[id] && !model.Hidden && !model.InUse && marks[id] != manualChoice {
+			changes[id] = false
+			continue
+		}
 		switch marks[id] {
-		case manualChoice:
+		case manualChoice, observedHidden:
 			continue
 		case managedShown, initialVisible:
-			if model.Hidden || model.InUse {
-				marks[id], dirty = manualChoice, true
+			if model.InUse {
+				continue
+			}
+			if model.Hidden {
+				marks[id], dirty = observedHidden, true
 			} else if !wanted[id] {
 				changes[id] = false
 			} else if marks[id] == initialVisible {
 				marks[id], dirty = managedShown, true
 			}
 		case managedRetired:
-			if !model.Hidden || model.InUse {
-				marks[id], dirty = manualChoice, true
-			} else if wanted[id] {
+			if !model.Hidden && !model.InUse {
+				marks[id], dirty = managedShown, true
+			} else if wanted[id] && !model.InUse {
 				changes[id] = true
 			}
 		default:
-			if migrate && !wanted[id] && !model.Hidden && !model.InUse {
-				changes[id] = false
-				continue
-			}
 			if evidence[id] && !model.InUse {
 				if wanted[id] {
 					if !model.Hidden {
@@ -242,16 +243,6 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 			host.json(w, 409, map[string]string{"error": "未能核验 Agent 模型顺序"})
 			return
 		}
-	}
-	if migrate && len(changes) == 0 {
-		if state.Migrated == nil {
-			state.Migrated = map[string]map[string]bool{}
-		}
-		if state.Migrated[input.Agent] == nil {
-			state.Migrated[input.Agent] = map[string]bool{}
-		}
-		state.Migrated[input.Agent][input.Provider] = true
-		dirty = true
 	}
 	if dirty {
 		state.Agents[input.Agent] = marks
