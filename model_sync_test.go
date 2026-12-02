@@ -148,6 +148,13 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 		if err := runCatalogCLI(ctx, executable, []string{"codex", "acu-runtime/acu-auto"}); err != nil {
 			return err
 		}
+		// Exercise the native setting from a configuration with plain labels.
+		if err := k.exchange(ctx, "POST", "/api/settings/agent-suffix", map[string]string{"agent": "codex", "mode": "off"}, nil); err != nil {
+			return err
+		}
+		if err := host.ensureCodexSourceLabels(ctx); err != nil {
+			return err
+		}
 		for _, only := range []bool{false, true} {
 			if err := runCatalogCLI(ctx, executable, []string{"visible", "codex", "acu-runtime"}); err != nil {
 				return err
@@ -214,6 +221,18 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 			for {
 				data, err := os.ReadFile(filepath.Join(codexConfigDirectory(), "magpie-models.json"))
 				complete := err == nil
+				var picker struct {
+					Models []struct {
+						Slug string `json:"slug"`
+						Name string `json:"display_name"`
+					} `json:"models"`
+				}
+				complete = complete && json.Unmarshal(data, &picker) == nil
+				acuLabel := false
+				for _, model := range picker.Models {
+					acuLabel = acuLabel || model.Slug == "acu-runtime/acu-auto" && strings.HasSuffix(model.Name, " · ACU")
+				}
+				complete = complete && acuLabel
 				for _, id := range extras {
 					complete = complete && strings.Contains(string(data), `"extras/`+id+`"`)
 				}
@@ -221,7 +240,7 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 					break
 				}
 				if time.Now().After(deadline) {
-					t.Fatalf("saved Codex catalog missing widened models: %s", data)
+					t.Fatal("saved Codex catalog missing widened models or the ACU source label")
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
