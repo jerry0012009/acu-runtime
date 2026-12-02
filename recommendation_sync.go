@@ -24,40 +24,22 @@ const (
 // The receipt stores only verified changes and explicit overrides, keyed by
 // Agent and exact provider/model reference. Old lists contain no such evidence.
 type recommendationState struct {
-	Agents   map[string]map[string]recommendationMark `json:"agents"`
-	Migrated map[string]map[string]bool               `json:"legacy151Migrated,omitempty"`
+	Agents map[string]map[string]recommendationMark `json:"agents"`
+	// v0.1.155's legacy151Migrated covered only the former recommendation IDs.
+	Migrated map[string]map[string]bool `json:"defaultRosterMigrated,omitempty"`
 }
 
-// Exact fixed candidates from v0.1.151's web/app.js, before Key and successor filtering.
-var legacyRecommendation151 = []string{
-	"acu-auto", "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol",
-	"gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gemini-4-hydrogen",
-	"gemini-4-argon", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "glm-5.3-flash",
-	"glm-5.3", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "kimi-k3.1-pro",
-	"kimi-k3", "grok-4.7", "gemini-3.8-flash", "claude-sonnet-5", "claude-fable-5-1",
-}
-
-func legacyRecommendation(model string) bool {
-	return slices.Contains(legacyRecommendation151, model) || strings.HasPrefix(model, "gemini-4-") && model != "gemini-4-carbon"
-}
-
-// A default-mode roster with the old automatic entry and an available but
-// retired candidate matches the legacy default pattern at any Key size.
-// Visibility in this mode alone cannot prove that a particular row was picked.
-func legacyRecommendationRoster(catalog agentCatalog, provider string, wanted map[string]bool) bool {
+// Older connections imported the whole Key catalog. In default mode Magpie
+// records exclusions, not whether a visible model was ever explicitly enabled.
+// Do not apply the one-time cleanup to custom pick lists or a catalog with no
+// visible recommended models.
+func canMigrateDefaultRoster(catalog agentCatalog, provider string, wanted map[string]bool) bool {
 	if provider != networkProviderID || catalog.Only || catalog.Joins {
 		return false
 	}
-	anchor, retired := false, false
-	for _, row := range catalog.Models {
-		id, ok := strings.CutPrefix(row.ID, provider+"/")
-		if !ok || row.Own || row.Kept || row.Off {
-			continue
-		}
-		anchor = anchor || id == "acu-auto"
-		retired = retired || !wanted[row.ID] && legacyRecommendation(id)
-	}
-	return anchor && retired
+	return slices.ContainsFunc(catalog.Models, func(row agentCatalogModel) bool {
+		return wanted[row.ID] && !row.Own && !row.Kept && !row.Off && !row.Hidden
+	})
 }
 
 // Load and save are serialized with native inventory writes by the caller.
@@ -147,7 +129,7 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 	}
 	changes := map[string]bool{} // true means reveal
 	dirty := false
-	legacy := host.recommendationFile != "" && !state.Migrated[input.Agent][input.Provider] && legacyRecommendationRoster(catalog, input.Provider, wanted)
+	migrate := host.recommendationFile != "" && !state.Migrated[input.Agent][input.Provider] && canMigrateDefaultRoster(catalog, input.Provider, wanted)
 	for _, model := range catalog.Models {
 		id := model.ID
 		if !strings.HasPrefix(id, prefix) || model.Own || model.Off || model.Kept {
@@ -171,8 +153,7 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 				changes[id] = true
 			}
 		default:
-			modelName := strings.TrimPrefix(id, prefix)
-			if legacy && !wanted[id] && legacyRecommendation(modelName) && !model.Hidden && !model.InUse {
+			if migrate && !wanted[id] && !model.Hidden && !model.InUse {
 				changes[id] = false
 				continue
 			}
@@ -262,7 +243,7 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if legacy && len(changes) == 0 {
+	if migrate && len(changes) == 0 {
 		if state.Migrated == nil {
 			state.Migrated = map[string]map[string]bool{}
 		}
@@ -291,7 +272,38 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	if input.Agent == "codex" && input.Provider == networkProviderID && len(visibleProviderIDs(catalog, prefix)) > 0 {
+		if err := host.ensureCodexSourceLabels(ctx); err != nil {
+			host.json(w, 409, map[string]string{"error": "未能设置 Codex 模型来源标签，请重试"})
+			return
+		}
+	}
 	host.json(w, 200, catalog)
+}
+
+func (host *server) ensureCodexSourceLabels(ctx context.Context) error {
+	var settings struct {
+		AgentSuffix   map[string]string `json:"agentSuffix"`
+		PlainNames    bool              `json:"plainNames"`
+		PlainOwnNames bool              `json:"plainOwnNames"`
+	}
+	if err := host.kernel.exchange(ctx, http.MethodGet, "/api/settings", nil, &settings); err != nil {
+		return err
+	}
+	mode := settings.AgentSuffix["codex"]
+	if mode == "on" || mode == "" && !settings.PlainNames && !settings.PlainOwnNames {
+		return nil
+	}
+	// Magpie applies this to Codex's display labels from provider names.
+	// The model references used for configuration and routing stay the same.
+	settings.AgentSuffix = nil
+	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/settings/agent-suffix", map[string]string{"agent": "codex", "mode": "on"}, &settings); err != nil {
+		return err
+	}
+	if settings.AgentSuffix["codex"] != "on" {
+		return errors.New("Codex source labels were not confirmed")
+	}
+	return nil
 }
 
 func visibleProviderIDs(catalog agentCatalog, prefix string) []string {
