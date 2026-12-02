@@ -40,11 +40,20 @@ type setupAgent struct {
 	CLIMissing bool         `json:"cliMissing"`
 	Fields     []setupField `json:"fields"`
 	Drift      *agentDrift  `json:"drift,omitempty"`
+	AppSnag    bool         `json:"appSnag,omitempty"`
+	AppBack    bool         `json:"appBack,omitempty"`
+	AppOut     *struct {
+		Stuck bool `json:"stuck"`
+	} `json:"appOut,omitempty"`
+	StaleCopies []struct {
+		Kind string `json:"kind"`
+	} `json:"staleCopies,omitempty"`
 }
 
 type agentDrift struct {
 	Kind  string `json:"kind"`
 	Field string `json:"field"`
+	Move  string `json:"move,omitempty"`
 }
 
 func (a setupAgent) needsRepair() bool {
@@ -55,21 +64,29 @@ func (a setupAgent) confirms(model string) bool {
 	return a.Wired && !a.needsRepair() && (model == "" || a.hasValue("model", model))
 }
 
-func (a setupAgent) canReapplyCodexWiring(provider string) bool {
-	if a.Drift == nil || a.Drift.Kind != "unwired" || a.Drift.Field != "model" {
-		return false
-	}
+func (a setupAgent) currentModel() (value, ref string) {
 	for _, field := range a.Fields {
 		if field.Key == "model" {
 			for _, option := range field.Options {
-				if option.Value == field.Value && strings.HasPrefix(option.Ref, provider+"/") {
-					return true
+				if option.Value == field.Value && option.Ref != "" {
+					return field.Value, option.Ref
 				}
 			}
+			return field.Value, ""
 		}
 	}
-	// Reapplying a plain native choice may take a joined/beside Codex off
-	// Magpie. Only reapply when the current model has a known routed ref.
+	return "", ""
+}
+
+func (a setupAgent) codexDesktopBehind() bool {
+	if a.AppSnag || a.AppBack || a.AppOut != nil && a.AppOut.Stuck {
+		return true
+	}
+	for _, copy := range a.StaleCopies {
+		if copy.Kind == "app" {
+			return true
+		}
+	}
 	return false
 }
 
@@ -130,7 +147,6 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	path := "/api/agents/connect/" + input.Agent
 	body := map[string]string{}
 	main := ""
-	catalogOnlyAllowed := false
 	if input.Agent != "workbuddy" && (input.Model != "" || input.Preserve) {
 		// Resolve the exact native picker value, not a guessed model slug.
 		state, err := host.kernel.readState(ctx)
@@ -161,18 +177,13 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 				return
 			}
 		}
-		catalogOnlyAllowed = input.Agent == "codex" && input.Preserve && before.Wired && input.Unavailable == ""
+		if input.Agent == "codex" && input.Preserve && input.Unavailable == "" {
+			host.confirmPreservedCodex(response, ctx, state, before)
+			return
+		}
 		switch {
 		case input.Preserve && before.Wired && !before.needsRepair():
 			result = state
-		case catalogOnlyAllowed:
-			// Catalog visibility is independent of route drift. Don't select
-			// a different default to clear the drift during a preserving sync.
-			if before.canReapplyCodexWiring(input.Provider) {
-				path = "/api/agents/reapply/codex"
-			} else {
-				result = state
-			}
 		case input.Preserve && before.Wired && before.Drift != nil && before.Drift.Kind == "unwired":
 			path = "/api/agents/reapply/" + input.Agent
 		case input.Model != "":
@@ -214,9 +225,7 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		}
 	}
 	actual := setupAgentFrom(result, input.Agent)
-	if catalogOnlyAllowed && actual.Wired && actual.needsRepair() {
-		result["catalogOnly"] = json.RawMessage(`true`)
-	} else if !actual.confirms(main) {
+	if !actual.confirms(main) {
 		if writeErr != nil {
 			host.json(response, 400, map[string]string{"error": writeErr.Error()})
 			return
@@ -225,6 +234,80 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		return
 	}
 	host.json(response, 200, result)
+}
+
+// Reapply preserves a routed model, including one on another Magpie source.
+// A plain native option can disconnect Codex; "replaced" reapply restores
+// historical role values, so neither is safe during a preserving sync.
+func (host *server) confirmPreservedCodex(w http.ResponseWriter, ctx context.Context, state map[string]json.RawMessage, before setupAgent) {
+	if before.Wired && before.Drift == nil && !before.codexDesktopBehind() {
+		host.json(w, 200, state)
+		return
+	}
+	value, ref := before.currentModel()
+	actual := before
+	repair := false
+	if d := before.Drift; before.Wired && d != nil &&
+		(d.Kind == "unwired" && d.Field == "model" && value != "" && ref != "" || d.Kind == "unreachable" && d.Move != "") {
+		// Reapply once. Its response is not proof that asynchronous native
+		// sync has settled, and a lost response must not replay the write.
+		_ = host.kernel.exchange(ctx, http.MethodPost, "/api/agents/reapply/codex", map[string]any{}, nil)
+		repair = true
+	}
+	if before.Wired {
+		// Give Magpie's own sync and idle app-server refresh time to settle.
+		// Never explicitly kill/restart a desktop or an active session here.
+		// Allow the 10s native idle grace plus a watcher tick when stale.
+		wait := 4 * time.Second
+		if !repair {
+			wait = time.Second
+		}
+		started := time.Now()
+		for i := 0; ; i++ {
+			if i > 0 {
+				limit := wait
+				if actual.codexDesktopBehind() || actual.Drift != nil && actual.Drift.Kind == "bypassed" {
+					limit = 18 * time.Second
+				}
+				if time.Since(started) >= limit {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					host.json(w, 409, map[string]string{"error": "Codex 接入未完成：核验超时。"})
+					return
+				case <-time.After(time.Second):
+				}
+			}
+			current, err := host.kernel.readState(ctx)
+			if err != nil {
+				continue
+			}
+			actual = setupAgentFrom(current, "codex")
+			now, nowRef := actual.currentModel()
+			if now != value || ref != "" && nowRef != ref {
+				break
+			}
+			if actual.Wired && actual.Drift == nil && !actual.codexDesktopBehind() {
+				host.json(w, 200, current)
+				return
+			}
+		}
+	}
+	message := "Codex 接入未完成：Magpie 未确认路由，保留原有模型和配置。"
+	if actual.codexDesktopBehind() {
+		message = "Codex 接入未完成：Magpie 尚未刷新运行中的 Codex，未中断它的会话。"
+	} else if actual.Drift != nil {
+		switch actual.Drift.Kind {
+		case "proxied", "unreachable":
+			message = "Codex 接入未完成：Codex 无法连接本机 ACU 网关，未改动网络或代理设置。"
+		case "bypassed":
+			message = "Codex 接入未完成：运行中的 Codex 仍使用旧路由，未中断它的会话。"
+		case "unwired", "outside", "replaced":
+			message = "Codex 接入未完成：Magpie 未能在保留当前选择的情况下修复路由。"
+		}
+	}
+	host.json(w, 409, map[string]string{"error": message})
 }
 
 func (host *server) configureRoles(response http.ResponseWriter, request *http.Request) {

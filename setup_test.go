@@ -315,40 +315,30 @@ func TestAgentSetupPreserveDoesNotRewriteConnectedModel(t *testing.T) {
 }
 
 func TestPreservedCodexRepairsWiringAndVerifiesDrift(t *testing.T) {
-	for _, remains := range []bool{false, true} {
-		t.Run(fmt.Sprint(remains), func(t *testing.T) {
-			drift := `{"kind":"unwired","field":"model","detail":"private native path"}`
-			repairs := 0
-			host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/providers":
-					io.WriteString(w, setupProviders)
-					return
-				case "/api/provider/models":
-					io.WriteString(w, `{}`)
-					return
-				case "/api/agents/reapply/codex":
-					repairs++
-					if !remains {
-						drift = "null"
-					}
-				case "/api/state":
-				default:
-					t.Errorf("unexpected model/config mutation: %s", r.URL.Path)
-				}
-				fmt.Fprintf(w, `{"agents":[{"id":"codex","wired":true,"drift":%s,"fields":[{"key":"model","value":"other/custom-model","options":[{"value":"other/custom-model","ref":"acu-runtime/acu-auto"}]}]}]}`, drift)
-			}))
-			response := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto","preserve":true}`)
-			if response.Code != http.StatusOK || repairs != 1 {
-				t.Fatalf("status=%d repairs=%d: %s", response.Code, repairs, response.Body)
-			}
-			if strings.Contains(response.Body.String(), `"catalogOnly":true`) != remains {
-				t.Fatal("catalog-only result should reflect unresolved route drift")
-			}
-			if !remains && !strings.Contains(response.Body.String(), "other/custom-model") {
-				t.Fatal("current default model lost")
-			}
-		})
+	reads, repairs := 0, 0
+	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/agents/reapply/codex":
+			repairs++
+			w.WriteHeader(http.StatusBadGateway) // The response didn't confirm the write.
+			return
+		case "/api/state":
+			reads++
+		default:
+			t.Errorf("unexpected model/config mutation: %s", r.URL.Path)
+		}
+		drift := "null"
+		if reads < 3 {
+			drift = `{"kind":"unwired","field":"model","detail":"private native path"}`
+		}
+		fmt.Fprintf(w, `{"agents":[{"id":"codex","wired":true,"drift":%s,"fields":[{"key":"model","value":"other/custom-model","options":[{"value":"other/custom-model","ref":"other/custom-model"}]}]}]}`, drift)
+	}))
+	input := `{"agent":"codex","provider":"acu-runtime","preserve":true}`
+	for i := 1; i <= 2; i++ {
+		response := setupRequest(host, input)
+		if response.Code != http.StatusOK || repairs != 1 || reads != i+2 || !strings.Contains(response.Body.String(), `"value":"other/custom-model"`) {
+			t.Fatalf("click %d: status=%d reads=%d repairs=%d: %s", i, response.Code, reads, repairs, response.Body)
+		}
 	}
 }
 
@@ -362,8 +352,27 @@ func TestPreservedCodexDoesNotOverwriteExternalModelChoice(t *testing.T) {
 		}
 	}))
 	r := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto","preserve":true}`)
-	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"catalogOnly":true`) || !strings.Contains(r.Body.String(), `"value":"native-current"`) {
-		t.Fatalf("one-click did not preserve the current model: %d %s", r.Code, r.Body)
+	if r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), "接入未完成") {
+		t.Fatalf("unrepairable external choice announced as connected: %d %s", r.Code, r.Body)
+	}
+}
+
+func TestPreservedCodexWaitsForMagpieDesktopRefreshWithoutRestart(t *testing.T) {
+	reads := 0
+	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/state" {
+			t.Errorf("interrupted the running app with %s %s", r.Method, r.URL.Path)
+		}
+		reads++
+		stale := `null`
+		if reads < 3 {
+			stale = `[{"kind":"app"}]`
+		}
+		fmt.Fprintf(w, `{"agents":[{"id":"codex","wired":true,"staleCopies":%s,"fields":[{"key":"model","value":"native-current"}]}]}`, stale)
+	}))
+	r := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","preserve":true}`)
+	if r.Code != http.StatusOK || reads != 3 || !strings.Contains(r.Body.String(), `"value":"native-current"`) {
+		t.Fatalf("reported success before refresh or changed the model: HTTP %d, reads=%d", r.Code, reads)
 	}
 }
 

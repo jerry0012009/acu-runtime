@@ -277,13 +277,6 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 				}
 				time.Sleep(100 * time.Millisecond)
 			}
-			setup := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","preserve":true}`)
-			var state map[string]json.RawMessage
-			_ = json.Unmarshal(setup.Body.Bytes(), &state)
-			actual := setupAgentFrom(state, "codex")
-			if setup.Code != 200 || string(state["catalogOnly"]) != "true" || !actual.hasValue("model", prefix+"acu-auto") {
-				t.Fatalf("expected catalog-only status and the original model: HTTP %d, catalog-only=%s, wired=%v, drift=%+v, original model=%v", setup.Code, state["catalogOnly"], actual.Wired, actual.Drift, actual.hasValue("model", prefix+"acu-auto"))
-			}
 			host.recommendationFile = filepath.Join(root, "recommendations.json")
 			host.recommendationEvidence = map[string]map[string]map[string]bool{"acu-runtime": {"codex": {}}}
 			body := `{"agent":"codex","provider":"acu-runtime","recommended":["gpt-6.2-sol","acu-auto","gpt-6.2-astra"]}`
@@ -291,6 +284,10 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 			host.syncRecommendations(w, httptest.NewRequest("POST", "/runtime/models/recommendations/sync", strings.NewReader(body)))
 			if w.Code != 200 {
 				t.Fatalf("Codex sync: %d %s", w.Code, w.Body)
+			}
+			setup := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","preserve":true}`)
+			if setup.Code != http.StatusConflict || !strings.Contains(setup.Body.String(), "接入未完成") {
+				t.Fatalf("profile override should not be reported as a successful connection: %d %s", setup.Code, setup.Body)
 			}
 			deadline = time.Now().Add(10 * time.Second)
 			for {
