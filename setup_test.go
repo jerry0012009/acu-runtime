@@ -317,7 +317,7 @@ func TestAgentSetupPreserveDoesNotRewriteConnectedModel(t *testing.T) {
 func TestPreservedCodexRepairsWiringAndVerifiesDrift(t *testing.T) {
 	for _, remains := range []bool{false, true} {
 		t.Run(fmt.Sprint(remains), func(t *testing.T) {
-			drift := `{"kind":"unwired","detail":"private native path"}`
+			drift := `{"kind":"unwired","field":"model","detail":"private native path"}`
 			repairs := 0
 			host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -332,10 +332,6 @@ func TestPreservedCodexRepairsWiringAndVerifiesDrift(t *testing.T) {
 					if !remains {
 						drift = "null"
 					}
-				case "/api/set":
-					if !remains {
-						t.Error("healthy repair should retain its model without another write")
-					}
 				case "/api/state":
 				default:
 					t.Errorf("unexpected model/config mutation: %s", r.URL.Path)
@@ -343,15 +339,11 @@ func TestPreservedCodexRepairsWiringAndVerifiesDrift(t *testing.T) {
 				fmt.Fprintf(w, `{"agents":[{"id":"codex","wired":true,"drift":%s,"fields":[{"key":"model","value":"other/custom-model","options":[{"value":"other/custom-model","ref":"acu-runtime/acu-auto"}]}]}]}`, drift)
 			}))
 			response := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto","preserve":true}`)
-			want := http.StatusOK
-			if remains {
-				want = http.StatusConflict
-			}
-			if response.Code != want || repairs != 1 {
+			if response.Code != http.StatusOK || repairs != 1 {
 				t.Fatalf("status=%d repairs=%d: %s", response.Code, repairs, response.Body)
 			}
-			if remains && strings.Contains(response.Body.String(), "private native path") {
-				t.Fatal("native private details leaked")
+			if strings.Contains(response.Body.String(), `"catalogOnly":true`) != remains {
+				t.Fatal("catalog-only result should reflect unresolved route drift")
 			}
 			if !remains && !strings.Contains(response.Body.String(), "other/custom-model") {
 				t.Fatal("current default model lost")
@@ -360,30 +352,48 @@ func TestPreservedCodexRepairsWiringAndVerifiesDrift(t *testing.T) {
 	}
 }
 
-func TestPreservedCodexAutomaticallyAppliesSelectedModelWhenExternallyReplaced(t *testing.T) {
-	repaired := false
+func TestPreservedCodexDoesNotOverwriteExternalModelChoice(t *testing.T) {
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/providers":
-			io.WriteString(w, setupProviders)
-		case "/api/provider/models":
-			io.WriteString(w, `{}`)
 		case "/api/state":
 			io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"drift":{"kind":"replaced","want":"old/model"},"fields":[{"key":"model","value":"native-current","options":[{"value":"acu-runtime/acu-auto","ref":"acu-runtime/acu-auto"}]}]}]}`)
-		case "/api/set":
-			var body map[string]string
-			json.NewDecoder(r.Body).Decode(&body)
-			if body["value"] != "acu-runtime/acu-auto" {
-				t.Fatal("restored an unrelated old model")
-			}
-			repaired = true
-			io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"drift":null,"fields":[{"key":"model","value":"acu-runtime/acu-auto"}]}]}`)
 		default:
 			t.Errorf("unexpected mutation: %s", r.URL.Path)
 		}
 	}))
 	r := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto","preserve":true}`)
-	if r.Code != http.StatusOK || !repaired {
-		t.Fatalf("one-click did not repair selected model: %d %s", r.Code, r.Body)
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"catalogOnly":true`) || !strings.Contains(r.Body.String(), `"value":"native-current"`) {
+		t.Fatalf("one-click did not preserve the current model: %d %s", r.Code, r.Body)
+	}
+}
+
+func TestCodexSetupChecksFreshReadbackWithoutReplaying(t *testing.T) {
+	for _, converges := range []bool{false, true} {
+		t.Run(fmt.Sprint(converges), func(t *testing.T) {
+			reads, writes := 0, 0
+			host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/state":
+					reads++
+					if reads == 2 && converges {
+						io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"fields":[{"key":"model","value":"acu-runtime/acu-auto"}]}]}`)
+						return
+					}
+				case "/api/set":
+					writes++
+				default:
+					t.Errorf("unexpected native request: %s", r.URL.Path)
+				}
+				io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"drift":{"kind":"unwired","field":"model"},"fields":[{"key":"model","value":"native-current","options":[{"value":"acu-runtime/acu-auto","ref":"acu-runtime/acu-auto"}]}]}]}`)
+			}))
+			r := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto"}`)
+			want := http.StatusConflict
+			if converges {
+				want = http.StatusOK
+			}
+			if r.Code != want || reads != 2 || writes != 1 || strings.Contains(r.Body.String(), `"catalogOnly":true`) {
+				t.Fatalf("status=%d reads=%d writes=%d: %s", r.Code, reads, writes, r.Body)
+			}
+		})
 	}
 }

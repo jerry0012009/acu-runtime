@@ -35,7 +35,7 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 	t.Setenv("MAGPIE_ADDR", address)
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	models := []string{"acu-auto", "gpt-6.2-sol", "gpt-6.2-astra", "claude-fable-5-1", "claude-fable-5-2", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon"}
+	models := []string{"acu-auto", "gpt-6.2-sol", "gpt-6.2-astra", "claude-fable-5-1", "claude-fable-5-2", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon", "gpt-6.1-sol"}
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
 			t.Error("configuration sent a model request")
@@ -85,7 +85,7 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 	}
 	// Exercise native visibility, then verify its own persisted model catalog.
 	err = nativeCatalogManagement(ctx, executable, func(k *kernelState) error {
-		if err := runCatalogCLI(ctx, executable, []string{"provider", "models", "acu-runtime", "+gpt-6.2-sol", "+gpt-6.2-astra", "+claude-fable-5-1", "+claude-fable-5-2", "+gemini-4-carbon", "+gemini-4-hydrogen", "+gemini-4-argon"}); err != nil {
+		if err := runCatalogCLI(ctx, executable, []string{"provider", "models", "acu-runtime", "+gpt-6.2-sol", "+gpt-6.2-astra", "+claude-fable-5-1", "+claude-fable-5-2", "+gemini-4-carbon", "+gemini-4-hydrogen", "+gemini-4-argon", "+gpt-6.1-sol"}); err != nil {
 			return err
 		}
 		var catalog agentCatalog
@@ -245,6 +245,69 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 				time.Sleep(100 * time.Millisecond)
 			}
 		}
+		t.Run("Codex drift does not block pruning the native catalog", func(t *testing.T) {
+			const prefix = "acu-runtime/"
+			config := filepath.Join(codexConfigDirectory(), "config.toml")
+			original, err := os.ReadFile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A user's legacy profile can override the top-level model even
+			// after Magpie reapplies the same top-level selection.
+			const profile = "\n[profiles.fixture]\nmodel = \"gpt-6.2-sol\"\n"
+			fixture := "profile = \"fixture\"\n" + string(original) + profile
+			if err := os.WriteFile(config, []byte(fixture), 0600); err != nil {
+				t.Fatal(err)
+			}
+			catalogPath := filepath.Join(codexConfigDirectory(), "magpie-models.json")
+			old, err := os.ReadFile(catalogPath)
+			if err != nil || !strings.Contains(string(old), `"acu-runtime/gpt-6.1-sol"`) {
+				t.Fatal("expected the inherited ACU 6.1 Sol in the generated Codex picker")
+			}
+			// The previous catalog write can still hold a snapshot of the old
+			// config. Wait until Magpie observes the fixture before clicking.
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				state, err := k.readState(ctx)
+				if a := setupAgentFrom(state, "codex"); err == nil && a.Wired && a.needsRepair() && a.hasValue("model", prefix+"acu-auto") {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("Magpie did not observe the Codex profile override")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			setup := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","preserve":true}`)
+			var state map[string]json.RawMessage
+			_ = json.Unmarshal(setup.Body.Bytes(), &state)
+			actual := setupAgentFrom(state, "codex")
+			if setup.Code != 200 || string(state["catalogOnly"]) != "true" || !actual.hasValue("model", prefix+"acu-auto") {
+				t.Fatalf("expected catalog-only status and the original model: HTTP %d, catalog-only=%s, wired=%v, drift=%+v, original model=%v", setup.Code, state["catalogOnly"], actual.Wired, actual.Drift, actual.hasValue("model", prefix+"acu-auto"))
+			}
+			host.recommendationFile = filepath.Join(root, "recommendations.json")
+			host.recommendationEvidence = map[string]map[string]map[string]bool{"acu-runtime": {"codex": {}}}
+			body := `{"agent":"codex","provider":"acu-runtime","recommended":["gpt-6.2-sol","acu-auto","gpt-6.2-astra"]}`
+			w := httptest.NewRecorder()
+			host.syncRecommendations(w, httptest.NewRequest("POST", "/runtime/models/recommendations/sync", strings.NewReader(body)))
+			if w.Code != 200 {
+				t.Fatalf("Codex sync: %d %s", w.Code, w.Body)
+			}
+			deadline = time.Now().Add(10 * time.Second)
+			for {
+				data, err := os.ReadFile(catalogPath)
+				if err == nil && !strings.Contains(string(data), `"acu-runtime/gpt-6.1-sol"`) && strings.Contains(string(data), `"acu-runtime/gpt-6.2-sol"`) && strings.Contains(string(data), `"extras/gpt-6.2-sol"`) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("generated picker did not retire ACU 6.1 Sol or lost another source")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			current, err := os.ReadFile(config)
+			if err != nil || !strings.Contains(string(current), `model = "acu-runtime/acu-auto"`) || !strings.Contains(string(current), profile) {
+				t.Fatal("sync changed the existing default model or user's profile")
+			}
+		})
 		defs := []struct{ name, path string }{{"acu-vision", "vision"}, {"acu-image", "image"}, {"acu-search", "web-search"}}
 		for round := 0; round < 2; round++ {
 			start := time.Now()

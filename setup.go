@@ -43,11 +43,34 @@ type setupAgent struct {
 }
 
 type agentDrift struct {
-	Kind string `json:"kind"`
+	Kind  string `json:"kind"`
+	Field string `json:"field"`
 }
 
 func (a setupAgent) needsRepair() bool {
 	return a.Drift != nil && a.Drift.Kind != "" && a.Drift.Kind != "bypassed"
+}
+
+func (a setupAgent) confirms(model string) bool {
+	return a.Wired && !a.needsRepair() && (model == "" || a.hasValue("model", model))
+}
+
+func (a setupAgent) canReapplyCodexWiring(provider string) bool {
+	if a.Drift == nil || a.Drift.Kind != "unwired" || a.Drift.Field != "model" {
+		return false
+	}
+	for _, field := range a.Fields {
+		if field.Key == "model" {
+			for _, option := range field.Options {
+				if option.Value == field.Value && strings.HasPrefix(option.Ref, provider+"/") {
+					return true
+				}
+			}
+		}
+	}
+	// Reapplying a plain native choice may take a joined/beside Codex off
+	// Magpie. Only reapply when the current model has a known routed ref.
+	return false
 }
 
 type codexFieldChange struct{ Field, Value string }
@@ -107,6 +130,7 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	path := "/api/agents/connect/" + input.Agent
 	body := map[string]string{}
 	main := ""
+	catalogOnlyAllowed := false
 	if input.Agent != "workbuddy" && (input.Model != "" || input.Preserve) {
 		// Resolve the exact native picker value, not a guessed model slug.
 		state, err := host.kernel.readState(ctx)
@@ -137,9 +161,18 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 				return
 			}
 		}
+		catalogOnlyAllowed = input.Agent == "codex" && input.Preserve && before.Wired && input.Unavailable == ""
 		switch {
 		case input.Preserve && before.Wired && !before.needsRepair():
 			result = state
+		case catalogOnlyAllowed:
+			// Catalog visibility is independent of route drift. Don't select
+			// a different default to clear the drift during a preserving sync.
+			if before.canReapplyCodexWiring(input.Provider) {
+				path = "/api/agents/reapply/codex"
+			} else {
+				result = state
+			}
 		case input.Preserve && before.Wired && before.Drift != nil && before.Drift.Kind == "unwired":
 			path = "/api/agents/reapply/" + input.Agent
 		case input.Model != "":
@@ -167,19 +200,27 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 			}
 		}
 	}
+	var writeErr error
 	if result == nil {
-		if err := host.kernel.exchange(ctx, "POST", path, body, &result); err != nil {
-			// The response may have been lost after the write. Read, never replay.
-			result, _ = host.kernel.readState(ctx)
-			actual := setupAgentFrom(result, input.Agent)
-			if !actual.Wired || actual.needsRepair() || main != "" && !actual.hasValue("model", main) {
-				host.json(response, 400, map[string]string{"error": err.Error()})
-				return
+		writeErr = host.kernel.exchange(ctx, "POST", path, body, &result)
+		if writeErr != nil || !setupAgentFrom(result, input.Agent).confirms(main) {
+			// A write can return before Magpie's state catches up, or its
+			// response can be lost. Read again; never replay the write.
+			if current, err := host.kernel.readState(ctx); err == nil {
+				result = current
+			} else if writeErr != nil {
+				result = nil
 			}
 		}
 	}
 	actual := setupAgentFrom(result, input.Agent)
-	if !actual.Wired || actual.needsRepair() || main != "" && !actual.hasValue("model", main) {
+	if catalogOnlyAllowed && actual.Wired && actual.needsRepair() {
+		result["catalogOnly"] = json.RawMessage(`true`)
+	} else if !actual.confirms(main) {
+		if writeErr != nil {
+			host.json(response, 400, map[string]string{"error": writeErr.Error()})
+			return
+		}
 		host.json(response, 409, map[string]string{"error": "Magpie 尚未确认所选接入配置，未撤回已保存的设置"})
 		return
 	}

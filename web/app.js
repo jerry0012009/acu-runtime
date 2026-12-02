@@ -1417,6 +1417,7 @@ async function confirmSetup() {
   render();
   try {
     const connectedAgents = [];
+    const catalogAgents = [];
     const roles = [];
     for (const [index, id] of setup.agents.entries()) {
       ui.progress = `配置中 ${index + 1}/${setup.agents.length}`;
@@ -1431,8 +1432,14 @@ async function confirmSetup() {
         const input = { agent: id, provider: setup.provider, model: requestedModel, auxiliary: false, ...(preserve ? { preserve: true } : {}) };
         const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
         const configured = result.agents?.find(current => current.id === id);
+        if (result.catalogOnly && id === 'codex' && preserve && configured?.wired) {
+          catalogAgents.push(id);
+          ui.results.push({id, ok: false, catalogOnly: true, message: '已保留当前模型 · 接入状态待核对'});
+          continue;
+        }
         if (!configured?.wired || configured.drift && configured.drift.kind !== 'bypassed') throw new Error('未能确认应用已接入');
         connectedAgents.push(id);
+        catalogAgents.push(id);
         if (setup.auxiliary && !preserve) roles.push({ ...input, auxiliary: true });
         ui.selected?.delete(id);
         ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : preserve ? '已接入 · 保留现有模型' : '已配置' });
@@ -1440,12 +1447,12 @@ async function confirmSetup() {
     }
     const tools = setup.tools && connectedAgents.length ? beginToolPreparation(setup.provider, connectedAgents)
       .catch(error => { ui.results.push({ id: 'tools', ok: false, message: `模型接入已完成，工具需重试：${error.message}` }); }) : null;
-    if (connectedAgents.length) {
+    if (catalogAgents.length) {
       ui.setupProgress = {id: '推荐模型', message: '正在同步模型列表'};
       render();
       let prepared;
       try {
-        prepared = await prepareRecommendedModels(setup.provider, connectedAgents);
+        prepared = await prepareRecommendedModels(setup.provider, catalogAgents);
         const pending = [
           ...(prepared.pending || []),
           ...(prepared.contextPending ? ['上下文建议'] : []),
@@ -1455,13 +1462,14 @@ async function confirmSetup() {
         if (ui.polling) await ui.polling;
         await refresh(false, true);
       } catch (error) {
-        ui.results.push({id: '推荐模型', ok: false, message: `应用已接入，推荐目录未刷新：${error.message}`});
+        ui.results.push({id: '推荐模型', ok: false, message: `推荐目录未刷新：${error.message}`});
       }
-      for (const id of prepared ? connectedAgents : []) {
+      for (const id of prepared ? catalogAgents : []) {
         const result = ui.results.find(item => item.id === id);
         try {
           const catalog = await syncRecommendedCatalog(id, setup.provider);
           if (!catalog?.models?.some(m => !m.hidden && !m.kept && !m.off && m.id.startsWith(setup.provider + '/'))) result.message += ' · 所选来源暂无可见模型';
+          else if (result.catalogOnly) result.message = 'ACU 模型清单已同步 · 接入状态待核对';
         } catch (error) {
           result.ok = false;
           result.message += ` · 推荐列表未同步：${error.message}`;
@@ -1470,7 +1478,7 @@ async function confirmSetup() {
         const prefix = setup.provider + '/';
         const current = agent?.modelOptions?.find(option => option.value === agent.model)?.ref || agent?.roles?.find(role => role.key === 'model')?.ref || agent?.model;
         const retired = current?.startsWith(prefix) ? current.slice(prefix.length) : '';
-        if (agent?.connected && id !== 'workbuddy' && !setup.replace && !setup.explicitModel && prepared.dropped?.includes(retired)) {
+        if (!result.catalogOnly && agent?.connected && id !== 'workbuddy' && !setup.replace && !setup.explicitModel && prepared.dropped?.includes(retired)) {
           const replacement = successorACUModel({models:prepared.enabled}, retired);
           if (!replacement) { result.message += ` · 默认模型 ${retired} 已从该 Key 下架，请手动选择`; continue; }
           try {
