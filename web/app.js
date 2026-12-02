@@ -1463,6 +1463,7 @@ async function confirmSetup() {
           const catalog = await syncRecommendedCatalog(id, setup.provider);
           if (!catalog?.models?.some(m => !m.hidden && !m.kept && !m.off && m.id.startsWith(setup.provider + '/'))) result.message += ' · 所选来源暂无可见模型';
         } catch (error) {
+          result.ok = false;
           result.message += ` · 推荐列表未同步：${error.message}`;
         }
         const agent = status.agents?.find(item => item.id === id);

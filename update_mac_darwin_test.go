@@ -31,17 +31,17 @@ func TestMacUpdateStartupWithIndependentOlderKernel(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		fmt.Fprint(w, `{"pid":123,"desktop":true,"ready":true,"version":"0.1.153","update":{"kernel":"v0.1.5066"}}`)
+		fmt.Fprint(w, `{"pid":123,"desktop":true,"ready":true,"version":"0.1.154","update":{"kernel":"v0.1.5066"}}`)
 	}))
 	defer control.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := waitUpdatedMac(ctx, control.Listener.Addr().String(), 123, "0.1.153", "v0.1.5066"); err != nil {
+	if err := waitUpdatedMac(ctx, control.Listener.Addr().String(), 123, "0.1.154", "v0.1.5066"); err != nil {
 		t.Fatal(err)
 	}
 	wrongPID, stop := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer stop()
-	if err := waitUpdatedMac(wrongPID, control.Listener.Addr().String(), 124, "0.1.153", "v0.1.5066"); !errors.Is(err, context.DeadlineExceeded) {
+	if err := waitUpdatedMac(wrongPID, control.Listener.Addr().String(), 124, "0.1.154", "v0.1.5066"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("accepted an unrelated Runtime process: %v", err)
 	}
 }

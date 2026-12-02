@@ -232,8 +232,8 @@ func TestCheckUpdateSelectsExactPlatformInstallerAndDigest(t *testing.T) {
 }
 
 func TestMacUpdateCanOfferVerifiedDMGWithoutZIP(t *testing.T) {
-	const prefix = "ACU-Runtime-0.1.153-macos-"
-	base := updateRepository + "/releases/download/v0.1.153/"
+	const prefix = "ACU-Runtime-0.1.154-macos-"
+	base := updateRepository + "/releases/download/v0.1.154/"
 	digest := strings.Repeat("a", 64)
 	for _, arch := range []string{"arm64", "amd64"} {
 		t.Run(arch, func(t *testing.T) {
@@ -243,7 +243,7 @@ func TestMacUpdateCanOfferVerifiedDMGWithoutZIP(t *testing.T) {
 					{"name": prefix + arch + ".app.zip", "browser_download_url": base + prefix + arch + ".app.zip", "size": 10},
 					{"name": name, "browser_download_url": base + name, "digest": "sha256:" + digest, "size": 10},
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.1.153", "assets": assets})
+				_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.1.154", "assets": assets})
 			}))
 			defer s.Close()
 			got, err := checkUpdate(context.Background(), s.Client(), s.URL, "0.1.150", "darwin", arch)
