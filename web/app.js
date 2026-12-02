@@ -705,7 +705,7 @@ function openModelInventory(id) {
   }
   agent = inventoryAgent(id);
   ui.inventory = id;
-  const warning = agent.needsRepair ? '配置已变化，请重新核对' : !agent.connected ? '接入后可添加以下模型' : '';
+  const warning = agent.needsRepair ? 'Magpie 报告接入异常' : !agent.connected ? '接入后可添加以下模型' : '';
   const catalog = agent.catalog;
   const facts = modelFacts(agent);
   const models = (catalog?.models || []).filter(model => inventoryChoice(agent, model));
@@ -738,7 +738,7 @@ function agentCard(agent) {
   const acuRoute = routed && (ui.status?.connection?.choices || []).some(choice => selectedModel?.ref?.startsWith(choice.id + '/'));
   const state = !ready ? '上次检测' : !agent.detected ? '未检测到' : agent.needsRepair ? '配置有变化' : !agent.connected ? '原生配置' : inApp ? '模型列表已配置' : acuRoute ? '已接入 ACU' : routed ? '本机路由已配置' : selectedModel ? '原来源已选' : '已接入';
   const disabled = !ready || !agent.detected || ui.applying || ui.accountBusy;
-  const route = !agent.detected ? '安装并打开一次应用后，重新检测。' : agent.needsRepair ? '应用配置已变化，请检查后重新接入。' : !agent.connected ? '未接入 ACU · 保留应用当前设置' : inApp ? '已准备模型 · 在应用内选择通道' : acuRoute ? '所选默认模型 → ACU' : routed ? '所选默认模型 → 本机网关' : selectedModel ? '当前模型使用原生通道' : '已保存接入配置 · 在应用内选择';
+  const route = !agent.detected ? '安装并打开一次应用后，重新检测。' : agent.needsRepair ? 'Magpie 报告接入异常。' : !agent.connected ? '未接入 ACU · 保留应用当前设置' : inApp ? '已准备模型 · 在应用内选择通道' : acuRoute ? '所选默认模型 → ACU' : routed ? '所选默认模型 → 本机网关' : selectedModel ? '当前模型使用原生通道' : '已保存接入配置 · 在应用内选择';
   const routeButton = !agent.detected ? `<button class="route-toggle route-toggle-disabled" disabled title="等待检测此 Agent">${icon('link')}<span><strong>等待检测</strong><small>打开 Agent 后重新检测</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : agent.connected ? `<button class="route-toggle route-toggle-on" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="true" title="点击关闭${inApp ? '附加模型列表' : '本地接入'}" ${disabled ? 'disabled' : ''}><span class="route-toggle-icon">${icon('check')}</span><span><strong>${inApp ? '附加模型已开启' : 'ACU 接入已开启'}</strong><small>点击关闭${inApp ? '并预览移除项' : '并还原原配置'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : `<button class="route-toggle route-toggle-off" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="false" title="点击开启 ACU 接入" ${disabled || !activeChoice() ? 'disabled' : ''}><span class="route-toggle-icon">${icon('link')}</span><span><strong>ACU 接入未开启</strong><small>${!activeChoice() ? '先连接 ACU' : '点击查看推荐配置并开启'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>`;
   const restartNotice = ready && agent.id === 'workbuddy' && agent.restartRequired ? `<div class="agent-restart-notice"><span>重启后生效</span><button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重启</button></div>` : '';
   const headerState = ready && agent.id === 'workbuddy' && agent.connected ? `<div class="agent-header-actions"><span class="agent-state ${!agent.needsRepair ? 'route-on' : ''}">已连接</span>${restartNotice}</div>` : `<span class="agent-state ${ready && agent.connected && !agent.needsRepair ? 'route-on' : ''}">${state}</span>`;
@@ -1399,7 +1399,7 @@ function renderSetup() {
     const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${agent.connected ? `<option value="" ${keep ? 'selected' : ''}>保留当前模型</option>` : ''}${!recommendation.availableModels.length && !agent.connected ? '<option>使用 Magpie 原生接入</option>' : setupModelOptions(choice, recommendation.availableModels, keep ? '' : setup.model)}</select>${keep ? '' : `<p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`}`;
     overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">推荐配置</div><h2 id="setup-title">${escapeHTML(agent.name)} 接入 ACU</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked || '已选 Key')}</p></div><div class="recommendation-body"><p class="recommendation-summary">${escapeHTML(recommendation.summary)}</p><div class="recommendation-route">${modelControl}</div><p class="recommendation-impact">${escapeHTML(recommendation.change)}</p><details class="recommendation-models"><summary>查看原有与 ACU 模型 · ${recommendation.availableModels.length} 个可选</summary><dl class="recommendation-list"><div><dt>原有模型</dt><dd>${currentModels}</dd></div><div><dt>ACU 模型</dt><dd>${addedModels}</dd></div><div><dt>保持不变</dt><dd>${escapeHTML(recommendation.retained)}</dd></div></dl></details><div class="recommendation-block"><h3>图片、视频与搜索</h3>${setupToolsControl(setup)}${setup.loading ? '<p class="capability-caption">正在读取现有配置…</p>' : ''}<table class="capability-table"><thead><tr><th>能力</th><th>处理方式 / 来源</th><th>配置状态</th></tr></thead><tbody>${capabilityRows}</tbody></table></div></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup >${inApp ? '同意并添加模型' : '同意并接入'} ${icon('arrow')}</button></div></div></section></div>`;
   } else {
-    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${setupModels(choice).map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details><p class="setup-footnote">配置完成后，重新打开对应应用。</p></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;
+    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${setupModels(choice).map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;
   }
   document.body.classList.add('overlay-open');
 }
@@ -1417,12 +1417,10 @@ async function confirmSetup() {
   render();
   try {
     const connectedAgents = [];
-    const catalogAgents = [];
     const roles = [];
-    let preservedCodex;
     for (const [index, id] of setup.agents.entries()) {
       ui.progress = `配置中 ${index + 1}/${setup.agents.length}`;
-      ui.setupProgress = {id, message: '正在写入并核验接入'};
+      ui.setupProgress = {id, message: '正在配置接入'};
       render();
       try {
         const agent = status.agents?.find(agent => agent.id === id);
@@ -1431,48 +1429,32 @@ async function confirmSetup() {
         const available = agentRecommendation(agent, choice, setup.model);
         const requestedModel = preserve ? '' : available.model;
         const input = { agent: id, provider: setup.provider, model: requestedModel, auxiliary: false, ...(preserve ? { preserve: true } : {}) };
-        if (setup.mode !== 'single' && id === 'codex' && preserve) {
-          // Catalog and route changes both reach Magpie's app-server watcher.
-          // Verify Codex at the end, not against an intermediate snapshot.
-          preservedCodex = input;
-          catalogAgents.push(id);
-          continue;
-        }
-        const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
-        const configured = result.agents?.find(current => current.id === id);
-        if (!configured?.wired || configured.drift && configured.drift.kind !== 'bypassed') throw new Error('未能确认应用已接入');
+        await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
         connectedAgents.push(id);
-        catalogAgents.push(id);
         if (setup.auxiliary && !preserve) roles.push({ ...input, auxiliary: true });
         ui.selected?.delete(id);
-        ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : preserve ? '已接入 · 保留现有模型' : '已配置' });
+        ui.results.push({ id, ok: true, message: '已接入' });
       } catch (error) { ui.results.push({ id, ok: false, message: error.message }); }
     }
-    const prepareTools = () => setup.tools && connectedAgents.length ? beginToolPreparation(setup.provider, connectedAgents)
+    const tools = setup.tools && connectedAgents.length ? beginToolPreparation(setup.provider, connectedAgents)
       .catch(error => { ui.results.push({ id: 'tools', ok: false, message: `模型接入已完成，工具需重试：${error.message}` }); }) : null;
-    let tools = preservedCodex ? null : prepareTools();
-    let codexCatalogIssue = '';
-    let codexMigration = '';
-    if (catalogAgents.length) {
+    if (connectedAgents.length) {
       ui.setupProgress = {id: '推荐模型', message: '正在同步模型列表'};
       render();
       let prepared;
       try {
-        prepared = await prepareRecommendedModels(setup.provider, catalogAgents);
+        prepared = await prepareRecommendedModels(setup.provider, connectedAgents);
         const pending = [
           ...(prepared.pending || []),
           ...(prepared.contextPending ? ['上下文建议'] : []),
           ...(prepared.transportPending ? ['流式连接设置'] : []),
         ];
         if (pending.length) ui.results.push({id: '推荐模型', ok: false, message: `已保留接入 · 待同步：${pending.join('、')}`});
-        if (ui.polling) await ui.polling;
-        await refresh(false, true);
       } catch (error) {
         ui.results.push({id: '推荐模型', ok: false, message: `推荐目录未刷新：${error.message}`});
       }
-      for (const id of prepared ? catalogAgents : []) {
-        const deferred = id === preservedCodex?.agent;
-        const result = deferred ? {ok: true, message: ''} : ui.results.find(item => item.id === id);
+      for (const id of prepared ? connectedAgents : []) {
+        const result = ui.results.find(item => item.id === id);
         try {
           const catalog = await syncRecommendedCatalog(id, setup.provider);
           if (!catalog?.models?.some(m => !m.hidden && !m.kept && !m.off && m.id.startsWith(setup.provider + '/'))) result.message += ' · 所选来源暂无可见模型';
@@ -1480,7 +1462,6 @@ async function confirmSetup() {
           result.ok = false;
           result.message += ` · 推荐列表未同步：${error.message}`;
         }
-        if (deferred) codexCatalogIssue = result.message;
         const agent = status.agents?.find(item => item.id === id);
         const prefix = setup.provider + '/';
         const current = agent?.modelOptions?.find(option => option.value === agent.model)?.ref || agent?.roles?.find(role => role.key === 'model')?.ref || agent?.model;
@@ -1490,29 +1471,12 @@ async function confirmSetup() {
           let message;
           try {
             if (!replacement) throw new Error('没有可用后继型号');
-            const migration = await request('/runtime/agents/configure', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:id,provider:setup.provider,model:replacement,unavailable:retired,expectedModel:agent.model})});
-            if (!migration.agents?.find(item => item.id === id)?.wired) throw new Error('未能核验新模型');
+            await request('/runtime/agents/configure', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:id,provider:setup.provider,model:replacement,unavailable:retired,expectedModel:agent.model})});
             message = ` · ${retired} 已从该 Key 下架，默认模型已切换为 ${replacement}`;
           } catch { message = ` · 默认模型 ${retired} 已从该 Key 下架，未能自动替换`; }
-          if (deferred) codexMigration = message;
-          else result.message += message;
+          result.message += message;
         }
       }
-    }
-    if (preservedCodex) {
-      ui.setupProgress = {id: 'codex', message: '正在核验 ACU 接入'};
-      render();
-      try {
-        const result = await request('/runtime/agents/configure', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(preservedCodex)});
-        const configured = result.agents?.find(agent => agent.id === 'codex');
-        if (!configured?.wired || configured.drift) throw new Error('Codex 接入未完成：Magpie 未确认路由');
-        connectedAgents.push('codex');
-        ui.selected?.delete('codex');
-        ui.results.push({id:'codex', ok:!codexCatalogIssue, message:`已接入${codexMigration || ' · 保留现有模型'}${codexCatalogIssue}`});
-      } catch (error) {
-        ui.results.push({id:'codex', ok:false, message:`${error.message}${codexMigration}${codexCatalogIssue}`});
-      }
-      tools = prepareTools();
     }
     for (const input of roles) {
       try {

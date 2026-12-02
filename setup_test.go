@@ -101,21 +101,19 @@ func TestAgentSetupUsesExactNativeModelAndPreservesOtherSettings(t *testing.T) {
 	testNativeDesktopSetup(t)
 }
 
-func TestNativeWriteLostResponseReadsBackWithoutReplaying(t *testing.T) {
+func TestNativeWriteErrorIsReturnedWithoutPollingOrReplaying(t *testing.T) {
 	writes := 0
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/agents/connect/workbuddy":
 			writes++
 			http.Error(w, "fixture lost acknowledgement", 502)
-		case "/api/state":
-			io.WriteString(w, `{"agents":[{"id":"workbuddy","wired":true}]}`)
 		default:
 			t.Errorf("unexpected preflight or recovery %s", r.URL.Path)
 		}
 	}))
 	response := setupRequest(host, `{"agent":"workbuddy","provider":"acu-runtime"}`)
-	if response.Code != 200 || writes != 1 {
+	if response.Code != 400 || writes != 1 || !strings.Contains(response.Body.String(), "HTTP 502") {
 		t.Fatalf("status=%d writes=%d", response.Code, writes)
 	}
 }
@@ -314,21 +312,19 @@ func TestAgentSetupPreserveDoesNotRewriteConnectedModel(t *testing.T) {
 	}
 }
 
-func TestPreservedCodexRepairsWiringAndVerifiesDrift(t *testing.T) {
+func TestPreservedCodexUsesNativeRepairResultWithoutPolling(t *testing.T) {
 	reads, repairs := 0, 0
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/agents/reapply/codex":
 			repairs++
-			w.WriteHeader(http.StatusBadGateway) // The response didn't confirm the write.
-			return
 		case "/api/state":
 			reads++
 		default:
 			t.Errorf("unexpected model/config mutation: %s", r.URL.Path)
 		}
 		drift := "null"
-		if reads < 3 {
+		if repairs == 0 {
 			drift = `{"kind":"unwired","field":"model","detail":"private native path"}`
 		}
 		fmt.Fprintf(w, `{"agents":[{"id":"codex","wired":true,"drift":%s,"fields":[{"key":"model","value":"other/custom-model","options":[{"value":"other/custom-model","ref":"other/custom-model"}]}]}]}`, drift)
@@ -336,7 +332,7 @@ func TestPreservedCodexRepairsWiringAndVerifiesDrift(t *testing.T) {
 	input := `{"agent":"codex","provider":"acu-runtime","preserve":true}`
 	for i := 1; i <= 2; i++ {
 		response := setupRequest(host, input)
-		if response.Code != http.StatusOK || repairs != 1 || reads != i+2 || !strings.Contains(response.Body.String(), `"value":"other/custom-model"`) {
+		if response.Code != http.StatusOK || repairs != 1 || reads != i || !strings.Contains(response.Body.String(), `"value":"other/custom-model"`) {
 			t.Fatalf("click %d: status=%d reads=%d repairs=%d: %s", i, response.Code, reads, repairs, response.Body)
 		}
 	}
@@ -352,31 +348,27 @@ func TestPreservedCodexDoesNotOverwriteExternalModelChoice(t *testing.T) {
 		}
 	}))
 	r := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"acu-auto","preserve":true}`)
-	if r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), "接入未完成") {
-		t.Fatalf("unrepairable external choice announced as connected: %d %s", r.Code, r.Body)
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"kind":"replaced"`) || !strings.Contains(r.Body.String(), `"value":"native-current"`) {
+		t.Fatalf("native choice or diagnostic was not retained: %d %s", r.Code, r.Body)
 	}
 }
 
-func TestPreservedCodexWaitsForMagpieDesktopRefreshWithoutRestart(t *testing.T) {
+func TestPreservedCodexPassesNativeRefreshHintWithoutWaiting(t *testing.T) {
 	reads := 0
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/state" {
 			t.Errorf("interrupted the running app with %s %s", r.Method, r.URL.Path)
 		}
 		reads++
-		stale := `null`
-		if reads < 3 {
-			stale = `[{"kind":"app"}]`
-		}
-		fmt.Fprintf(w, `{"agents":[{"id":"codex","wired":true,"staleCopies":%s,"fields":[{"key":"model","value":"native-current"}]}]}`, stale)
+		io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"staleCopies":[{"kind":"app"}],"fields":[{"key":"model","value":"native-current"}]}]}`)
 	}))
 	r := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","preserve":true}`)
-	if r.Code != http.StatusOK || reads != 3 || !strings.Contains(r.Body.String(), `"value":"native-current"`) {
-		t.Fatalf("reported success before refresh or changed the model: HTTP %d, reads=%d", r.Code, reads)
+	if r.Code != http.StatusOK || reads != 1 || !strings.Contains(r.Body.String(), `"staleCopies":[{"kind":"app"}]`) {
+		t.Fatalf("native refresh hint was lost or blocked: HTTP %d, reads=%d", r.Code, reads)
 	}
 }
 
-func TestCodexSetupChecksFreshReadbackWithoutReplaying(t *testing.T) {
+func TestCodexSetupUsesSelectionInNativeWriteResponse(t *testing.T) {
 	for _, converges := range []bool{false, true} {
 		t.Run(fmt.Sprint(converges), func(t *testing.T) {
 			reads, writes := 0, 0
@@ -384,12 +376,12 @@ func TestCodexSetupChecksFreshReadbackWithoutReplaying(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/state":
 					reads++
-					if reads == 2 && converges {
-						io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"fields":[{"key":"model","value":"acu-runtime/acu-auto"}]}]}`)
-						return
-					}
 				case "/api/set":
 					writes++
+					if converges {
+						io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"drift":{"kind":"bypassed"},"fields":[{"key":"model","value":"acu-runtime/acu-auto"}]}]}`)
+						return
+					}
 				default:
 					t.Errorf("unexpected native request: %s", r.URL.Path)
 				}
@@ -400,7 +392,7 @@ func TestCodexSetupChecksFreshReadbackWithoutReplaying(t *testing.T) {
 			if converges {
 				want = http.StatusOK
 			}
-			if r.Code != want || reads != 2 || writes != 1 || strings.Contains(r.Body.String(), `"catalogOnly":true`) {
+			if r.Code != want || reads != 1 || writes != 1 {
 				t.Fatalf("status=%d reads=%d writes=%d: %s", r.Code, reads, writes, r.Body)
 			}
 		})
