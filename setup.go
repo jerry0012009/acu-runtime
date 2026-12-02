@@ -35,6 +35,7 @@ type setupField struct {
 }
 
 type setupAgent struct {
+	Path       string       `json:"path"`
 	ID         string       `json:"id"`
 	Wired      bool         `json:"wired"`
 	CLIMissing bool         `json:"cliMissing"`

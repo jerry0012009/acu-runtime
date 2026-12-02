@@ -24,7 +24,40 @@ const (
 // The receipt stores only verified changes and explicit overrides, keyed by
 // Agent and exact provider/model reference. Old lists contain no such evidence.
 type recommendationState struct {
-	Agents map[string]map[string]recommendationMark `json:"agents"`
+	Agents   map[string]map[string]recommendationMark `json:"agents"`
+	Migrated map[string]map[string]bool               `json:"legacy151Migrated,omitempty"`
+}
+
+// Exact fixed candidates from v0.1.151's web/app.js, before Key and successor filtering.
+var legacyRecommendation151 = []string{
+	"acu-auto", "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol",
+	"gpt-6.1-terra", "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gemini-4-hydrogen",
+	"gemini-4-argon", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "glm-5.3-flash",
+	"glm-5.3", "deepseek-v4-pro", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "kimi-k3.1-pro",
+	"kimi-k3", "grok-4.7", "gemini-3.8-flash", "claude-sonnet-5", "claude-fable-5-1",
+}
+
+func legacyRecommendation(model string) bool {
+	return slices.Contains(legacyRecommendation151, model) || strings.HasPrefix(model, "gemini-4-") && model != "gemini-4-carbon"
+}
+
+// A default-mode roster with the old automatic entry and an available but
+// retired candidate matches the legacy default pattern at any Key size.
+// Visibility in this mode alone cannot prove that a particular row was picked.
+func legacyRecommendationRoster(catalog agentCatalog, provider string, wanted map[string]bool) bool {
+	if provider != networkProviderID || catalog.Only || catalog.Joins {
+		return false
+	}
+	anchor, retired := false, false
+	for _, row := range catalog.Models {
+		id, ok := strings.CutPrefix(row.ID, provider+"/")
+		if !ok || row.Own || row.Kept || row.Off {
+			continue
+		}
+		anchor = anchor || id == "acu-auto"
+		retired = retired || !wanted[row.ID] && legacyRecommendation(id)
+	}
+	return anchor && retired
 }
 
 // Load and save are serialized with native inventory writes by the caller.
@@ -114,9 +147,26 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 	}
 	changes := map[string]bool{} // true means reveal
 	dirty := false
+	legacy := host.recommendationFile != "" && !state.Migrated[input.Agent][input.Provider] && legacyRecommendationRoster(catalog, input.Provider, wanted)
+	var workbuddy *workbuddyModelFile
+	if input.Agent == "workbuddy" {
+		workbuddy, err = host.workbuddyModelFile(ctx)
+		if err != nil {
+			host.json(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	for _, model := range catalog.Models {
 		id := model.ID
 		if !strings.HasPrefix(id, prefix) || model.Own || model.Off || model.Kept {
+			continue
+		}
+		if workbuddy != nil && workbuddy.disabled(model) {
+			// Leave the native entry present and disabled. Removing it would
+			// erase WorkBuddy's own preference on a future re-add.
+			if marks[id] != manualChoice {
+				marks[id], dirty = manualChoice, true
+			}
 			continue
 		}
 		switch marks[id] {
@@ -137,6 +187,11 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 				changes[id] = true
 			}
 		default:
+			modelName := strings.TrimPrefix(id, prefix)
+			if legacy && !wanted[id] && legacyRecommendation(modelName) && !model.Hidden && !model.InUse {
+				changes[id] = false
+				continue
+			}
 			if evidence[id] && !model.InUse {
 				if wanted[id] {
 					if !model.Hidden {
@@ -172,7 +227,7 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 		}
 		// Check the native snapshot again before a whole-list write.
 		current, err := host.readAgentCatalog(ctx, input.Agent)
-		if err != nil || !sameVisibility(catalog, current) {
+		if err != nil || !sameRecommendationVisibility(catalog, current) {
 			host.json(w, 409, map[string]string{"error": "模型清单已变化，请重试"})
 			return
 		}
@@ -194,6 +249,43 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
+	var order, acu []string
+	var positions []int
+	for _, model := range catalog.Models {
+		if model.Hidden || model.Kept || model.Off {
+			continue
+		}
+		if !model.Own && strings.HasPrefix(model.ID, prefix) {
+			positions = append(positions, len(order))
+			acu = append(acu, model.ID)
+		}
+		order = append(order, model.ID)
+	}
+	if !slices.IsSorted(acu) {
+		slices.Sort(acu)
+		for i, position := range positions {
+			order[position] = acu[i]
+		}
+		if err := host.kernel.exchange(ctx, http.MethodPost, "/api/agent-models/"+input.Agent, map[string]any{"order": order}, nil); err != nil {
+			host.json(w, 409, map[string]string{"error": "模型顺序未能保存"})
+			return
+		}
+		catalog, err = host.readAgentCatalog(ctx, input.Agent)
+		if err != nil || !slices.Equal(visibleProviderIDs(catalog, prefix), acu) {
+			host.json(w, 409, map[string]string{"error": "未能核验 Agent 模型顺序"})
+			return
+		}
+	}
+	if legacy && len(changes) == 0 {
+		if state.Migrated == nil {
+			state.Migrated = map[string]map[string]bool{}
+		}
+		if state.Migrated[input.Agent] == nil {
+			state.Migrated[input.Agent] = map[string]bool{}
+		}
+		state.Migrated[input.Agent][input.Provider] = true
+		dirty = true
+	}
 	if dirty {
 		state.Agents[input.Agent] = marks
 		if err := host.saveRecommendations(state); err != nil {
@@ -205,11 +297,38 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 		host.json(w, 409, map[string]string{"error": "部分推荐状态未能核验，请重试"})
 		return
 	}
+	if workbuddy != nil {
+		if err := host.syncWorkbuddyModelFile(ctx, workbuddy, catalog, prefix); err != nil {
+			host.json(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	host.json(w, 200, catalog)
 }
 
 func sameVisibility(a, b agentCatalog) bool {
 	return a.Only == b.Only && a.OwnHidden == b.OwnHidden && a.Joins == b.Joins && slices.Equal(a.Models, b.Models)
+}
+
+// Native refresh can change the order or labels without changing a user's
+// choices. This guard protects exactly the inputs to a whole-list write.
+func sameRecommendationVisibility(a, b agentCatalog) bool {
+	if a.Only != b.Only || a.OwnHidden != b.OwnHidden || a.Joins != b.Joins || len(a.Models) != len(b.Models) {
+		return false
+	}
+	counts := make(map[agentCatalogModel]int, len(a.Models))
+	for _, model := range a.Models {
+		model.Name, model.Group = "", ""
+		counts[model]++
+	}
+	for _, model := range b.Models {
+		model.Name, model.Group = "", ""
+		if counts[model] == 0 {
+			return false
+		}
+		counts[model]--
+	}
+	return true
 }
 
 // Save user intent before sending a native visibility edit. If the write
