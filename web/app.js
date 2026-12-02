@@ -1419,6 +1419,7 @@ async function confirmSetup() {
     const connectedAgents = [];
     const catalogAgents = [];
     const roles = [];
+    let preservedCodex;
     for (const [index, id] of setup.agents.entries()) {
       ui.progress = `配置中 ${index + 1}/${setup.agents.length}`;
       ui.setupProgress = {id, message: '正在写入并核验接入'};
@@ -1430,13 +1431,15 @@ async function confirmSetup() {
         const available = agentRecommendation(agent, choice, setup.model);
         const requestedModel = preserve ? '' : available.model;
         const input = { agent: id, provider: setup.provider, model: requestedModel, auxiliary: false, ...(preserve ? { preserve: true } : {}) };
-        const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
-        const configured = result.agents?.find(current => current.id === id);
-        if (result.catalogOnly && id === 'codex' && preserve && configured?.wired) {
+        if (setup.mode !== 'single' && id === 'codex' && preserve) {
+          // Catalog and route changes both reach Magpie's app-server watcher.
+          // Verify Codex at the end, not against an intermediate snapshot.
+          preservedCodex = input;
           catalogAgents.push(id);
-          ui.results.push({id, ok: false, catalogOnly: true, message: '已保留当前模型 · 接入状态待核对'});
           continue;
         }
+        const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+        const configured = result.agents?.find(current => current.id === id);
         if (!configured?.wired || configured.drift && configured.drift.kind !== 'bypassed') throw new Error('未能确认应用已接入');
         connectedAgents.push(id);
         catalogAgents.push(id);
@@ -1445,8 +1448,11 @@ async function confirmSetup() {
         ui.results.push({ id, ok: true, message: configured.drift?.kind === 'bypassed' ? '配置已保存 · 保存工作后完全重开应用' : preserve ? '已接入 · 保留现有模型' : '已配置' });
       } catch (error) { ui.results.push({ id, ok: false, message: error.message }); }
     }
-    const tools = setup.tools && connectedAgents.length ? beginToolPreparation(setup.provider, connectedAgents)
+    const prepareTools = () => setup.tools && connectedAgents.length ? beginToolPreparation(setup.provider, connectedAgents)
       .catch(error => { ui.results.push({ id: 'tools', ok: false, message: `模型接入已完成，工具需重试：${error.message}` }); }) : null;
+    let tools = preservedCodex ? null : prepareTools();
+    let codexCatalogIssue = '';
+    let codexMigration = '';
     if (catalogAgents.length) {
       ui.setupProgress = {id: '推荐模型', message: '正在同步模型列表'};
       render();
@@ -1465,29 +1471,48 @@ async function confirmSetup() {
         ui.results.push({id: '推荐模型', ok: false, message: `推荐目录未刷新：${error.message}`});
       }
       for (const id of prepared ? catalogAgents : []) {
-        const result = ui.results.find(item => item.id === id);
+        const deferred = id === preservedCodex?.agent;
+        const result = deferred ? {ok: true, message: ''} : ui.results.find(item => item.id === id);
         try {
           const catalog = await syncRecommendedCatalog(id, setup.provider);
           if (!catalog?.models?.some(m => !m.hidden && !m.kept && !m.off && m.id.startsWith(setup.provider + '/'))) result.message += ' · 所选来源暂无可见模型';
-          else if (result.catalogOnly) result.message = 'ACU 模型清单已同步 · 接入状态待核对';
         } catch (error) {
           result.ok = false;
           result.message += ` · 推荐列表未同步：${error.message}`;
         }
+        if (deferred) codexCatalogIssue = result.message;
         const agent = status.agents?.find(item => item.id === id);
         const prefix = setup.provider + '/';
         const current = agent?.modelOptions?.find(option => option.value === agent.model)?.ref || agent?.roles?.find(role => role.key === 'model')?.ref || agent?.model;
         const retired = current?.startsWith(prefix) ? current.slice(prefix.length) : '';
-        if (!result.catalogOnly && agent?.connected && id !== 'workbuddy' && !setup.replace && !setup.explicitModel && prepared.dropped?.includes(retired)) {
+        if (agent?.connected && id !== 'workbuddy' && !setup.replace && !setup.explicitModel && prepared.dropped?.includes(retired)) {
           const replacement = successorACUModel({models:prepared.enabled}, retired);
-          if (!replacement) { result.message += ` · 默认模型 ${retired} 已从该 Key 下架，请手动选择`; continue; }
+          let message;
           try {
+            if (!replacement) throw new Error('没有可用后继型号');
             const migration = await request('/runtime/agents/configure', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:id,provider:setup.provider,model:replacement,unavailable:retired,expectedModel:agent.model})});
             if (!migration.agents?.find(item => item.id === id)?.wired) throw new Error('未能核验新模型');
-            result.message += ` · ${retired} 已从该 Key 下架，默认模型已切换为 ${replacement}`;
-          } catch { result.message += ` · 默认模型 ${retired} 已从该 Key 下架，未能自动替换，请检查`; }
+            message = ` · ${retired} 已从该 Key 下架，默认模型已切换为 ${replacement}`;
+          } catch { message = ` · 默认模型 ${retired} 已从该 Key 下架，未能自动替换`; }
+          if (deferred) codexMigration = message;
+          else result.message += message;
         }
       }
+    }
+    if (preservedCodex) {
+      ui.setupProgress = {id: 'codex', message: '正在核验 ACU 接入'};
+      render();
+      try {
+        const result = await request('/runtime/agents/configure', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(preservedCodex)});
+        const configured = result.agents?.find(agent => agent.id === 'codex');
+        if (!configured?.wired || configured.drift) throw new Error('Codex 接入未完成：Magpie 未确认路由');
+        connectedAgents.push('codex');
+        ui.selected?.delete('codex');
+        ui.results.push({id:'codex', ok:!codexCatalogIssue, message:`已接入${codexMigration || ' · 保留现有模型'}${codexCatalogIssue}`});
+      } catch (error) {
+        ui.results.push({id:'codex', ok:false, message:`${error.message}${codexMigration}${codexCatalogIssue}`});
+      }
+      tools = prepareTools();
     }
     for (const input of roles) {
       try {

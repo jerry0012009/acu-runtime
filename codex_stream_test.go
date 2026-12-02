@@ -14,12 +14,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/pelletier/go-toml/v2"
 )
 
 // Exercise the desktop wire protocol against the packaged binary, not a
@@ -55,6 +57,10 @@ func TestCodexResponsesHistoryOverNativeGateway(t *testing.T) {
 		n := calls.Add(1)
 		if err != nil || !json.Valid(body) || !bytes.Contains(body, []byte("history-marker")) {
 			t.Errorf("turn %d: incomplete history upload (%d bytes): %v", n, len(body), err)
+		}
+		var routed struct{ Model string }
+		if json.Unmarshal(body, &routed) != nil || routed.Model != model || r.Header.Get("Authorization") != "Bearer "+key {
+			t.Error("Responses request reached the wrong model or provider Key")
 		}
 		if bytes.Contains(body, []byte(`"previous_response_id"`)) {
 			t.Error("local continuation ID leaked to HTTP upstream")
@@ -98,6 +104,16 @@ func TestCodexResponsesHistoryOverNativeGateway(t *testing.T) {
 	}
 	if err := kernel.exchange(ctx, "POST", "/api/provider/save", config, nil); err != nil {
 		t.Fatal(err)
+	}
+	if !live {
+		// A second ACU Key on the same origin. One-click should repair the
+		// existing route even when the workbench has another Key selected.
+		if err := kernel.exchange(ctx, "POST", "/api/provider/save", map[string]any{
+			"id": "acu-other-key", "new": true, "name": "Second ACU Key", "key": "another-fixture-key",
+			"responses": base, "socket": "off", "models": []string{model},
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	addr := strings.Replace(gatewayBase(), "http:", "ws:", 1) + "/backend-api/codex/responses"
 	headers := http.Header{"User-Agent": {"Codex Desktop/0.169.0-alpha.11.1 (isolated transport fixture)"}}
@@ -153,6 +169,88 @@ func TestCodexResponsesHistoryOverNativeGateway(t *testing.T) {
 	}
 	textTurn := func(conn *websocket.Conn, text, previous string) string {
 		return turn(conn, []map[string]any{{"role": "user", "content": text}}, previous)
+	}
+	if !live {
+		t.Run("One-click repairs the saved Codex route without switching its model", func(t *testing.T) {
+			path := filepath.Join(codexConfigDirectory(), "config.toml")
+			if err := os.WriteFile(path, []byte("# one-click route fixture\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ref := "acu-runtime/" + model
+			if err := kernel.exchange(ctx, "POST", "/api/set", map[string]string{"agent": "codex", "field": "model", "value": ref}, nil); err != nil {
+				t.Fatal(err)
+			}
+			original, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Simulate restoring a previous Runtime's config, with the old
+			// provider URL but the current model, key and catalog intact.
+			oldURL := regexp.MustCompile(`(?m)^base_url\s*=\s*[^\r\n]+`)
+			broken := oldURL.ReplaceAll(original, []byte(`base_url = "http://127.0.0.1:1/v1"`))
+			if bytes.Equal(broken, original) {
+				t.Fatal("could not seed old gateway address")
+			}
+			if err := os.WriteFile(path, broken, 0600); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				state, err := kernel.readState(ctx)
+				a := setupAgentFrom(state, "codex")
+				if err == nil && a.Wired && a.Drift != nil && a.Drift.Kind == "unwired" && a.hasValue("model", ref) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("official kernel did not observe the legacy route")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+			input := `{"agent":"codex","provider":"acu-other-key","preserve":true}`
+			host := &server{kernel: kernel}
+			w := setupRequest(host, input)
+			if w.Code != http.StatusOK {
+				t.Fatalf("repair was not confirmed: %d %s", w.Code, w.Body)
+			}
+			data, err := os.ReadFile(path)
+			var cfg struct {
+				Model     string `toml:"model"`
+				Provider  string `toml:"model_provider"`
+				Providers map[string]struct {
+					URL string `toml:"base_url"`
+					Key string `toml:"experimental_bearer_token"`
+				} `toml:"model_providers"`
+			}
+			if err != nil || toml.Unmarshal(data, &cfg) != nil || cfg.Model != ref || cfg.Provider != "magpie" {
+				t.Fatal("reapply did not retain the current ACU model and native provider")
+			}
+			p := cfg.Providers[cfg.Provider]
+			if p.URL != gatewayBase()+"/v1" || p.Key == "" {
+				t.Fatal("configured provider does not point to the running kernel")
+			}
+			// Probe the route and credential written by Magpie, not a bypass
+			// to the remote. The local SSE upstream verifies the model payload.
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, p.URL+"/responses", strings.NewReader(`{"model":"`+cfg.Model+`","input":"history-marker: reply OK","stream":true,"store":false}`))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+p.Key)
+			req.Header.Set("User-Agent", headers.Get("User-Agent"))
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"type":"response.completed"`)) || calls.Load() != 1 {
+				t.Fatalf("repaired route did not complete an ACU Responses request: HTTP %d, upstream calls=%d", res.StatusCode, calls.Load())
+			}
+			<-uploads
+			calls.Store(0)
+			w = setupRequest(host, input)
+			again, err := os.ReadFile(path)
+			if w.Code != http.StatusOK || err != nil || !bytes.Equal(again, data) {
+				t.Fatalf("already repaired route was changed on repeat: HTTP %d", w.Code)
+			}
+		})
 	}
 	conn := connect()
 	defer conn.CloseNow()

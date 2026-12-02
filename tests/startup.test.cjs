@@ -440,15 +440,16 @@ test('WorkBuddy needs no default model even while optional settings are loading'
   assert.equal(instance.run('ui.results.find(r=>r.id==="workbuddy").ok'), true);
 });
 
-test('one-click accepts native restart-only drift and explains reopening', async () => {
+test('one-click does not report Codex ready while its running copy still bypasses ACU', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true }] }, async route => {
     if (route === '/runtime/agents/configure') return { body: { agents: [{ id: 'codex', wired: true, drift: { kind: 'bypassed' } }] } };
     if (route === '/kernel/api/agent-models/codex') return { body: { models: [] } };
   });
   instance.run('ui.setup = {provider:"acu-runtime",model:"acu-auto",agents:new Set(["codex"]),tools:false}');
   await instance.run('confirmSetup()');
-  assert.equal(instance.run('ui.results[0].ok'), true);
-  assert(instance.run('ui.results[0].message').includes('完全重开'));
+  assert.equal(instance.run('ui.results[0].ok'), false);
+  assert(instance.run('ui.results[0].message').includes('接入未完成'));
+  assert(!posts(instance).some(call => call.route === '/runtime/capabilities/prepare'));
 });
 
 test('summary shows each canonical model once without removing provider catalog entries', async () => {
@@ -951,6 +952,7 @@ for (const agentID of ['codex', 'claude', 'hermes', 'workbuddy']) {
     ]) };
     const instance = await setup({ready:true, connection:{...connected(),choices:[{id:'acu-runtime',models}]}, agents:[agent]}, async(route,options)=>{
       if(route==='/runtime/agents/configure') return {body:{agents:[{id:agentID,wired:true}]}};
+      if(route==='/runtime/models/recommendations/sync') return {body:catalog};
       if(route===`/kernel/api/agent-models/${agentID}`&&!options.method)return {body:structuredClone(catalog)};
     });
     instance.run(`ui.selected = new Set(["${agentID}"])`);
@@ -1218,7 +1220,11 @@ test('repeated one-click setup preserves connected app model and visibility by d
  const instance=await setup({ready:true,agents:[{...codex(),connected:true}]},async route=>route==='/runtime/agents/configure'?{body:{agents:[{id:'codex',wired:true}]}}:route==='/runtime/capabilities'?{body:capabilityFixture()}:undefined);
  instance.run('ui.selected = new Set(["codex"])');
  await instance.run('applyAgents()');await instance.run('confirmSetup()');
- assert.equal(JSON.parse(posts(instance)[0].body).preserve,true);
+ const writes = posts(instance);
+ const verify = writes.findIndex(call=>call.route==='/runtime/agents/configure');
+ assert(verify > writes.findIndex(call=>call.route==='/runtime/models/recommendations/sync'));
+ assert(writes.findIndex(call=>call.route==='/runtime/capabilities/prepare') > verify);
+ assert.equal(JSON.parse(writes[verify].body).preserve,true);
  assert(!posts(instance).some(call=>call.route==='/kernel/api/agent-models/codex'));
 });
 

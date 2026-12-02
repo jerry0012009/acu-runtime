@@ -25,7 +25,7 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       const choice = { id: 'acu-runtime', name: 'ACU', masked: 'fixture', models: [...legacy, ...recommended].reverse().filter(model => !connected || model !== 'gpt-6-luna') };
       const compatible = choice.models.filter(model => !connected || agentId !== 'claude' || model !== 'grok-4.7');
       const agent = { id: agentId, name: agentId, detected: true, connected, wired: connected, model: connected ? 'acu-runtime/claude-fable-5' : '', modelOptions: compatible.map(model=>({value:'acu-runtime/'+model,ref:'acu-runtime/'+model})) };
-      const catalogOnly = agentId === 'codex' && connected && theme === 'dark';
+      const repairing = agentId === 'codex' && connected && theme === 'dark';
       if (agentId === 'codex' && connected) { agent.needsRepair = true; agent.driftKind = 'unwired'; }
       const catalog = { models: compatible.map(model => ({ id: 'acu-runtime/'+model, hidden: connected && model === 'gemini-4-hydrogen' })) };
       await page.route('http://recommendations.test/**', async route => {
@@ -42,13 +42,13 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
         }
         if (url.pathname === '/runtime/models/recommendations/sync') {
           syncs.push(request.postDataJSON());
-          if (catalogOnly) catalog.models.find(row => row.id === 'acu-runtime/gpt-6.1-sol').hidden = true;
+          if (repairing) catalog.models.find(row => row.id === 'acu-runtime/gpt-6.1-sol').hidden = true;
           return route.fulfill({json:catalog});
         }
         if (url.pathname === '/runtime/agents/configure') {
           const body = request.postDataJSON();
           configurations.push(body);
-          if (catalogOnly) return route.fulfill({json:{catalogOnly:true,agents:[{id:agentId,wired:true,drift:{kind:'unwired',field:'model'}}]}});
+          if (agentId === 'codex' && connected) assert.equal(syncs.length, 1, 'Codex verifies the final catalog, not the pre-sync state');
           if (agentId === 'codex' && connected) agent.needsRepair=false;
           if (body.preserve !== true && agentId !== 'workbuddy') agent.model = `acu-runtime/${body.model}`;
           catalog.models = catalog.models.map(model => model.id === `acu-runtime/${body.model}` ? { ...model, hidden: false } : model);
@@ -76,6 +76,7 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       const visibilitySaved = page.waitForResponse(response => response.url().endsWith('/runtime/models/recommendations/sync') && response.request().method() === 'POST');
       await page.locator('[data-confirm-setup]').click();
       await visibilitySaved;
+      if (agentId === 'codex' && connected) await page.getByText('已接入 · 保留现有模型', {exact:true}).waitFor();
       assert.equal(configurations.length, 1);
       assert.equal(configurations[0].model, connected ? '' : agentId !== 'workbuddy' ? selected : 'acu-auto');
       assert.equal(configurations[0].preserve === true, connected);
@@ -104,10 +105,10 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       });
       assert.deepEqual(groups['推荐模型'], recommended.filter(model => compatible.includes(model)).sort((a,b)=>a.localeCompare(b)));
       assert.deepEqual(groups['其他可选'], legacy);
-      if (catalogOnly) {
+      if (repairing) {
         assert(await page.locator('.inventory-modal [data-model-id="acu-runtime/gpt-6.1-sol"]').count());
         assert.equal(catalog.models.find(row=>row.id === 'acu-runtime/gpt-6.1-sol').hidden,true);
-        assert(await page.getByText('ACU 模型清单已同步 · 接入状态待核对', {exact:true}).isVisible());
+        assert(!await page.getByText('接入状态待核对', {exact:false}).count());
       }
       assert.deepEqual([...syncs[0].recommended].sort(), [...recommended].sort());
       assert.deepEqual(directWrites, []);
