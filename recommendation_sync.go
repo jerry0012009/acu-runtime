@@ -125,6 +125,17 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 		host.json(w, 409, map[string]string{"error": "无法读取推荐归属记录；未自动修改模型列表"})
 		return
 	}
+	evidence, prepared := host.recommendationEvidence[input.Provider][input.Agent]
+	if !prepared {
+		host.json(w, 409, map[string]string{"error": "未能核验本次模型刷新，请重试"})
+		return
+	}
+	defer delete(host.recommendationEvidence[input.Provider], input.Agent)
+	prefix := input.Provider + "/"
+	wanted := map[string]bool{}
+	for _, id := range input.Recommended {
+		wanted[prefix+id] = true
+	}
 	catalog, err := host.readAgentCatalog(ctx, input.Agent)
 	if err != nil {
 		host.json(w, 409, map[string]string{"error": err.Error()})
@@ -134,39 +145,12 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 	if marks == nil {
 		marks = map[string]recommendationMark{}
 	}
-	evidence, prepared := host.recommendationEvidence[input.Provider][input.Agent]
-	if !prepared {
-		host.json(w, 409, map[string]string{"error": "未能核验本次模型刷新，请重试"})
-		return
-	}
-	delete(host.recommendationEvidence[input.Provider], input.Agent)
-	prefix := input.Provider + "/"
-	wanted := map[string]bool{}
-	for _, id := range input.Recommended {
-		wanted[prefix+id] = true
-	}
 	changes := map[string]bool{} // true means reveal
 	dirty := false
 	legacy := host.recommendationFile != "" && !state.Migrated[input.Agent][input.Provider] && legacyRecommendationRoster(catalog, input.Provider, wanted)
-	var workbuddy *workbuddyModelFile
-	if input.Agent == "workbuddy" {
-		workbuddy, err = host.workbuddyModelFile(ctx)
-		if err != nil {
-			host.json(w, 409, map[string]string{"error": err.Error()})
-			return
-		}
-	}
 	for _, model := range catalog.Models {
 		id := model.ID
 		if !strings.HasPrefix(id, prefix) || model.Own || model.Off || model.Kept {
-			continue
-		}
-		if workbuddy != nil && workbuddy.disabled(model) {
-			// Leave the native entry present and disabled. Removing it would
-			// erase WorkBuddy's own preference on a future re-add.
-			if marks[id] != manualChoice {
-				marks[id], dirty = manualChoice, true
-			}
 			continue
 		}
 		switch marks[id] {
@@ -207,7 +191,8 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	if len(changes) > 0 {
+	visibilityChanged := len(changes) > 0
+	if visibilityChanged {
 		selection := []string{}
 		for _, model := range catalog.Models {
 			if model.Kept || model.Off {
@@ -261,7 +246,8 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 		}
 		order = append(order, model.ID)
 	}
-	if !slices.IsSorted(acu) {
+	orderChanged := !slices.IsSorted(acu)
+	if orderChanged {
 		slices.Sort(acu)
 		for i, position := range positions {
 			order[position] = acu[i]
@@ -297,8 +283,10 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 		host.json(w, 409, map[string]string{"error": "部分推荐状态未能核验，请重试"})
 		return
 	}
-	if workbuddy != nil {
-		if err := host.syncWorkbuddyModelFile(ctx, workbuddy, catalog, prefix); err != nil {
+	// WorkBuddy's native reapply updates its provider config using the saved
+	// catalog. Other Agents use Magpie's catalog-triggered synchronization.
+	if input.Agent == "workbuddy" && (visibilityChanged || orderChanged) {
+		if err := host.kernel.exchange(ctx, http.MethodPost, "/api/agents/reapply/workbuddy", map[string]any{}, nil); err != nil {
 			host.json(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
@@ -306,8 +294,14 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 	host.json(w, 200, catalog)
 }
 
-func sameVisibility(a, b agentCatalog) bool {
-	return a.Only == b.Only && a.OwnHidden == b.OwnHidden && a.Joins == b.Joins && slices.Equal(a.Models, b.Models)
+func visibleProviderIDs(catalog agentCatalog, prefix string) []string {
+	var ids []string
+	for _, model := range catalog.Models {
+		if !model.Own && !model.Hidden && !model.Kept && !model.Off && strings.HasPrefix(model.ID, prefix) {
+			ids = append(ids, model.ID)
+		}
+	}
+	return ids
 }
 
 // Native refresh can change the order or labels without changing a user's
