@@ -76,7 +76,7 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       const visibilitySaved = page.waitForResponse(response => response.url().endsWith('/runtime/models/recommendations/sync') && response.request().method() === 'POST');
       await page.locator('[data-confirm-setup]').click();
       await visibilitySaved;
-      if (agentId === 'codex' && connected) await page.getByText(repairing ? '配置已保存 · 生效状态以 Magpie 为准' : '已接入 · 保留现有模型', {exact:true}).waitFor();
+      await page.locator('.setup-results').getByText('已接入', {exact:true}).waitFor();
       assert.equal(configurations.length, 1);
       assert.equal(configurations[0].model, connected ? '' : agentId !== 'workbuddy' ? selected : 'acu-auto');
       assert.equal(configurations[0].preserve === true, connected);

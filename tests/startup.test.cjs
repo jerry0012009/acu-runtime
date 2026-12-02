@@ -440,7 +440,7 @@ test('WorkBuddy needs no default model even while optional settings are loading'
   assert.equal(instance.run('ui.results.find(r=>r.id==="workbuddy").ok'), true);
 });
 
-test('one-click displays the native diagnostic without blocking catalog or tools', async () => {
+test('one-click shows connected on native success without blocking catalog or tools', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true }] }, async route => {
     if (route === '/runtime/agents/configure') return { body: { agents: [{ id: 'codex', wired: true, drift: { kind: 'bypassed' } }] } };
     if (route === '/runtime/models/recommendations/sync') return { body: inventory() };
@@ -448,7 +448,7 @@ test('one-click displays the native diagnostic without blocking catalog or tools
   instance.run('ui.setup = {provider:"acu-runtime",model:"acu-auto",agents:new Set(["codex"]),tools:true}');
   await instance.run('confirmSetup()');
   assert.equal(instance.run('ui.results[0].ok'), true);
-  assert(instance.run('ui.results[0].message').includes('配置已保存'));
+  assert.equal(instance.run('ui.results[0].message'), '已接入');
   assert(posts(instance).some(call => call.route === '/runtime/capabilities/prepare'));
   assert(posts(instance).some(call => call.route === '/runtime/models/recommendations/sync'));
 });
@@ -760,6 +760,7 @@ test('native setup failure still blocks that Agent', async () => {
   const instance = await setup({ ready: true, agents: [codex()] }, async route => route === '/runtime/agents/configure' ? { ok:false, status:409, body:{error:'Magpie 尚未确认所选接入配置'} } : undefined);
   await instance.run('applyAgents()'); await instance.run('confirmSetup()');
   assert.equal(instance.run('ui.results[0].ok'), false);
+  assert.equal(instance.run('ui.results[0].message'), 'Magpie 尚未确认所选接入配置');
 });
 
 test('account dropdown selection prepares a Key without writing Agent files', async () => {

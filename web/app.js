@@ -1429,12 +1429,11 @@ async function confirmSetup() {
         const available = agentRecommendation(agent, choice, setup.model);
         const requestedModel = preserve ? '' : available.model;
         const input = { agent: id, provider: setup.provider, model: requestedModel, auxiliary: false, ...(preserve ? { preserve: true } : {}) };
-        const result = await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
-        const configured = result.agents?.find(current => current.id === id);
+        await request('/runtime/agents/configure', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
         connectedAgents.push(id);
         if (setup.auxiliary && !preserve) roles.push({ ...input, auxiliary: true });
         ui.selected?.delete(id);
-        ui.results.push({ id, ok: true, message: configured?.drift ? '配置已保存 · 生效状态以 Magpie 为准' : preserve ? '已接入 · 保留现有模型' : '已配置' });
+        ui.results.push({ id, ok: true, message: '已接入' });
       } catch (error) { ui.results.push({ id, ok: false, message: error.message }); }
     }
     const tools = setup.tools && connectedAgents.length ? beginToolPreparation(setup.provider, connectedAgents)
