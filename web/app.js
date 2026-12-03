@@ -681,8 +681,8 @@ async function reenableWorkBuddyModels() {
     const result = await request('/runtime/agents/workbuddy/reenable-models', { method: 'POST', timeout: 16000 });
     if (!Number.isInteger(result.changed) || result.changed < 0) throw new Error('无法确认本地配置结果');
     ui.workBuddyRepairMessage = result.changed
-      ? `已清除 ${result.changed} 个本地禁用标记。WorkBuddy 仍置灰时，请重开应用后再试。`
-      : '未找到可清除的本地禁用标记，未修改配置。';
+      ? `已清除 ${result.changed} 个本地禁用标记。重开 WorkBuddy 后仍置灰，可到普通首页新建任务对照；如有企业限制，请联系管理员。`
+      : '未找到可清除的本地禁用标记，未修改配置。如果所有自定义模型都置灰，可到 WorkBuddy 普通首页新建任务对照；如有企业限制，请联系管理员。';
   } catch (error) { ui.workBuddyRepairMessage = error.message; }
   finally { ui.inventorySaving = false; redrawInventory(); }
 }

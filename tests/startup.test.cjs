@@ -76,6 +76,8 @@ test('WorkBuddy local repair is separate from inventory edits and reports a no-o
   await instance.run('reenableWorkBuddyModels()');
   assert.equal(repairs().length, 1);
   assert.match(mounted.at(-1), /未找到可清除的本地禁用标记，未修改配置/);
+  assert.match(mounted.at(-1), /普通首页新建任务对照/);
+  assert.match(mounted.at(-1), /企业限制，请联系管理员/);
 });
 
 test('native GPT proxy is a single opt-in switch and displays verified state', async () => {
