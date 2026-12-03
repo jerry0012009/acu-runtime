@@ -87,6 +87,27 @@ globalThis.acuPriceComparison = model => {
   return { standard, input, output, long: uniform(longInput, longOutput), longInput, longOutput, longThreshold, reference };
 };
 
+globalThis.acuPickerPrice = model => {
+  if (model.model_name === 'acu-auto') return '';
+  let multiplier, approximate;
+  if (model.media_pricing) {
+    const media = globalThis.acuMediaPriceComparison(model.media_pricing);
+    multiplier = media?.multiplier;
+    approximate = media?.reference.estimated || media?.reference.family_reference;
+  } else {
+    if (model.comparison_reference?.source_type !== 'official') return '';
+    const { standard, long } = globalThis.acuPriceComparison(model);
+    // A single label must not promise a different discount in another context tier.
+    if ((model.payable?.context_tiers || model.comparison_reference.context_tiers) &&
+        (long === undefined || Math.abs(long - standard) > 1e-10)) return '';
+    multiplier = standard;
+  }
+  if (!Number.isFinite(multiplier)) return '';
+  const formatted = multiplier.toFixed(2);
+  if (multiplier > 0 && formatted === '0.00') return approximate ? '≈<x0.01' : '<x0.01';
+  return `${approximate ? '≈' : ''}x${formatted}`;
+};
+
 globalThis.acuPriceSourceURL = source => {
   try {
     const url = new URL(typeof source === 'string' ? source.split(';', 1)[0].trim() : '');

@@ -58,6 +58,48 @@ async function requestKernel(path, options = {}) {
   return result;
 }
 
+function pickerPriceText(label, snapshot, model, source) {
+  const suffix = snapshot?.prices?.get(model);
+  return suffix ? `${label}${source ? ` · ${source}` : ''} · ${suffix}` : label;
+}
+
+function pickerPriceAttrs(snapshot, model, source) {
+  return model && !snapshot?.prices ? ` data-price-model="${escapeHTML(model)}" data-price-source="${escapeHTML(source)}"` : '';
+}
+
+function pickerPriceOption(value, label, selected, snapshot, model = '', source = '') {
+  return `<option value="${escapeHTML(value)}"${selected ? ' selected' : ''}${pickerPriceAttrs(snapshot, model, source)}>${escapeHTML(pickerPriceText(label, snapshot, model, source))}</option>`;
+}
+
+async function loadPickerPrices(snapshot, containers) {
+  try {
+    const { models, warning } = await request('/runtime/billing/prices', { timeout: 10000 });
+    const active = containers();
+    if (!active.length || warning || !Array.isArray(models)) return;
+    snapshot.prices = new Map(models.map(model => [model.model_name, globalThis.acuPickerPrice(model)]));
+    // Keep an open picker, its current selection and focus intact.
+    for (const label of active.flatMap(container => [...container.querySelectorAll('[data-price-model]')])) {
+      label.textContent = pickerPriceText(label.textContent, snapshot, label.dataset.priceModel, label.dataset.priceSource);
+      delete label.dataset.priceModel;
+      delete label.dataset.priceSource;
+    }
+  } catch { /* Price information must not block selecting or configuring a model. */ }
+}
+
+function acuModelSource(ref) {
+  return (ui.status?.connection?.choices || []).find(choice => ref.startsWith(choice.id + '/'));
+}
+
+function catalogPriceLabel(model, snapshot) {
+  const label = model.name || model.id;
+  const source = !model.own && acuModelSource(model.id);
+  if (!source) return escapeHTML(label);
+  const id = model.id.slice(source.id.length + 1);
+  const name = source.name || 'ACU';
+  const suffix = label.endsWith(` · ${name}`) ? '' : name;
+  return `<span${pickerPriceAttrs(snapshot, id, suffix)}>${escapeHTML(pickerPriceText(label, snapshot, id, suffix))}</span>`;
+}
+
 function toast(message) {
   const target = document.getElementById('toast');
   target.textContent = message;
@@ -236,9 +278,13 @@ function setupModels(choice, accepts = () => true) {
 function setupModelOptions(choice, models, selected) {
   const recommended = new Set(recommendedModels(choice));
   return [[true, '推荐模型'], [false, '其他可选']].map(([preferred, label]) => {
-    const options = models.filter(model => recommended.has(model) === preferred).map(model => `<option value="${escapeHTML(model)}" ${selected === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('');
+    const options = models.filter(model => recommended.has(model) === preferred).map(model => setupModelOption(choice, model, selected)).join('');
     return options ? `<optgroup label="${label}">${options}</optgroup>` : '';
   }).join('');
+}
+
+function setupModelOption(choice, model, selected) {
+  return pickerPriceOption(model, model, selected === model, ui.setup, model, choice.name || 'ACU');
 }
 
 function agentRecommendation(agent, choice, selectedModel, settings) {
@@ -422,16 +468,21 @@ function isRoutingGroup(model) {
   return model.group === 'Routing groups' || ref.startsWith('auto/') || (ui.status?.routingGroups || []).some(group => group.ref === ref);
 }
 
-function modelOptionLabel(option, agent) {
-  const source = (ui.status?.connection?.choices || []).find(choice => (option.ref || option.value || '').startsWith(choice.id + '/'));
-  const suffix = isRoutingGroup(option) ? '当前高级配置' : source ? source.name || 'ACU' : !option.ref ? `${agent.name} 原生` : option.group;
-  return `${option.label || option.value || '默认'}${suffix ? ` · ${suffix}` : ''}`.replace(/\bmagpie\b/gi, 'ACU');
+function agentPickerOption(option, agent, current) {
+  const ref = option.ref || option.value || '';
+  const routing = isRoutingGroup(option);
+  const source = routing ? undefined : acuModelSource(ref);
+  const suffix = routing ? '当前高级配置' : source ? source.name || 'ACU' : !option.ref ? `${agent.name} 原生` : option.group;
+  const label = (option.label || option.value || '默认').replace(/\bmagpie\b/gi, 'ACU');
+  const labelSuffix = suffix ? ` · ${suffix.replace(/\bmagpie\b/gi, 'ACU')}` : '';
+  const text = label.endsWith(labelSuffix) ? label : label + labelSuffix;
+  return pickerPriceOption(option.value, text, option.value === current, ui.workbenchPrices, source ? ref.slice(source.id.length + 1) : '');
 }
 
 function modelOptionGroup(option, agent) {
   if (isRoutingGroup(option)) return '高级配置';
   const ref = option.ref || option.id || option.value || '';
-  const source = (ui.status?.connection?.choices || []).find(choice => ref.startsWith(choice.id + '/'));
+  const source = acuModelSource(ref);
   if (source) {
     const model = ref.slice(source.id.length + 1);
     if (recommendedModels(source).includes(model)) return '推荐模型 · ACU';
@@ -465,7 +516,7 @@ function agentModelSelect(agent, role = null) {
     const rightModel = rightRef.includes('/') ? rightRef.split('/').slice(1).join('/') : rightRef;
     return String(left.label || leftModel).localeCompare(String(right.label || rightModel));
   });
-  const optionHTML = group => options.filter(option => modelOptionGroup(option, agent) === group).map(option => `<option value="${escapeHTML(option.value)}" ${option.value === current ? 'selected' : ''}>${escapeHTML(modelOptionLabel(option, agent))}</option>`).join('');
+  const optionHTML = group => options.filter(option => modelOptionGroup(option, agent) === group).map(option => agentPickerOption(option, agent, current)).join('');
   const groups = Object.keys(groupRank).map(group => {
     const content = optionHTML(group);
     return content ? `<optgroup label="${escapeHTML(group)}">${content}</optgroup>` : '';
@@ -482,11 +533,11 @@ function inventoryChoice(agent, model) {
 function modelFlow(agent, compact = false, inventory = null, summary = false) {
   const facts = modelFacts(agent);
   const entries = [];
-  const add = (key, kind, name, target, badge, detail = '', muted = false, control = '', trailing = '', subtitle = '', keywords = '') => {
+  const add = (key, kind, name, target, badge, detail = '', muted = false, control = '', trailing = '', subtitle = '', keywords = '', nameHTML = escapeHTML(name)) => {
     const search = [name, target, badge, detail, keywords].join(' ').toLocaleLowerCase();
     const hidden = !compact && ui.inventoryQuery && !search.includes(ui.inventoryQuery.trim().toLocaleLowerCase());
     const mark = kind === 'route' ? icon('link') : kind === 'add' ? '+' : icon('shield');
-    const line = `<span class="flow-mark ${kind}" aria-label="${kind === 'route' ? '路由' : kind === 'add' ? '新增' : '保留'}">${mark}</span><span class="flow-path"><span class="flow-name" title="${escapeHTML(name)}">${escapeHTML(name)}${subtitle ? `<small class="flow-provider">${escapeHTML(subtitle)}</small>` : ''}</span>${control ? `<span class="flow-arrow" aria-hidden="true">→</span>${control}` : target ? `<span class="flow-arrow" aria-hidden="true">→</span><strong title="${escapeHTML(target)}">${escapeHTML(target)}</strong>` : ''}</span>${badge ? `<span class="flow-badge">${escapeHTML(badge)}</span>` : ''}${trailing}`;
+    const line = `<span class="flow-mark ${kind}" aria-label="${kind === 'route' ? '路由' : kind === 'add' ? '新增' : '保留'}">${mark}</span><span class="flow-path"><span class="flow-name" title="${escapeHTML(name)}">${nameHTML}${subtitle ? `<small class="flow-provider">${escapeHTML(subtitle)}</small>` : ''}</span>${control ? `<span class="flow-arrow" aria-hidden="true">→</span>${control}` : target ? `<span class="flow-arrow" aria-hidden="true">→</span><strong title="${escapeHTML(target)}">${escapeHTML(target)}</strong>` : ''}</span>${badge ? `<span class="flow-badge">${escapeHTML(badge)}</span>` : ''}${trailing}`;
     entries.push(`<li class="flow-row ${muted ? 'is-muted' : ''}" data-flow-search="${escapeHTML(search)}" ${hidden ? 'hidden' : ''}>${!compact && detail && inventory?.tab !== 'order' ? `<details data-flow-key="${escapeHTML(key)}"><summary class="flow-line">${line}${icon('chevron', 'flow-chevron')}</summary><div class="flow-detail">${escapeHTML(detail)}</div></details>` : `<div class="flow-line">${line}</div>`}</li>`);
   };
   if ((!inventory || inventory.tab !== 'order') && facts.configured && agent.id !== 'workbuddy') {
@@ -518,7 +569,7 @@ function modelFlow(agent, compact = false, inventory = null, summary = false) {
     const provider = !model.own && !group && model.id.includes('/') ? model.id.split('/')[0] : '';
     const visibility = inventory && inventory.tab !== 'order' && model.inUse ? '<span class="model-in-use" title="请先切换默认模型或子任务模型，再隐藏此模型">使用中 · 保留显示</span>' : inventory && inventory.tab !== 'order' ? `<button type="button" class="model-visibility ${hidden ? '' : 'is-on'}" data-model-visibility data-agent-id="${escapeHTML(agent.id)}" data-model-id="${escapeHTML(model.id)}" role="switch" aria-checked="${!hidden}" ${model.nativeOption || ui.inventorySaving ? 'disabled' : ''} title="${escapeHTML(model.nativeOption ? '原生模型由上方开关控制' : hidden ? '显示此模型' : '隐藏此模型')}"><span aria-hidden="true"></span><span class="sr-only">${hidden ? '隐藏' : '显示'}</span></button>` : '';
     const order = inventory?.tab === 'order' ? `<span class="model-order-actions"><button type="button" data-model-move="up" data-agent-id="${escapeHTML(agent.id)}" data-model-id="${escapeHTML(model.id)}" ${models.indexOf(model) === 0 || ui.inventorySaving ? 'disabled' : ''} aria-label="上移">↑</button><button type="button" data-model-move="down" data-agent-id="${escapeHTML(agent.id)}" data-model-id="${escapeHTML(model.id)}" ${models.indexOf(model) === models.length - 1 || ui.inventorySaving ? 'disabled' : ''} aria-label="下移">↓</button></span>` : '';
-    add('model:' + model.id, model.own ? 'native' : 'add', model.name || model.id, '', mode, detail, hidden, '', visibility || order, provider);
+    add('model:' + model.id, model.own ? 'native' : 'add', model.name || model.id, '', mode, detail, hidden, '', visibility || order, provider, '', catalogPriceLabel(model, ui.workbenchPrices));
   });
   if ((!inventory || inventory.tab !== 'order') && facts.configured && agent.id === 'workbuddy') {
     add('native:workbuddy', 'native', 'WorkBuddy 原生模型', '', '保留');
@@ -548,7 +599,7 @@ function agentModelSummary(agent, advanced = '') {
   };
   const rank = exampleRanks[agent.id] || ['acu-auto', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra'];
   const exampleModels = shown.filter(model => !model.own && rank.includes(model.id.split('/').slice(1).join('/'))).sort((a, b) => rank.indexOf(a.id.split('/').slice(1).join('/')) - rank.indexOf(b.id.split('/').slice(1).join('/')));
-  const examples = [...new Map(exampleModels.map(model => [model.id.split('/').slice(1).join('/'), model])).values()].slice(0, 3).map(model => `<span class="model-example">${escapeHTML(model.name || model.id.split('/').pop())}</span>`).join('');
+  const examples = [...new Map(exampleModels.map(model => [model.id.split('/').slice(1).join('/'), model])).values()].slice(0, 3).map(model => `<span class="model-example">${catalogPriceLabel({ ...model, name: model.name || model.id.split('/').pop() }, ui.workbenchPrices)}</span>`).join('');
   const stateHint = !agent.connected ? '<span class="model-example muted">可添加</span>' : agent.needsRepair ? '<span class="model-example muted">待核对</span>' : '';
   const nativeHint = agent.id === 'workbuddy' ? '<span class="model-example muted">WorkBuddy 原生模型 · 保留</span>' : '';
   const hiddenCompatibility = shown.filter(model => !model.own).slice(0, 4).map(model => `<span class="sr-only">${escapeHTML(model.name || model.id)}</span>`).join('');
@@ -1039,6 +1090,7 @@ function settingsPage() {
 }
 
 function render() {
+  if (ui.page !== 'overview' || ui.frame) ui.workbenchPrices = null;
   if (ui.page === 'conversation') {
     app.innerHTML = `${navigation()}<div class="main-shell"><main class="content"><h1>ACU对话</h1><nav class="conversation-modes" aria-label="ACU对话子栏目">${[['playground','文本模型'],['image-playground','图片生成'],['video-playground','视频生成']].map(([page,label])=>`<button class="button secondary" data-action="workbench" data-workbench="${page}">${label}</button>`).join('')}</nav></main></div>`;
     return;
@@ -1051,6 +1103,10 @@ function render() {
   if (['agents', 'connection', 'tools'].includes(ui.page)) {
     ui.connectionOpen ||= ui.page === 'connection';
     ui.page = 'overview';
+  }
+  if (ui.page === 'overview' && ui.status?.connection?.choices?.length && !ui.workbenchPrices) {
+    const snapshot = ui.workbenchPrices = {};
+    loadPickerPrices(snapshot, () => ui.page === 'overview' && !ui.frame && ui.workbenchPrices === snapshot ? (ui.inventory ? [app, overlay] : [app]) : []);
   }
   if (ui.page === 'overview' && document.getElementById('home-workbench')) {
     const connection = document.getElementById('home-connection');
@@ -1105,7 +1161,9 @@ async function openCapabilities() {
   const current = { provider: choice.id, loading: true, draft: {}, error: '' };
   ui.capabilities = current;
   ui.page = 'capabilities'; ui.frame = null;
+  ui.workbenchPrices = null;
   renderCapabilities();
+  loadPickerPrices(current, () => ui.page === 'capabilities' && ui.capabilities === current ? [app] : []);
   try {
     current.view = await request(`/runtime/capabilities?provider=${encodeURIComponent(choice.id)}`);
   } catch (error) { current.error = error.message; }
@@ -1149,7 +1207,13 @@ function renderCapabilities() {
     const options = [...models];
     if (value && value !== 'off' && !options.some(model => model.id === value)) options.unshift({ id: value, name: `${value}（当前来源）` });
     const auto = view[{vision:'visionAuto',imageGen:'imageGenAuto',videoGen:'videoAuto'}[field]];
-    return `<label class="field-label" for="capability-${field}">${label}</label><select id="capability-${field}" data-capability="${field}" ${current.saving ? 'disabled' : ''}><option value="" ${!value ? 'selected' : ''}>自动选择${auto ? ' · '+escapeHTML(auto.split('/').slice(1).join('/')) : ''}</option>${options.map(model => `<option value="${escapeHTML(model.id)}" ${value === model.id ? 'selected' : ''}>${escapeHTML(model.name || model.id)}</option>`).join('')}${field !== 'videoGen' ? `<option value="off" ${value === 'off' ? 'selected' : ''}>关闭此补充能力</option>` : ''}</select>`;
+    const optionHTML = options.map(model => {
+      const source = acuModelSource(model.id);
+      const name = model.name || model.id;
+      const sourceName = source?.name || 'ACU';
+      return pickerPriceOption(model.id, name, value === model.id, current, source ? model.id.slice(source.id.length + 1) : '', name.endsWith(` · ${sourceName}`) ? '' : sourceName);
+    }).join('');
+    return `<label class="field-label" for="capability-${field}">${label}</label><select id="capability-${field}" data-capability="${field}" ${current.saving ? 'disabled' : ''}><option value="" ${!value ? 'selected' : ''}>自动选择${auto ? ' · '+escapeHTML(auto.split('/').slice(1).join('/')) : ''}</option>${optionHTML}${field !== 'videoGen' ? `<option value="off" ${value === 'off' ? 'selected' : ''}>关闭此补充能力</option>` : ''}</select>`;
   };
   const agents = (ui.status?.agents || []).filter(agent => agent.detected);
 
@@ -1357,7 +1421,7 @@ async function applyAgents() {
   const agents = (ui.status?.agents || []).filter(agent => ui.selected?.has(agent.id) && agent.detected && names[agent.id]);
   if (!choice || !agents.length) { toast('请先选择 ACU 来源和应用'); return; }
   ui.setup = { provider: choice.id, model: setupModels(choice)[0] || '', auxiliary: false, tools: true, agents: new Set(agents.map(agent => agent.id)) };
-  renderSetup();
+  openSetup();
 }
 
 async function configureAgent(id) {
@@ -1368,12 +1432,19 @@ async function configureAgent(id) {
   const recommendation = agentRecommendation(agent, choice);
   ui.setup = { mode: 'single', provider: choice.id, model: recommendation.recommendedModel, auxiliary: false, tools: true, agents: new Set([id]), agentId: id, loading: true };
   const setup = ui.setup;
-  renderSetup();
+  openSetup();
   try { setup.settings = await request('/api/settings'); }
   catch { setup.settings = null; }
   if (ui.setup !== setup) return;
   setup.loading = false;
   renderSetup();
+}
+
+function openSetup() {
+  const setup = ui.setup;
+  setup.prices = null;
+  renderSetup();
+  if (ui.setup === setup) loadPickerPrices(setup, () => ui.setup === setup ? [overlay] : []);
 }
 
 function renderSetup() {
@@ -1399,7 +1470,7 @@ function renderSetup() {
     const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${agent.connected ? `<option value="" ${keep ? 'selected' : ''}>保留当前模型</option>` : ''}${!recommendation.availableModels.length && !agent.connected ? '<option>使用 Magpie 原生接入</option>' : setupModelOptions(choice, recommendation.availableModels, keep ? '' : setup.model)}</select>${keep ? '' : `<p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`}`;
     overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">推荐配置</div><h2 id="setup-title">${escapeHTML(agent.name)} 接入 ACU</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked || '已选 Key')}</p></div><div class="recommendation-body"><p class="recommendation-summary">${escapeHTML(recommendation.summary)}</p><div class="recommendation-route">${modelControl}</div><p class="recommendation-impact">${escapeHTML(recommendation.change)}</p><details class="recommendation-models"><summary>查看原有与 ACU 模型 · ${recommendation.availableModels.length} 个可选</summary><dl class="recommendation-list"><div><dt>原有模型</dt><dd>${currentModels}</dd></div><div><dt>ACU 模型</dt><dd>${addedModels}</dd></div><div><dt>保持不变</dt><dd>${escapeHTML(recommendation.retained)}</dd></div></dl></details><div class="recommendation-block"><h3>图片、视频与搜索</h3>${setupToolsControl(setup)}${setup.loading ? '<p class="capability-caption">正在读取现有配置…</p>' : ''}<table class="capability-table"><thead><tr><th>能力</th><th>处理方式 / 来源</th><th>配置状态</th></tr></thead><tbody>${capabilityRows}</tbody></table></div></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup >${inApp ? '同意并添加模型' : '同意并接入'} ${icon('arrow')}</button></div></div></section></div>`;
   } else {
-    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${setupModels(choice).map(model => `<option value="${escapeHTML(model)}" ${setup.model === model ? 'selected' : ''}>${escapeHTML(model)}</option>`).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;
+    overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${setupModels(choice).map(model => setupModelOption(choice, model, setup.model)).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;
   }
   document.body.classList.add('overlay-open');
 }
@@ -1565,6 +1636,7 @@ function openNative(view, agent = '', developer = false, tab = '', focus = '', a
     billing.open('local', query); return;
   }
   if (!ui.status?.ready) { connectKernel(); return; }
+    ui.workbenchPrices = null;
     ui.frame = { view, agent, developer };
     const query = new URLSearchParams({ view, 'acu-view': view, 'acu-agent': agent, 'acu-developer': developer ? '1' : '0' });
     for (const key of ['req', 'provider', 'computer', 'period', 'day', 'newgroup', 'q']) if (extra.get(key)) query.set(key, extra.get(key));
@@ -1640,7 +1712,7 @@ app.addEventListener('click', event => {
       ui.selected = new Set(ui.results.filter(result => !result.ok && names[result.id] && ui.status?.agents?.some(agent => agent.id === result.id && agent.detected)).map(result => result.id));
       if (last && last.provider === choice?.id && choice.models.includes(last.model) && ui.selected.size) {
         ui.setup = { ...last, agents: new Set(ui.selected) };
-        renderSetup();
+        openSetup();
       } else applyAgents();
     },
     'retry-tools': () => { const task=ui.toolRequest;if(task) beginToolPreparation(task.provider,task.agents,ui.results.find(item=>item.id==='tools')?.basicReady || task.videoOnly).catch(error=>toast(error.message)); },

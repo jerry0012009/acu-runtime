@@ -21,6 +21,9 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
     for (const theme of ['light', 'dark']) for (const width of [390, 1440]) for (const connected of [false, true]) for (const agentId of ['workbuddy','codex','claude','hermes']) {
       const page = await browser.newPage({ viewport: { width, height: 950 }, colorScheme: theme });
       const errors = [], syncs = [], configurations = [], directWrites = [];
+      let priceReads = 0;
+      let publishPrices;
+      const setupPrices = new Promise(resolve => { publishPrices = resolve; });
       page.on('pageerror', error => errors.push(error.message));
       const choice = { id: 'acu-runtime', name: 'ACU', masked: 'fixture', models: [...legacy, ...recommended].reverse().filter(model => !connected || model !== 'gpt-6-luna') };
       const compatible = choice.models.filter(model => !connected || agentId !== 'claude' || model !== 'grok-4.7');
@@ -32,6 +35,10 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
         const request = route.request();
         const url = new URL(request.url());
         if (url.pathname === '/runtime/status') return route.fulfill({ json: { ready: true, desktop: false, agents: [{ ...agent, catalog }], connection: { known: true, configured: true, provider: choice.id, choices: [choice] } } });
+        if (url.pathname === '/runtime/billing/prices') {
+          if (++priceReads === 2) await setupPrices;
+          return route.fulfill({ json: { models: [{ model_name: 'gpt-6.2-sol', payable: { input_cny_per_million: 0.674, output_cny_per_million: 3.37, model_multiplier: '2.5' }, comparison_reference: { source_type: 'official', input_cny_per_million: 13.48, output_cny_per_million: 67.4 } }] } });
+        }
         if (request.method() === 'POST' && /^\/kernel\/api\/(provider\/models|agent-models\/)/.test(url.pathname)) {
           directWrites.push(url.pathname);
           return route.fulfill({status:409,json:{error:'unexpected native catalog write'}});
@@ -70,6 +77,14 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       if (!connected && agentId !== 'workbuddy') {
         await page.locator('#setup-model').selectOption(selected);
       }
+      await page.locator('#setup-model').focus();
+      const selection = await page.locator('#setup-model').inputValue();
+      publishPrices();
+      await page.waitForFunction(() => document.querySelector('#setup-model option[value="gpt-6.2-sol"]')?.textContent === 'gpt-6.2-sol · ACU · x0.05');
+      assert.equal(await page.locator('#setup-model').inputValue(), selection);
+      assert.equal(await page.locator('#setup-model option[value="acu-auto"]').textContent(), 'acu-auto');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'setup-model');
+      assert.equal(priceReads, 2);
       assert(await page.locator('body').evaluate(body => body.scrollWidth <= innerWidth));
       assert(await page.locator('.setup-modal').evaluate(modal => modal.scrollWidth <= modal.clientWidth));
       await page.screenshot({ path: path.join(output, `${agentId}-${connected ? 'existing' : 'fresh'}-${theme}-${width}.png`), fullPage: true });
@@ -87,6 +102,7 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       assert(!syncs[0].recommended.includes('gpt-6.1-sol'));
       assert(!('added' in syncs[0]));
       await page.locator('[data-action="model-inventory"]').click();
+      await page.locator('.inventory-modal').getByText(/· ACU · x0\.05$/).first().waitFor();
       const sections = page.locator('[data-inventory-section]');
       assert.deepEqual(await sections.allTextContents(), ['推荐模型','其他可选']);
       const groups = await page.locator('.inventory-modal .model-flow > li').evaluateAll(rows => {
@@ -112,6 +128,14 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       }
       assert.deepEqual([...syncs[0].recommended].sort(), [...recommended].sort());
       assert.deepEqual(directWrites, []);
+      if (!connected && agentId === 'codex' && theme === 'light' && width === 1440) {
+        await page.locator('.inventory-modal [data-close]').first().click();
+        await page.locator('[data-action="agent-toggle"][data-agent-id="codex"]').click();
+        await page.waitForFunction(() => document.querySelector('#setup-model option[value="gpt-6.2-sol"]')?.textContent === 'gpt-6.2-sol · ACU · x0.05');
+        await page.locator('#setup-model').selectOption('gpt-6.2-sol');
+        assert.equal(await page.locator('#setup-model').inputValue(), 'gpt-6.2-sol');
+        assert.equal(priceReads, 3);
+      }
       assert.deepEqual(errors, []);
       await page.close();
     }
