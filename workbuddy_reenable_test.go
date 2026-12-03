@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -79,18 +80,58 @@ func TestWorkBuddyReenableThroughOfficialKernel(t *testing.T) {
 	addr := l.Addr().String()
 	l.Close()
 	t.Setenv("MAGPIE_ADDR", addr)
+	if runtime.GOOS == "darwin" {
+		bundle := filepath.Join(os.Getenv("HOME"), "Applications", "WorkBuddy.app", "Contents")
+		if err := os.MkdirAll(bundle, 0700); err != nil {
+			t.Fatal(err)
+		}
+		plist := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.tencent.workbuddy.mac</string></dict></plist>`
+		if err := os.WriteFile(filepath.Join(bundle, "Info.plist"), []byte(plist), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(os.Getenv("WORKBUDDY_CONFIG_DIR"), "models.json")
+	if err := os.WriteFile(path, []byte("[]"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	supplier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "fixture-model", "object": "model"}}})
+	}))
+	defer supplier.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
 	err = nativeCatalogManagement(ctx, exe, func(k *kernelState) error {
-		var settings struct{ Gateway string }
-		if err := k.exchange(ctx, http.MethodGet, "/api/settings", nil, &settings); err != nil {
+		provider := map[string]any{"id": "fixture", "name": "Fixture", "new": true, "key": "fixture-only", "chat": supplier.URL + "/v1", "models": []string{"fixture-model"}}
+		if err := k.exchange(ctx, http.MethodPost, "/api/provider/save", provider, nil); err != nil {
 			return err
 		}
-		path := filepath.Join(os.Getenv("WORKBUDDY_CONFIG_DIR"), "models.json")
-		models := []map[string]any{
-			{"id": "auto/gpt-6.2-astra", "name": "GPT-6.2 Astra · routing group", "vendor": "magpie", "url": settings.Gateway + "/v1/chat/completions", "apiKey": "fixture", "disabled": true},
-			{"id": "other", "vendor": "Custom", "url": "https://example.invalid/v1/chat/completions", "disabled": true},
+		if err := k.exchange(ctx, http.MethodPost, "/api/agents/rescan", map[string]any{}, nil); err != nil {
+			return err
 		}
+		var connected map[string]json.RawMessage
+		if err := k.exchange(ctx, http.MethodPost, "/api/agents/connect/workbuddy", map[string]any{}, &connected); err != nil {
+			return err
+		}
+		if !setupAgentFrom(connected, "workbuddy").Wired {
+			t.Fatal("Magpie did not establish the fixture's WorkBuddy connection")
+		}
+		generated, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var models []map[string]any
+		if err := json.Unmarshal(generated, &models); err != nil {
+			return err
+		}
+		if len(models) != 1 || models[0]["vendor"] != "magpie" {
+			t.Fatal("expected one model written by Magpie")
+		}
+		models[0]["disabled"] = true
+		models = append(models, map[string]any{"id": "other", "vendor": "Custom", "url": "https://example.invalid/v1/chat/completions", "disabled": true})
 		data, _ := json.Marshal(models)
 		if err := os.WriteFile(path, data, 0600); err != nil {
 			return err
