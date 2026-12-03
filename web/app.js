@@ -1417,6 +1417,13 @@ async function syncRecommendedCatalog(agentId, provider) {
   return request('/runtime/models/recommendations/sync', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent:agentId,provider,recommended:recommendedACUModels})});
 }
 
+async function ensureCodexSourceLabels() {
+  const { agentSuffix, plainNames, plainOwnNames } = await request('/api/settings', { timeout: 5000 });
+  const mode = agentSuffix?.codex;
+  if (mode === 'on' || (!mode && !plainNames && !plainOwnNames)) return;
+  await request('/api/settings/agent-suffix', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'codex', mode: 'on' }), timeout: 5000 });
+}
+
 async function applyAgents() {
   if (ui.applying || ui.accountBusy || ui.busy || !ui.status?.ready) return;
   const choice = activeChoice();
@@ -1558,8 +1565,8 @@ async function confirmSetup() {
       ui.results.find(item => item.id === input.agent).message += ' · 部分辅助模型待同步';
     }
     if (tools) await tools;
-    if (connectedAgents.length) {
-      void request('/runtime/agents/model-labels', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: setup.provider, agents: connectedAgents }) }).catch(() => {});
+    if (setup.provider === 'acu-runtime' && connectedAgents.includes('codex')) {
+      void ensureCodexSourceLabels().catch(() => {});
     }
   } finally { ui.applying = false; ui.setupProgress = null; ui.progress = ''; render(); await refresh(); }
 }
