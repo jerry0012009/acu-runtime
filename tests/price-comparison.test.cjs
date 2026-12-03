@@ -74,6 +74,30 @@ test('official links come from published provenance and do not accept executable
   assert.equal(source('https://user@platform.claude.com/'), '');
 });
 
+test('model picker uses a two-decimal static official ratio, not the settlement multiplier', () => {
+  const label = globalThis.acuPickerPrice;
+  const comparison_reference = { ...reference, source_type: 'official' };
+  const payable = { input_cny_per_million: 3.37, output_cny_per_million: 16.85, model_multiplier: '2.5' };
+  const model = { model_name: 'fixture', payable, comparison_reference };
+  assert.equal(label(model), 'x0.05');
+  assert.equal(label({ ...model, model_name: 'acu-auto' }), '');
+  assert.equal(label({ ...model, comparison_reference: { ...reference, source_type: 'platform' } }), '');
+  assert.equal(label({ ...model, payable: { ...payable, output_cny_per_million: 12 } }), '');
+  assert.equal(label({ ...model, payable: { ...payable, context_tiers: { thresholdTokens: 100 } } }), '');
+  const contextTiers = { thresholdTokens: 100, longContext: { inputPricePerMillion: 134.8, outputPricePerMillion: 674 } };
+  const tiered = { ...model, comparison_reference: { ...comparison_reference, context_tiers: contextTiers } };
+  assert.equal(label(tiered), '');
+  assert.equal(label({ ...tiered, payable: { ...payable, context_tiers: { ...contextTiers, longContext: { inputPricePerMillion: 6.74, outputPricePerMillion: 33.7 } } } }), 'x0.05');
+  assert.equal(label({ ...model, payable: { input_cny_per_million: 0.0674, output_cny_per_million: 0.337 } }), '<x0.01');
+});
+
+test('picker media ratios preserve approximation and require matching units', () => {
+  const label = globalThis.acuPickerPrice;
+  const media = { unit: 'image', output_cny: 0.054, official_reference: { unit: 'image', model: 'Image', basis: 'image_medium_1k', output_usd: 0.1, fx_cny_per_usd: 6.75, estimated: true } };
+  assert.equal(label({ media_pricing: media }), '≈x0.08');
+  assert.equal(label({ media_pricing: { ...media, unit: 'second' } }), '');
+});
+
 test('model categories recognize open weights, providers and media endpoints', () => {
   assert.deepEqual(globalThis.acuPriceModelCategories({
     model_name: 'deepseek-v4-flash',

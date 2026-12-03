@@ -17,6 +17,7 @@ fs.mkdirSync(output, { recursive: true });
    await page.route('http://video.test/**', async route => {
     const req = route.request(), u = new URL(req.url());
     if (u.pathname === '/runtime/status') return route.fulfill({json:{ready:true,agents:[{id:'workbuddy',name:'WorkBuddy',detected:true,connected:true}],connection:{known:true,configured:true,provider:'acu-runtime',choices:[{id:'acu-runtime',name:'ACU',models:['acu-auto','kimi-k3.1-pro']}]}}});
+    if (u.pathname === '/runtime/billing/prices') return route.fulfill({json:{models:[{model_name:'grok-imagine-video',media_pricing:{unit:'second',output_cny:0.0125,official_reference:{unit:'second',basis:'video_480p',model:'Grok Imagine Video',output_usd:0.05,fx_cny_per_usd:6.74}}}]}});
     if (u.pathname.startsWith('/runtime/capabilities')) {
      if (req.method() === 'POST' && !u.pathname.endsWith('refresh')) { const body=req.postDataJSON(); writes.push(body); if(body.videoEnabled!==undefined)enabled=body.videoEnabled;if(body.videoGen!==undefined)videoGen=body.videoGen;if(body.videoReading!==undefined){readingEnabled=body.videoReading;reading=body.videoReading;} }
      return route.fulfill({json:view()});
@@ -30,6 +31,8 @@ fs.mkdirSync(output, { recursive: true });
    await page.locator('[data-action="capabilities"]').first().click();
    const panel=page.locator('.capability-video-panel');await panel.waitFor();
    await page.waitForFunction(()=>!document.querySelector('[data-refresh-capability-models]').disabled);
+   await page.waitForFunction(()=>document.querySelector('#capability-videoGen option[value="acu-runtime/grok-imagine-video"]')?.textContent==='Grok Imagine Video · ACU · x0.04');
+   assert.equal(await page.locator('#capability-videoGen option[value="other-provider/video-model"]').textContent(),'Other video model');
    assert.deepEqual(writes,[]);
    await page.locator('[data-video-enabled]').check();
    await page.waitForFunction(()=>document.querySelector('[data-video-enabled]')?.checked&&!document.querySelector('[data-video-enabled]').disabled);
