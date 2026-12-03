@@ -148,13 +148,6 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 		if err := runCatalogCLI(ctx, executable, []string{"codex", "acu-runtime/acu-auto"}); err != nil {
 			return err
 		}
-		// Exercise the native setting from a configuration with plain labels.
-		if err := k.exchange(ctx, "POST", "/api/settings/agent-suffix", map[string]string{"agent": "codex", "mode": "off"}, nil); err != nil {
-			return err
-		}
-		if err := host.ensureCodexSourceLabels(ctx); err != nil {
-			return err
-		}
 		for _, only := range []bool{false, true} {
 			if err := runCatalogCLI(ctx, executable, []string{"visible", "codex", "acu-runtime"}); err != nil {
 				return err
@@ -312,6 +305,39 @@ func TestNativeCatalogManagementSync(t *testing.T) {
 				return err
 			}
 			t.Logf("official kernel native tool assignment round=%d elapsed=%dms", round+1, time.Since(start).Milliseconds())
+		}
+		const ref = "acu-runtime/gpt-6.2-sol"
+		const label = "GPT-6.2 Sol · ACU · x0.05"
+		// The label must reach Codex without changing its naming preference.
+		if err := k.exchange(ctx, "POST", "/api/settings/agent-suffix", map[string]string{"agent": "codex", "mode": "off"}, nil); err != nil {
+			return err
+		}
+		if err := k.setAgentPriceLabel(ctx, "acu-runtime", "gpt-6.2-sol", label); err != nil {
+			return err
+		}
+		for _, picker := range []struct{ path, idKey, nameKey string }{
+			{filepath.Join(codexConfigDirectory(), "magpie-models.json"), "slug", "display_name"},
+			{filepath.Join(os.Getenv("WORKBUDDY_CONFIG_DIR"), "models.json"), "id", "name"},
+		} {
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				data, _ := os.ReadFile(picker.path)
+				var wrapped struct{ Models []map[string]json.RawMessage }
+				if json.Unmarshal(data, &wrapped) != nil {
+					_ = json.Unmarshal(data, &wrapped.Models)
+				}
+				found := false
+				for _, row := range wrapped.Models {
+					found = found || fieldString(row, picker.idKey) == ref && fieldString(row, picker.nameKey) == label
+				}
+				if found {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("%s: native label missing or model identifier changed", filepath.Base(picker.path))
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
 		}
 		return nil
 	})

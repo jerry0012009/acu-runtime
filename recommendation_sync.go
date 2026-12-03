@@ -263,38 +263,7 @@ func (host *server) syncRecommendations(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if input.Agent == "codex" && input.Provider == networkProviderID && len(visibleProviderIDs(catalog, prefix)) > 0 {
-		if err := host.ensureCodexSourceLabels(ctx); err != nil {
-			host.json(w, 409, map[string]string{"error": "未能设置 Codex 模型来源标签，请重试"})
-			return
-		}
-	}
 	host.json(w, 200, catalog)
-}
-
-func (host *server) ensureCodexSourceLabels(ctx context.Context) error {
-	var settings struct {
-		AgentSuffix   map[string]string `json:"agentSuffix"`
-		PlainNames    bool              `json:"plainNames"`
-		PlainOwnNames bool              `json:"plainOwnNames"`
-	}
-	if err := host.kernel.exchange(ctx, http.MethodGet, "/api/settings", nil, &settings); err != nil {
-		return err
-	}
-	mode := settings.AgentSuffix["codex"]
-	if mode == "on" || mode == "" && !settings.PlainNames && !settings.PlainOwnNames {
-		return nil
-	}
-	// Magpie applies this to Codex's display labels from provider names.
-	// The model references used for configuration and routing stay the same.
-	settings.AgentSuffix = nil
-	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/settings/agent-suffix", map[string]string{"agent": "codex", "mode": "on"}, &settings); err != nil {
-		return err
-	}
-	if settings.AgentSuffix["codex"] != "on" {
-		return errors.New("Codex source labels were not confirmed")
-	}
-	return nil
 }
 
 func visibleProviderIDs(catalog agentCatalog, prefix string) []string {

@@ -191,10 +191,19 @@ fetch:
 
 func (host *server) modelPrices(response http.ResponseWriter, request *http.Request) {
 	response.Header().Set("Cache-Control", "no-store")
+	value, err := host.publicPriceSnapshot(request.Context(), request.URL.Query().Get("cached") == "1", request.URL.Query().Get("refresh") == "1")
+	if err != nil {
+		return
+	}
+	value.Models = attachModelBenchmarks(value.Models)
+	value.Models = attachPriceReferences(value.Models)
+	host.json(response, http.StatusOK, value)
+}
+
+func (host *server) publicPriceSnapshot(ctx context.Context, cacheOnly, force bool) (priceSnapshot, error) {
 	host.prices.Lock()
 	host.prices.restore()
-	cacheOnly := request.URL.Query().Get("cached") == "1"
-	if !cacheOnly && (host.prices.Models == nil || time.Now().Unix()-host.prices.Updated >= 300 || request.URL.Query().Get("refresh") == "1") && host.prices.inflight == nil {
+	if !cacheOnly && (host.prices.Models == nil || time.Now().Unix()-host.prices.Updated >= 300 || force) && host.prices.inflight == nil {
 		host.prices.inflight = make(chan struct{})
 		go host.refreshPrices(host.prices.inflight)
 	}
@@ -203,14 +212,12 @@ func (host *server) modelPrices(response http.ResponseWriter, request *http.Requ
 	if !cacheOnly && done != nil {
 		select {
 		case <-done:
-		case <-request.Context().Done():
-			return
+		case <-ctx.Done():
+			return priceSnapshot{}, ctx.Err()
 		}
 	}
 	host.prices.Lock()
 	value := host.prices.priceSnapshot
 	host.prices.Unlock()
-	value.Models = attachModelBenchmarks(value.Models)
-	value.Models = attachPriceReferences(value.Models)
-	host.json(response, http.StatusOK, value)
+	return value, nil
 }
