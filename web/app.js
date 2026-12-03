@@ -136,6 +136,7 @@ async function refreshStatus(rescan, quiet) {
     }
     ui.status = status;
     if (ui.page === 'settings' && status.desktop && status.ready && (!previousReady || (!ui.network && !ui.networkError))) loadNetworkSettings();
+    if (ui.page === 'settings' && status.desktop && !ui.nativeGPTProxy && !ui.nativeGPTProxyBusy) loadNativeGPTProxy();
     if(ui.status.desktop && !ui.startup && !ui.startupLoading){ui.startupLoading=true;try{ui.startup=await request('/runtime/startup');}catch{ui.startup={supported:false,error:'自启动状态暂时无法读取'};}finally{ui.startupLoading=false;}}
     billing?.syncAccount();
     preferences?.syncAccount();
@@ -1078,12 +1079,43 @@ function toggleNetworkOptions(open) {
   document.getElementById(open ? 'acu-network-mode' : 'acu-network-edit')?.focus({ preventScroll: true });
 }
 
+async function loadNativeGPTProxy(enabled) {
+  if (!ui.status?.desktop || ui.nativeGPTProxyBusy || (typeof enabled === 'boolean' && !ui.nativeGPTProxy?.supported)) return;
+  ui.nativeGPTProxyBusy = true;
+  renderNativeGPTProxy();
+  try {
+    ui.nativeGPTProxy = await request('/runtime/native-gpt-proxy', typeof enabled === 'boolean'
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }), timeout: 24000 }
+      : { timeout: 6000 });
+  } catch (error) {
+    ui.nativeGPTProxy = { ...ui.nativeGPTProxy, message: error.message };
+  } finally {
+    ui.nativeGPTProxyBusy = false;
+    renderNativeGPTProxy();
+  }
+}
+
+function nativeGPTProxySetting() {
+  const view = ui.nativeGPTProxy;
+  const message = ui.nativeGPTProxyBusy ? '正在处理…' : view?.message || (view?.enabled ? '已开启' : '');
+  return `<div class="setting-row native-gpt-proxy-row"><div><label for="native-gpt-proxy"><strong>原生 GPT 兼容代理</strong></label><p id="native-gpt-proxy-status" role="status">${escapeHTML(message)}</p></div><div class="switch-row"><input type="checkbox" role="switch" id="native-gpt-proxy" aria-describedby="native-gpt-proxy-status" ${view?.enabled ? 'checked' : ''} ${ui.nativeGPTProxyBusy || !view?.supported || !ui.status?.ready ? 'disabled' : ''}></div></div>`;
+}
+
+function renderNativeGPTProxy() {
+  const row = document.getElementById('native-gpt-proxy-setting');
+  if (!row) return;
+  const toggle = document.getElementById('native-gpt-proxy');
+  const hadFocus = document.activeElement === toggle && toggle;
+  row.innerHTML = nativeGPTProxySetting();
+  if (hadFocus && !ui.nativeGPTProxyBusy) document.getElementById('native-gpt-proxy')?.focus();
+}
+
 function settingsPage() {
   const update = ui.status?.update || {};
   const updateLabel = ({ idle: `当前版本 ${update.current || ui.status?.version || ''}`, checking: '正在检查更新…', current: '已是最新版本', available: `发现 ACU Runtime ${update.release?.version || ''}`, downloading: update.total ? `正在下载 ${Math.round(update.downloaded / update.total * 100)}%` : '正在下载更新…', restarting: '正在更新并重新启动…', manual: update.message || '安装包已下载', error: update.message || '更新未完成' })[update.phase || 'idle'];
   return `${header('', '设置', '按你的习惯使用 ACU。')}${kernelBanner()}${setupResults()}
     <section class="panel settings-panel"><h2>图片、视频与搜索</h2><div class="setting-row"><div><strong>常用能力</strong><p>为 Agent 准备识图、生图与搜索工具，随时更换对应模型。</p></div><button class="button secondary" data-action="capabilities" ${!ui.status?.ready || !activeChoice() ? 'disabled' : ''}>管理能力</button></div></section>
-    ${ui.status?.desktop ? `<section class="panel settings-panel" aria-labelledby="acu-network-heading"><h2 id="acu-network-heading">网络</h2><div id="acu-network-settings">${networkSettingsContent()}</div></section>` : ''}
+    ${ui.status?.desktop ? `<section class="panel settings-panel" aria-labelledby="acu-network-heading"><h2 id="acu-network-heading">网络</h2><div id="acu-network-settings">${networkSettingsContent()}</div><div id="native-gpt-proxy-setting">${nativeGPTProxySetting()}</div></section>` : ''}
     <section class="panel settings-panel"><h2>外观</h2><div class="setting-row"><div><strong>跟随系统</strong><p>自动适配浅色与深色模式。</p></div><span class="theme-readout"><span class="theme-swatch" aria-hidden="true"></span><span data-system-theme>跟随系统</span></span></div></section>
     <section class="panel settings-panel"><h2>窗口与托盘</h2><div class="setting-row"><div><strong>关闭窗口后继续运行</strong><p>点击托盘图标打开快捷面板，随时查看或调整 Agent。</p></div>${ui.status?.desktop ? '<button class="button secondary" data-action="show-panel">打开快捷面板</button>' : ''}</div></section>
     ${ui.status?.desktop ? `<section class="panel settings-panel"><h2>应用更新</h2><div class="setting-row"><div><strong>ACU Runtime ${escapeHTML(update.current || ui.status?.version || '')}</strong><p role="status">${escapeHTML(update.supported ? updateLabel : '此平台暂未提供应用内更新安装包')}${update.kernel ? ` · 内置内核 ${escapeHTML(update.kernel)}` : ''}</p>${update.phase === 'available' ? '<p>Runtime 与兼容内核将一起更新；本机 Key 和 Agent 配置会保留。</p>' : ''}</div><div class="update-actions">${runtimeRecovery(update, 'button secondary')}${update.phase === 'available' ? '<button class="button primary" data-action="install-update">更新并重启</button>' : ''}<button class="button secondary" data-action="check-update" ${(!update.supported || ['checking', 'downloading', 'restarting'].includes(update.phase)) ? 'disabled' : ''}>${update.phase === 'checking' ? '检查中…' : '检查更新'}</button></div></div></section>` : ''}
@@ -1677,7 +1709,7 @@ app.addEventListener('click', event => {
       ui.page = page.dataset.page;
       if (['usage', 'routing'].includes(ui.page)) openNative(ui.page);
       else { app.innerHTML = ''; render(); }
-      if (ui.page === 'settings') loadNetworkSettings();
+      if (ui.page === 'settings') { loadNetworkSettings(); loadNativeGPTProxy(); }
       refresh(false, true);
     };
     if (ui.page === 'capabilities') leaveCapabilities(navigate);
@@ -1743,6 +1775,7 @@ app.addEventListener('click', event => {
 });
 app.addEventListener('input', event => { billing?.input(event); preferences?.input(event); });
 app.addEventListener('change', event => {
+  if (event.target.id === 'native-gpt-proxy') { loadNativeGPTProxy(event.target.checked); return; }
   if (ui.networkDraft && ['acu-network-mode', 'acu-network-endpoint', 'acu-network-proxy'].includes(event.target.id)) {
     ui.networkDraft[event.target.name] = event.target.value;
     if (event.target.name === 'mode') renderNetworkSettings();
