@@ -56,6 +56,32 @@ async function setup(state, handler) {
 
 const posts = instance => instance.calls.filter(call => call.method === 'POST' && call.route !== '/kernel/api/provider/models' && call.route !== '/runtime/models/prepare' && call.route !== '/runtime/capabilities/refresh');
 
+test('native GPT proxy is a single opt-in switch and displays verified state', async () => {
+  const state = { ready: true, desktop: true };
+  let usable = false;
+  let enabled = false;
+  const instance = await setup(state, (route, options) => {
+    if (route !== '/runtime/native-gpt-proxy') return;
+    if (options.method === 'POST') enabled = usable && JSON.parse(options.body).enabled;
+    return { body: { supported: true, enabled, message: usable ? '' : '未找到可用代理' } };
+  });
+  await instance.run('loadNativeGPTProxy()');
+  const row = () => instance.run('nativeGPTProxySetting()');
+  assert.equal((row().match(/role="switch"/g) || []).length, 1);
+  assert(!row().includes('checked'));
+  assert.equal(posts(instance).length, 0);
+  instance.change({ id: 'native-gpt-proxy', checked: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!row().includes('checked'));
+  assert(row().includes('未找到可用代理'));
+  usable = true;
+  await instance.run('loadNativeGPTProxy(true)');
+  assert(row().includes('checked'));
+  await instance.run('loadNativeGPTProxy(false)');
+  assert(!row().includes('checked'));
+  assert.deepEqual(posts(instance).map(call => JSON.parse(call.body).enabled), [true, true, false]);
+});
+
 const inventory = () => ({ models: [
   { id: 'acu-runtime/acu-auto', name: 'acu-auto', group: 'ACU', inUse: true },
   { id: 'acu-runtime/gpt-6.1-sol', name: 'gpt-6.1-sol', group: 'ACU' },

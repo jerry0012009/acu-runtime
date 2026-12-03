@@ -106,6 +106,9 @@ type server struct {
 	networkChecking        bool
 	networkRevision        uint64
 	networkMessage         string
+	nativeGPTProxyMu       sync.Mutex
+	nativeGPTProxyFile     string
+	nativeGPTProxyProbe    func(context.Context, *url.URL) bool
 	prices                 priceCache
 	modelProbes            billingProbeCache
 	loginRequests          chan loginTicket
@@ -736,6 +739,8 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 			host.configureACU(response, request)
 		case (request.Method == http.MethodGet || request.Method == http.MethodPost) && request.URL.Path == "/runtime/network":
 			host.networkSettings(response, request)
+		case (request.Method == http.MethodGet || request.Method == http.MethodPost) && request.URL.Path == "/runtime/native-gpt-proxy":
+			host.nativeGPTProxySettings(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/configure":
 			host.configureAgent(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/configure-roles":
@@ -886,6 +891,7 @@ func main() {
 	host.lifecycle = ctx
 	if dataDirectory, err := os.UserConfigDir(); err == nil && kernel.enforceVersion {
 		host.networkFile = filepath.Join(dataDirectory, "ACURuntime", "network.json")
+		host.nativeGPTProxyFile = filepath.Join(dataDirectory, "ACURuntime", "native-gpt-proxy.json")
 		host.recommendationFile = filepath.Join(dataDirectory, "ACURuntime", "recommendations.json")
 		kernel.onReady = func(ctx context.Context) {
 			if err := host.applyClaudeCompacts(ctx); err != nil {

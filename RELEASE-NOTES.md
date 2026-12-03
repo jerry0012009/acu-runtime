@@ -1,3 +1,7 @@
+# ACU Runtime 0.1.165
+
+设置 → 网络新增「原生 GPT 兼容代理」，默认关闭。开启时查找并验证现有配置、环境变量或 Clash Verge Rev 提供的本地 HTTP / Mixed 代理，只为经 Magpie 转发的当前 ChatGPT 账号配置代理。找不到可用代理时不会应用。关闭时只撤回此开关写入的设置，保留用户手动更改。ACU 模型、系统代理、Codex 配置和随包 Magpie 版本不变。
+
 # ACU Runtime 0.1.164
 
 倍率仅在 Runtime 内显示，不再为 Agent 菜单改写共享模型名，也不自动清理已有别名。ChatGPT／Codex
