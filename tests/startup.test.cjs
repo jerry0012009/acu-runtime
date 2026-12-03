@@ -579,9 +579,35 @@ test('one click previews options, and only confirmation configures selected agen
   assert(!instance.elements.overlay.innerHTML.includes('role="switch"'));
   assert.equal(instance.run('ui.setup.model'), 'acu-auto');
   await instance.run('confirmSetup()');
-  assert.deepEqual(posts(instance).map(call => call.route), ['/runtime/agents/configure', '/runtime/capabilities/prepare', '/runtime/models/recommendations/sync']);
+  assert.deepEqual(posts(instance).map(call => call.route), ['/runtime/agents/configure', '/runtime/capabilities/prepare', '/runtime/models/recommendations/sync', '/runtime/agents/model-labels']);
   assert.deepEqual(JSON.parse(posts(instance)[0].body), { agent: 'codex', provider: 'acu-runtime', model: 'acu-auto', auxiliary: false });
+  assert.deepEqual(JSON.parse(posts(instance).at(-1).body), { provider: 'acu-runtime', agents: ['codex'] });
   assert.equal(instance.run('ui.selected.has("codex")'), false);
+});
+
+test('an existing connection only syncs labels after confirmed setup and never waits', async () => {
+  let finishLabels;
+  const labels = new Promise(resolve => { finishLabels = resolve; });
+  const instance = await setup({ ready: true, desktop: true, agents: [{ ...codex(), connected: true }] }, async route => {
+    if (route === '/runtime/agents/model-labels') return labels;
+    if (route === '/runtime/models/recommendations/sync') return { ok: false, status: 409, body: { error: '模型清单暂不可用' } };
+  });
+  const labelCalls = () => posts(instance).filter(call => call.route === '/runtime/agents/model-labels');
+  await instance.run('refresh(false, true)');
+  assert.equal(labelCalls().length, 0, 'startup and polling must not sync labels');
+  instance.select('codex', true);
+  await instance.run('applyAgents()');
+  assert.equal(labelCalls().length, 0, 'preview must not sync labels');
+  await instance.run('confirmSetup()');
+  assert.equal(instance.run('ui.applying'), false);
+  assert.equal(instance.run('ui.results.find(result => result.id === "codex").ok'), true);
+  assert.deepEqual(JSON.parse(posts(instance).find(call => call.route === '/runtime/agents/configure').body), { agent: 'codex', provider: 'acu-runtime', model: '', auxiliary: false, preserve: true });
+  assert.deepEqual(labelCalls().map(call => JSON.parse(call.body)), [{ provider: 'acu-runtime', agents: ['codex'] }]);
+  const before = instance.run('JSON.stringify(ui.results)');
+  finishLabels({ ok: false, status: 503, body: { error: '标签失败' } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(instance.run('JSON.stringify(ui.results)'), before);
+  assert(!instance.elements.toast.textContent?.includes('标签失败'));
 });
 
 test('cancelling the configuration dialog never writes any configuration', async () => {

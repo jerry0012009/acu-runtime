@@ -1,0 +1,1 @@
+As described in [README.md's development conventions](README.md#开发约定), Magpie owns Agent setup and writes, including model catalogs and display labels; Runtime uses Magpie's native interfaces, and missing pricing must not affect one-click setup.

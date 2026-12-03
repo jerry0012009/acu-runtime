@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -73,11 +72,6 @@ func TestRecommendationNativeCatalogContract(t *testing.T) {
 			var writes []string
 			host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
-				case "/api/settings":
-					if agent != "codex" || r.Method != "GET" {
-						t.Error("unexpected settings request")
-					}
-					_, _ = w.Write([]byte(`{"agentSuffix":{"codex":"on"}}`))
 				case "/api/agents/reapply/workbuddy":
 					if agent != "workbuddy" || r.Method != "POST" {
 						t.Error("unexpected reapply")
@@ -218,35 +212,5 @@ func TestPruningRequiresBuiltInSourceAndCompatibleRecommendations(t *testing.T) 
 	compatible := agentCatalog{Only: true, Joins: true, Models: []agentCatalogModel{{ID: ref, Hidden: true}}}
 	if canPruneUnrecordedModels(compatible, "another-source", wanted) || !canPruneUnrecordedModels(compatible, provider, wanted) {
 		t.Fatal("pruning should depend on source and compatibility, not the current visibility mode")
-	}
-}
-
-func TestCodexSourceLabelsUseNativeAgentSetting(t *testing.T) {
-	mode := "off"
-	writes := 0
-	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == "GET" && r.URL.Path == "/api/settings":
-			_ = json.NewEncoder(w).Encode(map[string]any{"agentSuffix": map[string]string{"codex": mode, "workbuddy": "off"}})
-		case r.Method == "POST" && r.URL.Path == "/api/settings/agent-suffix":
-			var input map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || len(input) != 2 || input["agent"] != "codex" || input["mode"] != "on" {
-				t.Errorf("unexpected native setting: %v (%v)", input, err)
-			}
-			mode = "on"
-			writes++
-			_ = json.NewEncoder(w).Encode(map[string]any{"agentSuffix": map[string]string{"codex": mode, "workbuddy": "off"}})
-		default:
-			t.Errorf("unexpected native request %s %s", r.Method, r.URL.Path)
-			w.WriteHeader(404)
-		}
-	}))
-	for range 2 {
-		if err := host.ensureCodexSourceLabels(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if writes != 1 {
-		t.Fatalf("native writes including repeat: %d", writes)
 	}
 }

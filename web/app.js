@@ -60,8 +60,10 @@ async function requestKernel(path, options = {}) {
 
 function pickerPriceText(label, snapshot, model, source) {
   const suffix = snapshot?.prices?.get(model);
+  if (model && snapshot?.prices && nativeACUPriceTail.test(label)) return label.replace(nativeACUPriceTail, suffix ? ` · ACU · ${suffix}` : ' · ACU');
   return suffix ? `${label}${source ? ` · ${source}` : ''} · ${suffix}` : label;
 }
+const nativeACUPriceTail = / · ACU · <?x\d+\.\d{2}$/;
 
 function pickerPriceAttrs(snapshot, model, source) {
   return model && !snapshot?.prices ? ` data-price-model="${escapeHTML(model)}" data-price-source="${escapeHTML(source)}"` : '';
@@ -475,7 +477,7 @@ function agentPickerOption(option, agent, current) {
   const suffix = routing ? '当前高级配置' : source ? source.name || 'ACU' : !option.ref ? `${agent.name} 原生` : option.group;
   const label = (option.label || option.value || '默认').replace(/\bmagpie\b/gi, 'ACU');
   const labelSuffix = suffix ? ` · ${suffix.replace(/\bmagpie\b/gi, 'ACU')}` : '';
-  const text = label.endsWith(labelSuffix) ? label : label + labelSuffix;
+  const text = label.endsWith(labelSuffix) || source && nativeACUPriceTail.test(label) ? label : label + labelSuffix;
   return pickerPriceOption(option.value, text, option.value === current, ui.workbenchPrices, source ? ref.slice(source.id.length + 1) : '');
 }
 
@@ -1530,7 +1532,6 @@ async function confirmSetup() {
           const catalog = await syncRecommendedCatalog(id, setup.provider);
           if (!catalog?.models?.some(m => !m.hidden && !m.kept && !m.off && m.id.startsWith(setup.provider + '/'))) result.message += ' · 所选来源暂无可见模型';
         } catch (error) {
-          result.ok = false;
           result.message += ` · 推荐列表未同步：${error.message}`;
         }
         const agent = status.agents?.find(item => item.id === id);
@@ -1557,6 +1558,9 @@ async function confirmSetup() {
       ui.results.find(item => item.id === input.agent).message += ' · 部分辅助模型待同步';
     }
     if (tools) await tools;
+    if (connectedAgents.length) {
+      void request('/runtime/agents/model-labels', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider: setup.provider, agents: connectedAgents }) }).catch(() => {});
+    }
   } finally { ui.applying = false; ui.setupProgress = null; ui.progress = ''; render(); await refresh(); }
 }
 
