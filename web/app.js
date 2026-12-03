@@ -672,6 +672,21 @@ async function saveInventoryDraft() {
   finally { ui.inventorySaving = false; redrawInventory(); refresh(false, true); }
 }
 
+async function reenableWorkBuddyModels() {
+  if (ui.inventory !== 'workbuddy' || ui.inventorySaving || inventoryDirty() || !ui.status?.desktop || !ui.status?.ready || !inventoryAgent('workbuddy')?.connected) return;
+  ui.inventorySaving = true;
+  ui.workBuddyRepairMessage = '正在检查本地禁用标记…';
+  redrawInventory();
+  try {
+    const result = await request('/runtime/agents/workbuddy/reenable-models', { method: 'POST', timeout: 16000 });
+    if (!Number.isInteger(result.changed) || result.changed < 0) throw new Error('无法确认本地配置结果');
+    ui.workBuddyRepairMessage = result.changed
+      ? `已清除 ${result.changed} 个本地禁用标记。WorkBuddy 仍置灰时，请重开应用后再试。`
+      : '未找到可清除的本地禁用标记，未修改配置。';
+  } catch (error) { ui.workBuddyRepairMessage = error.message; }
+  finally { ui.inventorySaving = false; redrawInventory(); }
+}
+
 function redrawInventory() {
   if (!ui.inventory) return;
   const body = overlay.querySelector?.('.recommendation-body');
@@ -751,7 +766,7 @@ function openModelInventory(id) {
   let agent = ui.status?.agents?.find(item => item.id === id);
   if (!agent || !ui.status?.ready) return;
   if (ui.inventoryEditor && !inventoryDirty() && !ui.inventorySaving && !agent.catalog) ui.inventoryEditor = null;
-  if (ui.inventory !== id) { ui.inventoryQuery = ''; ui.inventoryTab = 'all'; ui.inventoryBulk = null; ui.inventoryEditor = null; ui.inventoryLeaving = false; }
+  if (ui.inventory !== id) { ui.inventoryQuery = ''; ui.inventoryTab = 'all'; ui.inventoryBulk = null; ui.inventoryEditor = null; ui.inventoryLeaving = false; ui.workBuddyRepairMessage = ''; }
   if (!ui.inventoryEditor && agent.catalog) ui.inventoryEditor = { id, before: inventorySnapshot(agent), catalog: inventorySnapshot(agent), error: '' };
   if (ui.inventoryEditor && !inventoryDirty() && !ui.inventorySaving && agent.catalog) {
     ui.inventoryEditor.before = inventorySnapshot(agent);
@@ -770,9 +785,11 @@ function openModelInventory(id) {
   const onlySwitch = catalog ? `<div class="inventory-switch-row"><button type="button" class="model-visibility ${catalog.only ? 'is-on' : ''}" data-inventory-flag="only" data-agent-id="${escapeHTML(agent.id)}" role="switch" aria-checked="${!!catalog.only}" ${ui.inventorySaving ? 'disabled' : ''}><span aria-hidden="true"></span></button><span><strong>只显示我勾选的模型</strong><small>${catalog.only ? '新模型默认隐藏，勾选后才会出现' : '新模型默认显示'}</small></span></div>` : '';
   const tabs = catalog ? `<div class="inventory-toolbar"><div class="inventory-tabs" role="tablist" aria-label="模型视图"><button type="button" class="${tab === 'all' ? 'is-active' : ''}" data-inventory-tab="all" role="tab" aria-selected="${tab === 'all'}">全部</button><button type="button" class="${tab === 'shown' ? 'is-active' : ''}" data-inventory-tab="shown" role="tab" aria-selected="${tab === 'shown'}">已显示</button><button type="button" class="${tab === 'order' ? 'is-active' : ''}" data-inventory-tab="order" role="tab" aria-selected="${tab === 'order'}">排序</button></div><span class="inventory-count">${shown} / ${displayModels.length} 个模型已显示</span></div>` : '';
   const bulkLabel = action => ui.inventoryBulk === action ? (action === 'hide' ? '再次点击隐藏未使用' : '再次点击显示全部') : (action === 'hide' ? '隐藏未使用' : '显示全部');
+  const workBuddyRepair = id === 'workbuddy' && agent.connected && ui.status.desktop ? `<div class="inventory-repair"><button type="button" class="text-button" data-workbuddy-reenable ${ui.inventorySaving || inventoryDirty() ? 'disabled' : ''} title="仅清除本机 Magpie 模型的禁用标记">重新启用自定义模型</button>${ui.workBuddyRepairMessage ? `<p role="status">${escapeHTML(ui.workBuddyRepairMessage)}</p>` : ''}</div>` : '';
   overlay.innerHTML = `<div class="scrim"><section class="modal inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="inventory-title">${escapeHTML(agent.name)} · 模型</h2><p class="inventory-intro">在这里管理 Agent 模型列表；切换只影响显示，不改变模型路由。</p>${warning ? `<p class="inventory-warning">${warning}</p>` : ''}${ownSwitch}${onlySwitch}<input id="inventory-search" type="search" aria-label="搜索模型" placeholder="搜索模型" value="${escapeHTML(ui.inventoryQuery || '')}">${tabs}</div><div class="recommendation-body">${modelFlow(agent, false, { tab })}${!agent.catalog ? `<p class="model-empty" role="status">${escapeHTML(agent.catalogError || '正在读取模型…')}</p>` : ''}<p class="model-empty" data-flow-empty hidden>没有找到匹配的模型</p>${id === 'codex' && agent.loginMode === 'api' ? '<details class="inventory-note"><summary>原生模型说明</summary><p>Codex 原生模型由当前登录方式提供；API 接入时，具体可用模型以当前账号返回的列表为准。</p></details>' : ''}</div><div class="recommendation-footer"><div class="inventory-bulk-actions"><button type="button" class="text-button" data-inventory-bulk="hide" data-agent-id="${escapeHTML(agent.id)}" ${ui.inventorySaving ? 'disabled' : ''}>${bulkLabel('hide')}</button><span>·</span><button type="button" class="text-button" data-inventory-bulk="show" data-agent-id="${escapeHTML(agent.id)}" ${ui.inventorySaving ? 'disabled' : ''}>${bulkLabel('show')}</button></div><div class="modal-actions"><button class="button secondary" data-close>返回</button></div></div></section></div>`;
   document.body.classList.add('overlay-open');
   const footer = overlay.querySelector('.inventory-modal .modal-actions');
+  overlay.querySelector('.inventory-modal .recommendation-header')?.insertAdjacentHTML?.('beforeend', workBuddyRepair);
   if (footer) footer.innerHTML = ui.inventoryLeaving
     ? '<button class="button secondary" data-inventory-stay>继续编辑</button><button class="button secondary" data-inventory-discard>放弃修改</button>'
     : `<button class="button secondary" data-close ${ui.inventorySaving ? 'disabled' : ''}>${inventoryDirty() ? '取消' : '返回'}</button><button class="button primary" data-inventory-save ${!inventoryDirty() || ui.inventorySaving ? 'disabled' : ''}>${ui.inventorySaving ? '保存中…' : '保存'}</button>`;
@@ -1819,6 +1836,7 @@ app.addEventListener('submit', event => {
   configureConnection({ base: values.get('base'), key: values.get('key') });
 });
 overlay.addEventListener('click', event => {
+  if (event.target.closest('[data-workbuddy-reenable]')) { reenableWorkBuddyModels(); return; }
   if (event.target.closest('[data-inventory-save]')) { saveInventoryDraft(); return; }
   if (event.target.closest('[data-inventory-stay]')) { ui.inventoryLeaving = false; redrawInventory(); return; }
   if (event.target.closest('[data-inventory-discard]')) { ui.inventoryDiscarding = true; closeOverlay(); ui.inventoryDiscarding = false; return; }

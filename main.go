@@ -751,6 +751,8 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 			host.syncRecommendations(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/models":
 			host.syncAgentModels(response, request)
+		case request.Method == http.MethodPost && request.URL.Path == "/runtime/agents/workbuddy/reenable-models":
+			host.reenableWorkBuddyModels(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/kernel/start":
 			lifecycle := host.lifecycle
 			if lifecycle == nil {
