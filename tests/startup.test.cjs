@@ -579,20 +579,20 @@ test('one click previews options, and only confirmation configures selected agen
   assert(!instance.elements.overlay.innerHTML.includes('role="switch"'));
   assert.equal(instance.run('ui.setup.model'), 'acu-auto');
   await instance.run('confirmSetup()');
-  assert.deepEqual(posts(instance).map(call => call.route), ['/runtime/agents/configure', '/runtime/capabilities/prepare', '/runtime/models/recommendations/sync', '/runtime/agents/model-labels']);
+  assert.deepEqual(posts(instance).map(call => call.route), ['/runtime/agents/configure', '/runtime/capabilities/prepare', '/runtime/models/recommendations/sync']);
   assert.deepEqual(JSON.parse(posts(instance)[0].body), { agent: 'codex', provider: 'acu-runtime', model: 'acu-auto', auxiliary: false });
-  assert.deepEqual(JSON.parse(posts(instance).at(-1).body), { provider: 'acu-runtime', agents: ['codex'] });
   assert.equal(instance.run('ui.selected.has("codex")'), false);
 });
 
-test('an existing connection only syncs labels after confirmed setup and never waits', async () => {
+test('a preserved Codex connection only syncs its own source suffix after confirmed setup and never waits', async () => {
   let finishLabels;
   const labels = new Promise(resolve => { finishLabels = resolve; });
   const instance = await setup({ ready: true, desktop: true, agents: [{ ...codex(), connected: true }] }, async route => {
-    if (route === '/runtime/agents/model-labels') return labels;
+    if (route === '/api/settings') return { body: { agentSuffix: { codex: 'off', workbuddy: 'off' } } };
+    if (route === '/api/settings/agent-suffix') return labels;
     if (route === '/runtime/models/recommendations/sync') return { ok: false, status: 409, body: { error: '模型清单暂不可用' } };
   });
-  const labelCalls = () => posts(instance).filter(call => call.route === '/runtime/agents/model-labels');
+  const labelCalls = () => instance.calls.filter(call => call.route === '/api/settings' || call.route === '/api/settings/agent-suffix');
   await instance.run('refresh(false, true)');
   assert.equal(labelCalls().length, 0, 'startup and polling must not sync labels');
   instance.select('codex', true);
@@ -602,12 +602,23 @@ test('an existing connection only syncs labels after confirmed setup and never w
   assert.equal(instance.run('ui.applying'), false);
   assert.equal(instance.run('ui.results.find(result => result.id === "codex").ok'), true);
   assert.deepEqual(JSON.parse(posts(instance).find(call => call.route === '/runtime/agents/configure').body), { agent: 'codex', provider: 'acu-runtime', model: '', auxiliary: false, preserve: true });
-  assert.deepEqual(labelCalls().map(call => JSON.parse(call.body)), [{ provider: 'acu-runtime', agents: ['codex'] }]);
+  assert.deepEqual(labelCalls().map(call => [call.method, call.route, call.body && JSON.parse(call.body)]), [
+    ['GET', '/api/settings', undefined], ['POST', '/api/settings/agent-suffix', { agent: 'codex', mode: 'on' }],
+  ]);
+  assert(!posts(instance).some(call => /model-labels|\/provider\/name/.test(call.route)));
   const before = instance.run('JSON.stringify(ui.results)');
   finishLabels({ ok: false, status: 503, body: { error: '标签失败' } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(instance.run('JSON.stringify(ui.results)'), before);
   assert(!instance.elements.toast.textContent?.includes('标签失败'));
+});
+
+test('one-click WorkBuddy setup does not touch model names or suffix settings', async () => {
+  const instance = await setup({ ready: true, agents: [{ id: 'workbuddy', name: 'WorkBuddy', detected: true }] });
+  await instance.run('applyAgents()');
+  await instance.run('confirmSetup()');
+  assert.equal(instance.run('ui.results.find(result => result.id === "workbuddy").ok'), true);
+  assert(!instance.calls.some(call => /model-labels|\/provider\/name|\/api\/settings/.test(call.route)));
 });
 
 test('cancelling the configuration dialog never writes any configuration', async () => {
