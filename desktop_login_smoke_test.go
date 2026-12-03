@@ -100,6 +100,11 @@ func TestNativeLoginSmoke(t *testing.T) {
 	}))
 	host.cloudTransport = accountTransport(func(request *http.Request) (*http.Response, error) {
 		switch request.URL.Path {
+		case "/api/pricing":
+			if request.Method != http.MethodGet || request.URL.Query().Get("view") != "runtime" || request.Header.Get("Authorization") != "" || request.Header.Get("Cookie") != "" {
+				t.Errorf("unexpected public price request")
+			}
+			return cloudFixture(`{"success":true,"data":[{"model_name":"acu-auto"}]}`), nil
 		case "/api/user/self/acu-team-preferences":
 			return cloudFixture(`{"success":true,"data":{"version":1,"spaces":[]}}`), nil
 		case "/api/user/self/acu-preference-profile":
