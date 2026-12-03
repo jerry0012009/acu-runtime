@@ -138,7 +138,9 @@ func (host *server) nativeGPTKernel(ctx context.Context) (nativeGPTKernel, error
 	if err != nil || !loopback(endpoint.Hostname()) || host.kernel.exchange(ctx, http.MethodGet, "/api/settings", nil, &s) != nil {
 		return s, errors.New("本机 Magpie 未就绪，请重试")
 	}
-	if strings.TrimPrefix(s.Version, "v") != strings.TrimPrefix(kernelVersion, "v") {
+	version := strings.TrimPrefix(s.Version, "v")
+	// An existing standalone copy can still be the last qualified kernel.
+	if version != strings.TrimPrefix(kernelVersion, "v") && version != "0.1.5066" {
 		return s, errors.New("当前 Magpie 版本未通过代理配置兼容验证")
 	}
 	if strings.HasPrefix(s.Dir, "~/") || strings.HasPrefix(s.Dir, `~\`) {

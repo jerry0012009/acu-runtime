@@ -56,6 +56,28 @@ async function setup(state, handler) {
 
 const posts = instance => instance.calls.filter(call => call.method === 'POST' && call.route !== '/kernel/api/provider/models' && call.route !== '/runtime/models/prepare' && call.route !== '/runtime/capabilities/refresh');
 
+test('WorkBuddy local repair is separate from inventory edits and reports a no-op honestly', async () => {
+  const instance = await setup({ready:true, desktop:true, agents:[{id:'workbuddy', name:'WorkBuddy', detected:true, connected:true, catalog:inventory()}]}, route => {
+    if (route === '/runtime/agents/workbuddy/reenable-models') return {body:{changed:0}};
+  });
+  const {overlay} = instance.elements;
+  const mounted = [];
+  const query = overlay.querySelector;
+  overlay.querySelector = selector => selector === '.inventory-modal .recommendation-header'
+    ? {insertAdjacentHTML: (_position, html) => mounted.push(html)} : query(selector);
+  instance.run('openModelInventory("workbuddy")');
+  assert.match(mounted.at(-1), /重新启用自定义模型/);
+  const repairs = () => posts(instance).filter(call => call.route === '/runtime/agents/workbuddy/reenable-models');
+  instance.run('toggleModelVisibility("workbuddy", "acu-runtime/gpt-6.1-sol")');
+  assert.equal(instance.run('inventoryDirty()'), true);
+  await instance.run('reenableWorkBuddyModels()');
+  assert.equal(repairs().length, 0);
+  instance.run('toggleModelVisibility("workbuddy", "acu-runtime/gpt-6.1-sol")');
+  await instance.run('reenableWorkBuddyModels()');
+  assert.equal(repairs().length, 1);
+  assert.match(mounted.at(-1), /未找到可清除的本地禁用标记，未修改配置/);
+});
+
 test('native GPT proxy is a single opt-in switch and displays verified state', async () => {
   const state = { ready: true, desktop: true };
   let usable = false;
