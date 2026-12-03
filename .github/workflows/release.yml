@@ -1,12 +1,44 @@
 name: Desktop release
 on:
   workflow_dispatch:
+    inputs:
+      workbuddy_install_smoke:
+        description: Run the clean WorkBuddy download and install test even without relevant changes
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 permissions:
   contents: read
 jobs:
+  workbuddy_install:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decide whether to download and install WorkBuddy
+        id: scope
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_WORKBUDDY_INSTALL: ${{ inputs.workbuddy_install_smoke }}
+        run: |
+          if [[ "$FORCE_WORKBUDDY_INSTALL" == true ]]; then
+            echo 'Run WorkBuddy install smoke: requested manually'
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          elif base_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name') \
+            && [[ "$base_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$base_tag" != "$GITHUB_REF_NAME" ]] \
+            && git fetch --no-tags --depth=1 origin "refs/tags/$base_tag"; then
+            run=$(bash scripts/workbuddy-install-smoke.sh FETCH_HEAD HEAD)
+            echo "WorkBuddy install smoke: $run (compared with published $base_tag)"
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          else
+            echo 'Run WorkBuddy install smoke: published baseline unavailable'
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
   build:
+    needs: workbuddy_install
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +81,7 @@ jobs:
           go test -tags desktop,production ./...
           go vet -tags desktop,production ./...
       - name: Verify official WorkBuddy installation on clean runner
+        if: needs.workbuddy_install.outputs.run == 'true'
         env:
           ACU_AGENT_INSTALL_SMOKE: '1'
         shell: bash

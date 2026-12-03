@@ -104,6 +104,7 @@ node scripts/test-native-login.cjs
 
 - **一键配置的职责边界**：Magpie 负责 Agent 接入、写入和生效，Runtime 直接消费原生返回，不另做接入轮询、文件哈希、进程或会话检查，也不把原生状态提示变成额外的通过条件或用户步骤。保留请求范围、明确选模和模型清单并发保护；真实原生错误照常报告。清单同步和可选工具各自报告结果，不反向否定已保存的接入。
 - WorkBuddy 的「重新启用自定义模型」是独立的显式修复，不参与一键配置或普通同步：Magpie 原生接口会保留 WorkBuddy 本地禁用标记，因此此操作仅移除已确认指向当前本机 Magpie 的受管条目上的 `disabled: true`，不改目录、模型名、凭据或客户端策略。
+- 桌面发布对比上一个已公开的正式版本，只有 WorkBuddy Native 集成或相关安装代码有变更时，才在干净运行器下载并安装官方 WorkBuddy；找不到基线时照常测试。可在手动运行发布工作流时指定 `workbuddy_install_smoke`。普通发布仍验证随包 Magpie 的 WorkBuddy 接入、模型文件修复和其他 Agent 接口，不依赖真实 WorkBuddy 安装包。
 - `ACU_KERNEL_PATH` 可指定已有可执行文件；开发者使用 `--kernel-url` 连接已有本机管理接口，管理 Key 通过 `ACU_KERNEL_KEY`，不进入页面。不要把模型网关端口当管理端口。
 - 管理服务只监听回环 IP；写入校验本机会话、Host / Origin / FetchSite。代理支持 SSE，前端不接触上游鉴权 Cookie。
 - 原版 HTML / JS / CSS 由本地代理嵌入；本版本针对 Magpie `v0.1.3909` 做 API 与 Agent 模型目录兼容检查，不承诺任意版本 DOM 都兼容。升级内核须通过固定版本与校验清单发布，不直接跟随 latest。
