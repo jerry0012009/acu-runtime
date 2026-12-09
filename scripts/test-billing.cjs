@@ -163,7 +163,7 @@ async function main() {
     assert.equal(await page.getByRole('searchbox').inputValue(), 'fixture');
     assert(await page.getByRole('searchbox').evaluate(node => node === document.activeElement), 'refresh preserves search focus');
     delayPrices = false;
-    assert.deepEqual(await page.locator('.billing-prices th').allTextContents(),['模型','实付倍率','输出价格','输入价格','缓存命中','缓存写入','48h 探针']);
+    assert.deepEqual(await page.locator('.billing-prices th').allTextContents(),['模型','倍率','输出价格','输入价格','缓存命中','缓存写入','48h 探针']);
     assert.equal(calls.filter(call => call === '/runtime/billing/model-probe-summary').length, 1, 'search, sort and price refresh reuse the probe snapshot');
     assert(await page.getByText('0.060×', {exact:true}).isVisible());
     const solRow = page.locator('#billing-price-rows tr');
@@ -337,8 +337,37 @@ async function main() {
     assert.equal(await opus.locator('strong').innerText(), 'Claude Opus 5.5');
     assert.equal(await opus.locator('[data-price="output"]').innerText(), '¥9.436');
     assert.equal(await opus.locator('.billing-price-multiplier').innerText(), '0.070×');
+    assert.equal(await opus.getByText(/固定结算倍率/).count(), 0);
     await opus.getByText('官方价对照', { exact: true }).click();
     assert.equal(await opus.getByRole('link', { name: '查看官方定价' }).getAttribute('href'), 'https://platform.claude.com/docs/en/about-claude/pricing');
+    const deepSeekPrices = [
+      { id: 'deepseek-v4-pro', fixed: '0.45', ratio: '0.020', input: 0.1782, output: 0.5346, refInput: 8.8968, refOutput: 26.6904 },
+      { id: 'deepseek-v4-flash', fixed: '0.45', ratio: '0.020', input: 0.0405, output: 0.162, refInput: 2.022, refOutput: 8.088 },
+      { id: 'deepseek-v4.1-flash', fixed: '0.50', ratio: '0.148', input: 0.3, output: 1.2, refInput: 2.022, refOutput: 8.088 },
+      { id: 'deepseek-v4.1-flash-1017', fixed: '1.0', ratio: '1.000', input: 2.022, output: 8.088, refInput: 2.022, refOutput: 8.088 },
+      { id: 'deepseek-flash', fixed: '0.55', ratio: '0.041', input: 0.0825, output: 0.33, refInput: 2.022, refOutput: 8.088 },
+    ];
+    for (const { id, fixed, ratio, input, output, refInput, refOutput } of deepSeekPrices) {
+      const row = {
+        model_name: id,
+        payable: { model_multiplier: ratio, retail_model_multiplier: fixed, price_version: 'retail-fixture', input_cny_per_million: input, output_cny_per_million: output },
+        comparison_reference: { source_type: 'official', original_currency: 'USD', input_cny_per_million: refInput, output_cny_per_million: refOutput, fx_cny_per_usd: 6.74 },
+      };
+      const existing = prices.findIndex(model => model.model_name === id);
+      if (existing === -1) prices.push(row);
+      else prices[existing] = row;
+    }
+    await page.getByRole('button', { name: '刷新价格', exact: true }).click();
+    await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
+    await page.getByRole('searchbox').fill('deepseek');
+    for (const { id, fixed, input, output } of deepSeekPrices) {
+      const row = page.getByRole('row').filter({ has: page.getByText(id, { exact: true }) });
+      assert(await row.getByText('价格版本 retail-fixture', { exact: true }).isVisible());
+      assert.equal(await row.locator('.billing-price-multiplier').innerText(), `${Number(fixed).toFixed(3)}×`);
+      assert.equal(await row.locator('[data-price="input"] .billing-price-value').innerText(), `¥${input}`);
+      assert.equal(await row.locator('[data-price="output"] .billing-price-value').innerText(), `¥${output}`);
+      assert.equal(await row.locator('.billing-price-reference').count(), 0);
+    }
     await page.getByRole('searchbox').fill('');
     if (process.env.ACU_PUBLIC_PRICE_FIXTURE) {
       const snapshot = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../model_benchmarks.json'), 'utf8'));

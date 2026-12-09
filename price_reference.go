@@ -21,6 +21,9 @@ func attachPriceReferences(models json.RawMessage) json.RawMessage {
 		if json.Unmarshal(row["reference"], &reference) != nil {
 			continue
 		}
+		if reference.Source == "settlement" {
+			continue
+		}
 		if reference.Currency == "USD" && (reference.FX <= 0 || math.IsNaN(reference.FX) || math.IsInf(reference.FX, 0)) {
 			continue
 		}
