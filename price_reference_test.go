@@ -41,8 +41,8 @@ func TestNativeCNYCreditReferenceIsNotAnOfficialComparison(t *testing.T) {
 	}
 }
 
-func TestPublishedNativeCNYTariffPassesThroughWithoutFX(t *testing.T) {
-	input := json.RawMessage(`[{"model_name":"deepseek-v4-pro","payable":{"input_cny_per_million":4.05,"output_cny_per_million":12.15,"cached_input_cny_per_million":0.135,"retail_model_multiplier":"0.45","price_version":"deepseek-cny-fixture"},"reference":{"source_type":"official","original_currency":"CNY","input_cny_per_million":9,"output_cny_per_million":27,"cached_input_cny_per_million":0.30}}]`)
+func TestPublishedSettlementBasisDoesNotBecomeAComparison(t *testing.T) {
+	input := json.RawMessage(`[{"model_name":"deepseek-v4-pro","payable":{"input_cny_per_million":0.1782,"output_cny_per_million":0.5346,"cached_input_cny_per_million":0.00594,"retail_model_multiplier":"0.45","price_version":"retail-fixture"},"reference":{"source_type":"settlement","original_currency":"CNY","input_cny_per_million":0.396,"output_cny_per_million":1.188,"cached_input_cny_per_million":0.0132}}]`)
 	var original, rows []map[string]json.RawMessage
 	if err := json.Unmarshal(input, &original); err != nil {
 		t.Fatal(err)
@@ -50,9 +50,12 @@ func TestPublishedNativeCNYTariffPassesThroughWithoutFX(t *testing.T) {
 	if err := json.Unmarshal(attachPriceReferences(input), &rows); err != nil {
 		t.Fatal(err)
 	}
-	if string(rows[0]["comparison_reference"]) != string(original[0]["reference"]) ||
+	if _, exists := rows[0]["comparison_reference"]; exists {
+		t.Fatal("ACU settlement basis was presented as a price comparison")
+	}
+	if string(rows[0]["reference"]) != string(original[0]["reference"]) ||
 		string(rows[0]["payable"]) != string(original[0]["payable"]) {
-		t.Fatal("Runtime changed the published CNY tariff or payable rates")
+		t.Fatal("Runtime changed the published settlement basis or payable rates")
 	}
 }
 
