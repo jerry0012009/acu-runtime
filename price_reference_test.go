@@ -6,7 +6,7 @@ import (
 )
 
 func TestPublicReferenceSeparatesCreditCostFromUSDComparison(t *testing.T) {
-	input := json.RawMessage(`[{"model_name":"gpt-6-astra-fast","payable":{"input_cny_per_million":2,"output_cny_per_million":10,"model_multiplier":"0.1"},"reference":{"source_type":"official","input_cny_per_million":134.8,"output_cny_per_million":674,"original_currency":"USD","fx_cny_per_usd":6.74}}]`)
+	input := json.RawMessage(`[{"model_name":"gpt-6-astra-fast","payable":{"input_cny_per_million":2,"output_cny_per_million":10,"model_multiplier":"0.1","retail_model_multiplier":"0.45","price_version":"retail-fixture"},"reference":{"source_type":"official","input_cny_per_million":134.8,"output_cny_per_million":674,"original_currency":"USD","fx_cny_per_usd":6.74}}]`)
 	var rows []map[string]json.RawMessage
 	if err := json.Unmarshal(attachPriceReferences(input), &rows); err != nil {
 		t.Fatal(err)
@@ -23,8 +23,11 @@ func TestPublicReferenceSeparatesCreditCostFromUSDComparison(t *testing.T) {
 		t.Fatalf("incorrect public reference: %+v", reference)
 	}
 	var original map[string]any
-	json.Unmarshal(rows[0]["payable"], &original)
-	if original["model_multiplier"] != "0.1" || original["output_cny_per_million"] != float64(10) {
+	if err := json.Unmarshal(rows[0]["payable"], &original); err != nil {
+		t.Fatal(err)
+	}
+	if original["model_multiplier"] != "0.1" || original["retail_model_multiplier"] != "0.45" ||
+		original["price_version"] != "retail-fixture" || original["output_cny_per_million"] != float64(10) {
 		t.Fatal("comparison must not change billing")
 	}
 }
@@ -35,6 +38,21 @@ func TestNativeCNYCreditReferenceIsNotAnOfficialComparison(t *testing.T) {
 	json.Unmarshal(attachPriceReferences(input), &rows)
 	if _, ok := rows[0]["comparison_reference"]; ok {
 		t.Fatal("unknown credit reference was presented as public tariff")
+	}
+}
+
+func TestPublishedNativeCNYTariffPassesThroughWithoutFX(t *testing.T) {
+	input := json.RawMessage(`[{"model_name":"deepseek-v4-pro","payable":{"input_cny_per_million":4.05,"output_cny_per_million":12.15,"cached_input_cny_per_million":0.135,"retail_model_multiplier":"0.45","price_version":"deepseek-cny-fixture"},"reference":{"source_type":"official","original_currency":"CNY","input_cny_per_million":9,"output_cny_per_million":27,"cached_input_cny_per_million":0.30}}]`)
+	var original, rows []map[string]json.RawMessage
+	if err := json.Unmarshal(input, &original); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(attachPriceReferences(input), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if string(rows[0]["comparison_reference"]) != string(original[0]["reference"]) ||
+		string(rows[0]["payable"]) != string(original[0]["payable"]) {
+		t.Fatal("Runtime changed the published CNY tariff or payable rates")
 	}
 }
 
