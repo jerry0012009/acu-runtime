@@ -213,6 +213,25 @@ func TestPreferencesSessionAccessAndContract(t *testing.T) {
 	}
 }
 
+func TestPreferenceWikiPassesFiltersUsingWebsiteSession(t *testing.T) {
+	host := &server{token: "local"}
+	host.account.view = accountView{LoggedIn: true, Site: billingSite}
+	host.account.bearer, host.account.userID, host.account.expires = "website-session", 42, time.Now().Add(time.Hour).Unix()
+	host.cloudTransport = accountTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/api/user/self/acu-preference-wiki" || req.URL.Query().Get("kind") != "episodic" || req.URL.Query().Get("entry") != "5" || req.Header.Get("Authorization") != "Bearer website-session" {
+			t.Fatal("unexpected Wiki proxy request")
+		}
+		return cloudFixture(`{"success":true,"data":{"version":1,"available":true,"items":[]}}`), nil
+	})
+	req := httptest.NewRequest("GET", "http://localhost/runtime/preferences/wiki?kind=episodic&entry=5", nil)
+	req.Header.Set("X-ACU-Token", "local")
+	response := httptest.NewRecorder()
+	host.accountPreferences(response, req)
+	if response.Code != 200 || response.Header().Get("Cache-Control") != "no-store" || !strings.Contains(response.Body.String(), `"items":[]`) {
+		t.Fatalf("unexpected Wiki proxy response: %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestPreferencesDiscardAccountSwitchAndLogoutResponses(t *testing.T) {
 	for _, logout := range []bool{false, true} {
 		host := &server{token: "local"}

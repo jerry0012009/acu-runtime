@@ -67,6 +67,7 @@ jobs:
           node --check web/billing.js
           node --check web/price-comparison.js
           node --check web/preferences.js
+          node --check web/preference-wiki.js
           node --check web/work-review.js
           node --check web/tapnow.js
           node --check web/preference-starfish.js
