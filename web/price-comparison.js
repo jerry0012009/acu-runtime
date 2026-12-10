@@ -5,7 +5,7 @@ globalThis.acuPriceCatalogRows = (models, query) => {
   const alias = 'claude-opus-5.5';
   const hasCanonical = models.some(model => model.model_name === canonical && model.payable);
   return models.filter(model => {
-    if (model.model_name === 'gemini-4-carbon' || (hasCanonical && model.model_name === alias)) return false;
+    if (hasCanonical && model.model_name === alias) return false;
     const alternate = hasCanonical && model.model_name === canonical ? alias : '';
     return `${model.model_name} ${model.display_name || ''} ${alternate}`.toLowerCase().includes(query.trim().toLowerCase());
   });
