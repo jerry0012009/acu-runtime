@@ -21,7 +21,6 @@ async function main() {
   const calls = [];
   const prices = [{ model_name: 'acu-auto', display_name: 'ACU Auto' }, { model_name: 'fixture-sol', display_name: '测试 Sol', payable: { model_multiplier: '0.06', price_version: 'test-static-v1', input_cny_per_million: 0.8088, output_cny_per_million: 4.044, cached_input_cny_per_million: 0.04044, cache_write_cny_per_million: 1.011, context_tiers: { thresholdTokens: 272000, longContext: { inputPricePerMillion: 1.6176, outputPricePerMillion: 6.066 } } }, reference: { source_type: 'platform' } }];
   prices.push({model_name:'cheap',payable:{output_cny_per_million:'0.25'}},{model_name:'premium',payable:{output_cny_per_million:25}},{model_name:'free',payable:{output_cny_per_million:0}},{model_name:'unknown',payable:{output_cny_per_million:'unavailable'}});
-  prices.push({model_name:'gemini-4-carbon',display_name:'Gemini 4 Carbon',payable:{output_cny_per_million:5}});
   prices[1].capability_benchmark = { benchmark:'Artificial Analysis Intelligence Index v5.0.1', score:52.5, observed_at:'2026-11-16', source_url:'https://artificialanalysis.ai/models/fixture-sol', variants:[{name:'Fixture Sol (High)',score:52.5},{name:'Fixture Sol (Medium)',score:48}] };
   prices[1].comparison_reference = { input_cny_per_million: 13.48, output_cny_per_million: 67.4, fx_cny_per_usd: 6.74, source_type: 'public', observed_at: '2026-11-16' };
   prices.find(model=>model.model_name==='premium').capability_benchmark = { benchmark:'Artificial Analysis Intelligence Index v5.0.1', score:61.8, observed_at:'2026-11-16', source_url:'javascript:alert(1)', variants:[{name:'Premium <test>',score:61.8}] };
@@ -138,8 +137,6 @@ async function main() {
     assert.equal(await page.locator('[data-probe-model="acu-auto"] .billing-probe-strip').count(), 0);
     await probeRow.locator('.billing-benchmark summary').click();
     await page.screenshot({ path: path.join(workspace, '.build/billing-probe-preview.png') });
-    await page.getByRole('searchbox').fill('carbon');
-    assert.equal(await page.locator('#billing-price-rows tr').count(), 0);
     await page.getByRole('searchbox').fill('fixture-sol');
     assert.equal(await page.locator('#billing-price-rows tr').count(), 1);
     delayPrices = true;
@@ -367,6 +364,21 @@ async function main() {
       assert.equal(await row.locator('[data-price="input"] .billing-price-value').innerText(), `¥${input}`);
       assert.equal(await row.locator('[data-price="output"] .billing-price-value').innerText(), `¥${output}`);
       assert.equal(await row.locator('.billing-price-reference').count(), 0);
+    }
+    await page.getByRole('searchbox').fill('');
+    for (const [name, input, output] of [['argon', 1.1, 5.5], ['carbon', 7.414, 37.07], ['hydrogen', 5.5605, 27.8025], ['neon', 1.65, 8.25]]) {
+      const model = { model_name: `gemini-4-${name}`, payable: { retail_model_multiplier: '0.55', price_version: 'gemini-fixture', input_cny_per_million: input, output_cny_per_million: output } };
+      const existing = prices.findIndex(row => row.model_name === model.model_name);
+      if (existing < 0) prices.push(model);
+      else prices[existing] = model;
+    }
+    await page.getByRole('button', { name: '刷新价格', exact: true }).click();
+    await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
+    await page.getByRole('searchbox').fill('gemini-4-');
+    for (const [name, output] of [['argon', '5.5'], ['carbon', '37.07'], ['hydrogen', '27.8025'], ['neon', '8.25']]) {
+      const row = page.getByRole('row').filter({ has: page.getByText(`gemini-4-${name}`, { exact: true }) });
+      assert.equal(await row.locator('.billing-price-multiplier').innerText(), '0.550×');
+      assert.equal(await row.locator('[data-price="output"] .billing-price-value').innerText(), `¥${output}`);
     }
     await page.getByRole('searchbox').fill('');
     if (process.env.ACU_PUBLIC_PRICE_FIXTURE) {
