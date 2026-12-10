@@ -8,6 +8,8 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
   const note = text => `<p class="preference-note" role="status">${esc(text)}</p>`;
   const drafts = new Map();
   let teamKey = '';
+  let modern = false;
+  const wiki = globalThis.createACUPreferenceWiki?.({request, escapeHTML: esc});
   const teams = () => state.data.teams?.spaces || [];
   const activeTeam = () => teams().find(space => space.key === teamKey);
   function spaceTabs() {
@@ -20,6 +22,7 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
   function clear() {
     warmPolls = 0;
     teamKey = '';
+    modern = false; wiki?.reset();
     state.settingsSaving = false; state.settingsSaved = false;
     drafts.clear(); saving.clear();
     zoom=1; graph?.reset();
@@ -164,6 +167,15 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
     finally { if (generation === state.generation) {saving.delete(record.id); update();} }
   }
   function render(shouldLoad = true) {
+    const showVersions = wiki && ui.status?.account?.loggedIn && ui.status.account.identity === state.identity && !state.revoked && !activeTeam();
+    const versions = showVersions ? `<div class="preference-version" role="group" aria-label="偏好版本"><button type="button" class="button ${modern ? 'secondary' : 'primary'}" data-pref-version="default" aria-pressed="${!modern}">默认版</button><button type="button" class="button ${modern ? 'primary' : 'secondary'}" data-pref-version="wiki" aria-pressed="${modern}">新版</button></div>` : '';
+    if (showVersions && modern) {
+      if (!app.querySelector('#preference-wiki')) {
+        app.innerHTML = `${navigation()}<div class="main-shell"><main class="preference-page"><header><h1>我的偏好</h1>${versions}</header><div id="preference-wiki"></div></main></div>`;
+        wiki.mount(app.querySelector('#preference-wiki'));
+      }
+      return;
+    }
     const focused=document.activeElement;
     const focusedSetting=focused?.dataset?.prefSetting;
     const focusedInterval=focused?.id === 'pref-interval';
@@ -173,7 +185,7 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
     const active = document.activeElement?.id === 'preference-search';
     const caret = active ? document.activeElement.selectionStart : null;
     const opened = new Set([...(app.querySelectorAll?.('details') || [])].filter(detail=>detail.open && !detail.dataset.autoEmpty).map(detail=>detail.querySelector('summary')?.textContent));
-    app.innerHTML = `${navigation()}<div class="main-shell"><main class="preference-page"><header><div class="eyebrow">个人记录</div><h1>我的偏好</h1></header>${content()}</main></div>`;
+    app.innerHTML = `${navigation()}<div class="main-shell"><main class="preference-page"><header><div class="eyebrow">个人记录</div><h1>我的偏好</h1>${versions}</header>${content()}</main></div>`;
     if (activeTeam()) {
       const page=app.querySelector('.preference-page');
       page.querySelector('h1').textContent = `${teamKey} 创作向量`;
@@ -197,7 +209,7 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
     if (chart) page.querySelector('header').after(chart);
     const settingsSection = app.querySelector('.preference-learning');
     if (settingsSection) (chart || page.querySelector('header')).after(settingsSection);
-    if (ui.status?.account?.loggedIn && !state.revoked && state.data.profile?.profile?.highlights?.length) {
+    if (ui.status?.account?.loggedIn && ui.status.account.identity === state.identity && !state.revoked && state.data.profile?.profile?.highlights?.length) {
       const overview = document.createElement('div');
       overview.innerHTML = understanding(state.data.profile);
       (settingsSection || chart || page.querySelector('header')).after(overview);
@@ -253,6 +265,13 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
     if (shouldLoad) { syncAccount(); load(); }
   }
   function click(event) {
+    const version = event.target.closest('[data-pref-version]');
+    if (version) {
+      modern = version.dataset.prefVersion === 'wiki';
+      update();
+      app.querySelector(`[data-pref-version="${version.dataset.prefVersion}"]`)?.focus();
+      return true;
+    }
     const space = event.target.closest('[data-pref-space]');
     if(space){teamKey=space.dataset.prefSpace;graph?.reset();state.selected='';update();return true;}
     if (event.target.closest('[data-pref-interval-reset]')) { saveSettings({observerInterval:null}); return true; }

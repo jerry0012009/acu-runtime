@@ -20,6 +20,9 @@ func (host *server) accountPreferences(w http.ResponseWriter, r *http.Request) {
 	paths := map[string]string{"profile": "acu-preference-profile", "library": "acu-preference-library", "activity": "acu-preference-activity", "settings": "acu-advisor/settings", "controls": "acu-preference-controls"}
 	paths["work-review"] = "acu-work-review"
 	paths["teams"] = "acu-team-preferences"
+	if r.Method == http.MethodGet {
+		paths["wiki"] = "acu-preference-wiki"
+	}
 	var input []byte
 	if r.Method == http.MethodPost {
 		parts := strings.Split(name, "/")
@@ -96,6 +99,13 @@ func (host *server) accountPreferences(w http.ResponseWriter, r *http.Request) {
 		host.json(w, 502, map[string]string{"error": "无法读取偏好。"})
 		return
 	}
+	if name == "wiki" {
+		if len(r.URL.RawQuery) > 4000 {
+			host.json(w, 400, map[string]string{"error": "查询参数过长。"})
+			return
+		}
+		req.URL.RawQuery = r.URL.RawQuery
+	}
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Accept", "application/json")
 	if r.Method == http.MethodPut || r.Method == http.MethodPost {
@@ -151,7 +161,7 @@ func (host *server) accountPreferences(w http.ResponseWriter, r *http.Request) {
 		host.json(w, 502, map[string]string{"error": "偏好数据格式暂不可用。"})
 		return
 	}
-	if name == "library" || name == "activity" || name == "work-review" {
+	if name == "library" || name == "activity" || name == "work-review" || name == "wiki" {
 		var version struct {
 			Version int `json:"version"`
 		}

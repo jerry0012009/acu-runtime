@@ -39,7 +39,14 @@ const server = http.createServer(async (req,res) => {
  }
  if(url.pathname === '/runtime/status') return json({ready:true,desktop:false,agents:[],connection:{choices:[]},account});
  if(url.pathname.startsWith('/runtime/preferences/')) {
-  reads++; const name = url.pathname.split('/').pop(); const data = structuredClone(fixtures[name]);
+  reads++; const name = url.pathname.split('/').pop();
+  if (name === 'wiki') {
+   const kind = url.searchParams.get('kind');
+   const items = kind === 'semantic' ? [{id:'1',title:'可复现构建',text:'保留依赖版本。',tags:[],related:[{kind:'episodic',id:'2'}]}] :
+     kind === 'episodic' ? [{id:'2',title:'构建恢复',observation:'构建退出',reward:'构建通过',tags:[],related:[]}] : [];
+   return json({version:1,available:true,project:'tooling',projects:['tooling'],counts:{semantic:1,procedural:0,episodic:1},items,total:items.length,limit:10});
+  }
+  const data = structuredClone(fixtures[name]);
   if(delay) await new Promise(resolve=>setTimeout(resolve,1800));
   if(mode === 'renewing') {res.statusCode=503; return json({error:'正在续期官网登录，请稍后重试。'});}
   if(mode === 'unsupported') {res.statusCode=404; return json({error:'unsupported'});}
@@ -77,6 +84,18 @@ const server = http.createServer(async (req,res) => {
    assert(await page.getByText('部分更新加载失败，请刷新。',{exact:true}).count());
    assert.equal(await page.getByText('摘要更新',{exact:true}).isVisible(),false);
    await page.screenshot({path:path.join(output,`preferences-first-${theme}-${width}.png`),fullPage:true});
+   await page.getByRole('button',{name:'新版',exact:true}).click();
+   const wiki = page.locator('#preference-wiki');
+   await wiki.getByRole('heading',{name:'可复现构建'}).waitFor();
+   assert.equal(await wiki.getByRole('navigation',{name:'偏好栏目'}).getByRole('button').count(),3);
+   assert.equal(await page.locator('body').evaluate(el=>el.scrollWidth<=innerWidth),true,`Wiki overflow ${width} ${theme}`);
+   await wiki.getByRole('button',{name:'案例与过程 #2',exact:true}).click();
+   await wiki.getByText('构建通过',{exact:true}).waitFor();
+   await wiki.getByRole('button',{name:/方法与流程/}).click();
+   await wiki.getByText('该项目暂无方法或流程。',{exact:true}).waitFor();
+   await page.screenshot({path:path.join(output,`preferences-wiki-${theme}-${width}.png`),fullPage:true});
+   await page.getByRole('button',{name:'默认版',exact:true}).click();
+   await page.getByText(firstHighlight,{exact:true}).waitFor();
    assert.equal(await page.locator('.starfish-panel').evaluate(node => node.closest('details') === null && node.previousElementSibling.tagName === 'HEADER' && node.getBoundingClientRect().top < innerHeight / 2),true,'graph must be first and never collapsed');
    assert.equal(await page.locator('.starfish-svg').isVisible(),true);
    assert.equal(await page.locator('.preference-learning').evaluate(node => node.closest('details') === null && node.previousElementSibling.classList.contains('starfish-panel')),true,'settings directly below graph and expanded');
