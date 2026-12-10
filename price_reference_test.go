@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestPublishedOfficialReferenceTakesPrecedenceOverSettlementBasis(t *testing.T) {
+	input := json.RawMessage(`[{"model_name":"fixture","reference":{"source_type":"settlement","input_cny_per_million":1},"official_reference":{"source_type":"official","original_currency":"CNY","input_cny_per_million":2}}]`)
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(attachPriceReferences(input), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if string(rows[0]["comparison_reference"]) != string(rows[0]["official_reference"]) {
+		t.Fatal("official comparison missing")
+	}
+}
+
 func TestPublicReferenceSeparatesCreditCostFromUSDComparison(t *testing.T) {
 	input := json.RawMessage(`[{"model_name":"gpt-6-astra-fast","payable":{"input_cny_per_million":2,"output_cny_per_million":10,"model_multiplier":"0.1","retail_model_multiplier":"0.45","price_version":"retail-fixture"},"reference":{"source_type":"official","input_cny_per_million":134.8,"output_cny_per_million":674,"original_currency":"USD","fx_cny_per_usd":6.74}}]`)
 	var rows []map[string]json.RawMessage

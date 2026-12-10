@@ -13,12 +13,16 @@ func attachPriceReferences(models json.RawMessage) json.RawMessage {
 	}
 	for _, row := range rows {
 		delete(row, "comparison_reference")
+		referenceJSON := row["official_reference"]
+		if len(referenceJSON) == 0 {
+			referenceJSON = row["reference"]
+		}
 		var reference struct {
 			Currency string  `json:"original_currency"`
 			Source   string  `json:"source_type"`
 			FX       float64 `json:"fx_cny_per_usd"`
 		}
-		if json.Unmarshal(row["reference"], &reference) != nil {
+		if json.Unmarshal(referenceJSON, &reference) != nil {
 			continue
 		}
 		if reference.Source == "settlement" {
@@ -28,7 +32,7 @@ func attachPriceReferences(models json.RawMessage) json.RawMessage {
 			continue
 		}
 		if reference.Source == "official" || reference.Source == "openrouter" || reference.Currency == "USD" {
-			row["comparison_reference"] = row["reference"]
+			row["comparison_reference"] = referenceJSON
 		}
 	}
 	encoded, err := json.Marshal(rows)

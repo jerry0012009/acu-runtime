@@ -103,7 +103,7 @@ test('model categories recognize open weights, providers and media endpoints', (
     model_name: 'deepseek-v4-flash',
     supported_endpoint_types: ['openai']
   }), {
-    open_source: true, overseas: false, image: false, video: false,
+    open_source: true, overseas: false, image: false, video: false, embedding: false,
     openai: false, claude: false, gemini: false, grok: false
   });
   assert.equal(globalThis.acuPriceModelCategories({ model_name: 'gpt-image-2', supported_endpoint_types: ['image-generation'] }).image, true);
@@ -128,4 +128,10 @@ test('price filters combine dimensions and allow multiple selections within one 
   assert.deepEqual(filter(models, ['grok', 'video']).map(model => model.model_name), ['grok-imagine-video']);
   assert.deepEqual(filter(models, ['open_source', 'image']).map(model => model.model_name), []);
   assert.deepEqual(filter(models, []).map(model => model.model_name), models.map(model => model.model_name));
+});
+
+test('embedding prices remain visible with text and media filters', () => {
+  const embedding = { model_name: 'text-embedding-3-small', supported_endpoint_types: ['embeddings'], payable: { input_cny_per_million: 0.0674 }, comparison_reference: { source_type: 'official', input_cny_per_million: 0.1348 } };
+  assert.deepEqual(globalThis.acuFilterPriceModels([embedding], ['claude', 'image']), [embedding]);
+  assert.equal(globalThis.acuPriceComparison(embedding).standard, 0.5);
 });

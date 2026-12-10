@@ -333,7 +333,7 @@ async function main() {
     assert.equal(await opus.count(), 1);
     assert.equal(await opus.locator('strong').innerText(), 'Claude Opus 5.5');
     assert.equal(await opus.locator('[data-price="output"]').innerText(), '¥9.436');
-    assert.equal(await opus.locator('.billing-price-multiplier').innerText(), '0.070×');
+    assert.equal(await opus.locator('.billing-price-multiplier > span').innerText(), '0.070×');
     assert.equal(await opus.getByText(/固定结算倍率/).count(), 0);
     await opus.getByText('官方价对照', { exact: true }).click();
     assert.equal(await opus.getByRole('link', { name: '查看官方定价' }).getAttribute('href'), 'https://platform.claude.com/docs/en/about-claude/pricing');
@@ -357,13 +357,14 @@ async function main() {
     await page.getByRole('button', { name: '刷新价格', exact: true }).click();
     await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
     await page.getByRole('searchbox').fill('deepseek');
-    for (const { id, fixed, input, output } of deepSeekPrices) {
+    for (const { id, fixed, ratio, input, output } of deepSeekPrices) {
       const row = page.getByRole('row').filter({ has: page.getByText(id, { exact: true }) });
-      assert(await row.getByText('价格版本 retail-fixture', { exact: true }).isVisible());
-      assert.equal(await row.locator('.billing-price-multiplier').innerText(), `${Number(fixed).toFixed(3)}×`);
+      assert.equal(await row.locator('.billing-price-multiplier > span').innerText(), `${Number(ratio).toFixed(3)}×`);
+      assert(await row.getByText('相对厂商官价', { exact: true }).isVisible());
+      assert(await row.getByText(`价格版本 retail-fixture · 结算倍率 ${Number(fixed).toFixed(3)}×`, { exact: true }).isVisible());
       assert.equal(await row.locator('[data-price="input"] .billing-price-value').innerText(), `¥${input}`);
       assert.equal(await row.locator('[data-price="output"] .billing-price-value').innerText(), `¥${output}`);
-      assert.equal(await row.locator('.billing-price-reference').count(), 0);
+      assert.equal(await row.locator('.billing-price-reference').count(), 1);
     }
     await page.getByRole('searchbox').fill('');
     for (const [name, input, output] of [['argon', 1.1, 5.5], ['carbon', 7.414, 37.07], ['hydrogen', 5.5605, 27.8025], ['neon', 1.65, 8.25]]) {
@@ -381,6 +382,15 @@ async function main() {
       assert.equal(await row.locator('[data-price="output"] .billing-price-value').innerText(), `¥${output}`);
     }
     await page.getByRole('searchbox').fill('');
+    prices.push({ model_name: 'text-embedding-3-small', supported_endpoint_types: ['embeddings'], payable: { input_cny_per_million: 0.0674 }, comparison_reference: { source_type: 'official', input_cny_per_million: 0.1348 } });
+    await page.getByRole('button', { name: '刷新价格', exact: true }).click();
+    await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
+    await page.locator('[data-price-filter="claude"]').click();
+    const embed = page.getByRole('row').filter({ hasText: 'text-embedding-3-small' });
+    assert.equal(await embed.locator('[data-price="input"]').innerText(), '¥0.0674');
+    assert.equal(await embed.locator('[data-price="output"]').innerText(), '—');
+    assert.equal(await embed.locator('.billing-price-multiplier > span').innerText(), '0.500×');
+    await page.locator('[data-clear-price-filters]').click();
     if (process.env.ACU_PUBLIC_PRICE_FIXTURE) {
       const snapshot = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../model_benchmarks.json'), 'utf8'));
       const fixture = JSON.parse(fs.readFileSync(process.env.ACU_PUBLIC_PRICE_FIXTURE, 'utf8'));

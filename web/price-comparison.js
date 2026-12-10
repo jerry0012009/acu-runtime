@@ -21,6 +21,7 @@ globalThis.acuPriceModelCategories = model => {
   const image = unit === 'image' || unit === 'million_image_tokens' || endpoints.some(endpoint => /image-generation/i.test(endpoint)) || /(^|[-/])(gpt-image|dall-e|imagen|imagine-image|[^/]*-image(?:-|$))/i.test(name);
   const video = unit === 'second' || endpoints.some(endpoint => /video/i.test(endpoint)) || /(^|[-/])(sora|veo|kling|seedance|hailuo|runway|wanx?|luma|imagine-video)([-/]|$)/i.test(name);
   return {
+    embedding: endpoints.includes('embeddings'),
     open_source: openSource,
     overseas: !domestic && !name.startsWith('acu-'),
     image,
@@ -41,6 +42,7 @@ globalThis.acuFilterPriceModels = (models, selected) => {
   ];
   return models.filter(model => {
     const values = categories(model);
+    if (values.embedding) return true;
     return groups.every(group => {
       const active = group.filter(key => filters.has(key));
       return active.length === 0 || active.some(key => values[key]);
@@ -75,7 +77,7 @@ globalThis.acuPriceComparison = model => {
   const input = ratio(payable?.input_cny_per_million, reference?.input_cny_per_million);
   const output = ratio(payable?.output_cny_per_million, reference?.output_cny_per_million);
   const uniform = (left, right) => left !== undefined && right !== undefined && Math.abs(left - right) <= Math.max(1, left, right) * 1e-10 ? left : undefined;
-  const standard = uniform(input, output);
+  const standard = globalThis.acuPriceModelCategories(model).embedding ? input : uniform(input, output);
   const tiers = payable?.context_tiers;
   const refTiers = reference?.context_tiers;
   let longThreshold, longInput, longOutput;
