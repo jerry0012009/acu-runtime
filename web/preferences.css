@@ -70,7 +70,7 @@
 .preference-spaces { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .preference-spaces [aria-selected="true"] { border-color: var(--acu-accent); }
 
-.preference-version { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 16px; }
+.preference-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
 .preference-wiki-grid { display:grid; grid-template-columns:minmax(155px, 1fr) minmax(0, 2.4fr); gap:16px; margin-top:16px; }
 .preference-wiki-grid aside { min-width:0; }
 .preference-wiki-grid nav { display:grid; gap:6px; margin-bottom:16px; }
