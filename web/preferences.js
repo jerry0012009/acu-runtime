@@ -168,15 +168,16 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
   }
   function render(shouldLoad = true) {
     const showVersions = wiki && ui.status?.account?.loggedIn && ui.status.account.identity === state.identity && !state.revoked && !activeTeam();
-    const versions = showVersions ? `<div class="preference-version" role="group" aria-label="偏好版本"><button type="button" class="button ${modern ? 'secondary' : 'primary'}" data-pref-version="default" aria-pressed="${!modern}">默认版</button><button type="button" class="button ${modern ? 'primary' : 'secondary'}" data-pref-version="wiki" aria-pressed="${modern}">新版</button></div>` : '';
+    const header = `<header class="preference-heading"><div>${showVersions && modern ? '' : '<div class="eyebrow">个人记录</div>'}<h1>我的偏好</h1></div>${showVersions ? `<button type="button" class="button secondary" data-pref-version>${modern ? '切换原版' : '切换新版'}</button>` : ''}</header>`;
     if (showVersions && modern) {
       if (!app.querySelector('#preference-wiki')) {
-        app.innerHTML = `${navigation()}<div class="main-shell"><main class="preference-page"><header><h1>我的偏好</h1>${versions}</header><div id="preference-wiki"></div></main></div>`;
+        app.innerHTML = `${navigation()}<div class="main-shell"><main class="preference-page">${header}<div id="preference-wiki"></div></main></div>`;
         wiki.mount(app.querySelector('#preference-wiki'));
       }
       return;
     }
     const focused=document.activeElement;
+    const focusedVersion=focused?.hasAttribute('data-pref-version');
     const focusedSetting=focused?.dataset?.prefSetting;
     const focusedInterval=focused?.id === 'pref-interval';
     const focusedRecord=focused?.closest?.('[data-pref-edit]')?.dataset.prefEdit;
@@ -185,7 +186,7 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
     const active = document.activeElement?.id === 'preference-search';
     const caret = active ? document.activeElement.selectionStart : null;
     const opened = new Set([...(app.querySelectorAll?.('details') || [])].filter(detail=>detail.open && !detail.dataset.autoEmpty).map(detail=>detail.querySelector('summary')?.textContent));
-    app.innerHTML = `${navigation()}<div class="main-shell"><main class="preference-page"><header><div class="eyebrow">个人记录</div><h1>我的偏好</h1>${versions}</header>${content()}</main></div>`;
+    app.innerHTML = `${navigation()}<div class="main-shell"><main class="preference-page">${header}${content()}</main></div>`;
     if (activeTeam()) {
       const page=app.querySelector('.preference-page');
       page.querySelector('h1').textContent = `${teamKey} 创作向量`;
@@ -260,16 +261,16 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
     if(focusedRecord&&focusedName){const input=app.querySelector(`[data-pref-edit="${CSS.escape(focusedRecord)}"] [name="${CSS.escape(focusedName)}"]`);input?.focus();if(selection)input?.setSelectionRange?.(...selection);}
     if (focusedSetting) app.querySelector(`[data-pref-setting="${CSS.escape(focusedSetting)}"]`)?.focus();
     if (focusedInterval) app.querySelector('#pref-interval')?.focus();
+    if (focusedVersion) app.querySelector('[data-pref-version]')?.focus();
     graph?.bind(app);
     if (teams().length) { const tabs=document.createElement('div');tabs.innerHTML=spaceTabs();app.querySelector('.preference-page > header').after(tabs); }
     if (shouldLoad) { syncAccount(); load(); }
   }
   function click(event) {
-    const version = event.target.closest('[data-pref-version]');
-    if (version) {
-      modern = version.dataset.prefVersion === 'wiki';
+    if (event.target.closest('[data-pref-version]')) {
+      modern = !modern;
       update();
-      app.querySelector(`[data-pref-version="${version.dataset.prefVersion}"]`)?.focus();
+      app.querySelector('[data-pref-version]')?.focus();
       return true;
     }
     const space = event.target.closest('[data-pref-space]');
