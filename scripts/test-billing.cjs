@@ -6,22 +6,6 @@ const workspace = process.env.ACU_TEST_WORKSPACE || path.resolve(__dirname, '../
 const { chromium } = process.env.PLAYWRIGHT_MODULE ? require(process.env.PLAYWRIGHT_MODULE) : createRequire(path.join(workspace, '.build/package.json'))('playwright');
 fs.mkdirSync(path.join(workspace, '.build'), { recursive: true });
 const web = path.resolve(__dirname, '../web');
-const snapshot = require('../model_benchmarks.json');
-
-function addSnapshotBenchmark(model) {
-  const slug = model.model_name.replaceAll('.', '-');
-  const variants = snapshot.models[slug];
-  if (!variants?.length || model.capability_benchmark) return;
-  const source = snapshot.modelSources?.[slug];
-  model.capability_benchmark = {
-    benchmark: source?.benchmark || snapshot.benchmark,
-    score: variants[0].score,
-    variants,
-    observed_at: source?.observedAt || snapshot.observedAt,
-    source_url: `https://artificialanalysis.ai/models/${slug}`,
-  };
-}
-
 async function main() {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
@@ -405,8 +389,21 @@ async function main() {
       model_name: 'gpt-6.3-astra',
       payable: { output_cny_per_million: 10 },
       comparison_reference: { source_type: 'official', input_cny_per_million: 53.92, output_cny_per_million: 269.6 },
+      capability_benchmark: {
+        benchmark: 'Artificial Analysis Intelligence Index v5.0.2',
+        score: 64.0301395661311,
+        observed_at: '2026-12-13',
+        source_url: 'https://artificialanalysis.ai/models/gpt-6-3-astra',
+        variants: [
+          { name: 'GPT-6.3 Astra (Max)', score: 64.0301395661311 },
+          { name: 'GPT-6.3 Astra (Persistent)', score: 62.9643205480681 },
+          { name: 'GPT-6.3 Astra (Xhigh)', score: 62.1655488842943 },
+          { name: 'GPT-6.3 Astra (High)', score: 61.0519718589323 },
+          { name: 'GPT-6.3 Astra (Medium)', score: 57.2415063948594 },
+          { name: 'GPT-6.3 Astra (Low)', score: 43.2449427404596 },
+        ],
+      },
     };
-    addSnapshotBenchmark(astra);
     const astraRow = page.getByRole('row').filter({ has: page.getByText(astra.model_name, { exact: true }) });
     const astraOutput = astraRow.locator('[data-price="output"] .billing-price-value');
     const refreshPrices = async () => {
@@ -474,7 +471,6 @@ async function main() {
     if (process.env.ACU_PUBLIC_PRICE_FIXTURE) {
       const fixture = JSON.parse(fs.readFileSync(process.env.ACU_PUBLIC_PRICE_FIXTURE, 'utf8'));
       const publicPrices = fixture.models || fixture.data;
-      publicPrices.forEach(addSnapshotBenchmark);
       prices.splice(0, prices.length, ...publicPrices);
       await page.getByRole('button', { name: '刷新价格', exact: true }).click();
       await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
