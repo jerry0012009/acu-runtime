@@ -1,3 +1,7 @@
+# ACU Runtime 0.1.178
+
+Runtime 价格页现在直接消费 Router 公共 pricing 的 `capability_benchmark` 字段。随包不再维护第二份 AA 评分表，GPT-6.3 Astra 的 v5.0.2 六档评分、来源和观测日期由当前 Router 生产价目表提供。
+
 # ACU Runtime 0.1.177
 
 模型价格页补充 GPT-6.3 Astra 的 Artificial Analysis v5.0.2 能力评分和各推理配置成绩，官方价对照同步显示该能力参考。能力排序按评测版本分组，组内按最高公开配置分数排序。
