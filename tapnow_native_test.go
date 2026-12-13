@@ -134,6 +134,49 @@ func TestTapnowNativeResumeLostConfigurationReplyWithSameGrant(t *testing.T) {
 	}
 }
 
+func TestTapnowRecommendedModelConfigurationUsesSelectedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, responses, chat, base, protocol string
+	}{
+		{"responses", "https://acu.best/v1", "https://api.acu.best/v1", "https://acu.best/v1", "responses"},
+		{"chat fallback", "", "https://api.acucompute.com/v1", "https://api.acucompute.com/v1", "chat_completions"},
+		{"messages only", "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/providers":
+					_, _ = w.Write([]byte(`{"providers":[{"id":"selected-key","responses":"` + tc.responses + `","chat":"` + tc.chat + `","anthropic":"https://acu.best","key":{"set":true},"models":[{"id":"gemini-4-neon","on":true},{"id":"gpt-6.3-astra","on":true}]}]}`))
+				case "/api/provider/key":
+					var input map[string]string
+					if tc.base == "" || json.NewDecoder(r.Body).Decode(&input) != nil || input["id"] != "selected-key" {
+						t.Error("unexpected credential read")
+					}
+					_, _ = w.Write([]byte(`{"key":"fixture-only"}`))
+				default:
+					t.Errorf("unexpected fixture request %s", r.URL.Path)
+				}
+			}))
+			view := host.connection(context.Background())
+			if len(view.Choices) != 1 || view.Choices[0].TapnowUnavailable != (tc.base == "") {
+				t.Fatal("wrong Companion compatibility for selected source")
+			}
+			for _, model := range []string{"gemini-4-neon", "gpt-6.3-astra"} {
+				config, err := host.tapnowCredentialFromCatalog(context.Background(), "selected-key", model, false)
+				if tc.base == "" {
+					if err == nil || config != nil {
+						t.Fatal("unsupported protocol accepted")
+					}
+					continue
+				}
+				if err != nil || config.Settings.Model != model || config.Settings.Base != tc.base || config.Settings.Protocol != tc.protocol || config.APIKey != "fixture-only" {
+					t.Fatalf("wrong Companion handoff for %s: %v", model, err)
+				}
+			}
+		})
+	}
+}
+
 func TestTapnowNativeBoundaryAndBackupHasNoKey(t *testing.T) {
 	host := nativeFixtureHost(t)
 	w := tapnowRequest(host, "POST", "/runtime/tapnow/connect", `{"edition":"backup"}`, host.token)

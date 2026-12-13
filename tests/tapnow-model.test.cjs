@@ -35,3 +35,12 @@ test('missing Sol asks for a model instead of silently selecting acu-auto',()=>{
   f.listeners.change({target:{id:'tapnow-model',value:'acu-auto'}});
   assert(f.component.html().includes('value="acu-auto" selected'));
 });
+
+test('a source without an eligible endpoint leaves Companion setup unavailable',()=>{
+  const f=fixture(['gemini-4-neon', 'gpt-6.3-astra']);
+  f.setChoice({id:'messages-only', models:['gemini-4-neon', 'gpt-6.3-astra'], tapnowUnavailable:true});
+  const html = f.component.html();
+  assert(!html.includes('id="tapnow-model"'));
+  assert.match(html, /data-tapnow="configure" data-edition="companion" disabled/);
+  assert.match(html, /data-tapnow="configure" data-edition="backup" >/);
+});

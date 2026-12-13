@@ -533,6 +533,15 @@ func (host *server) tapnowCredential(ctx context.Context, provider, model string
 	return host.tapnowCredentialFromCatalog(ctx, provider, model, true)
 }
 
+func tapnowEndpoint(p localProvider) (base, protocol string) {
+	for _, endpoint := range []struct{ url, protocol string }{{p.Responses, "responses"}, {p.Chat, "chat_completions"}} {
+		if base, err := tapnowAPIBase(endpoint.url); err == nil {
+			return base, endpoint.protocol
+		}
+	}
+	return "", ""
+}
+
 func (host *server) tapnowCredentialFromCatalog(ctx context.Context, provider, model string, refresh bool) (*tapnowCredentialConfig, error) {
 	if provider == "" || model == "" {
 		return nil, errors.New("请选择 ACU Key 和模型")
@@ -548,7 +557,7 @@ func (host *server) tapnowCredentialFromCatalog(ctx context.Context, provider, m
 	if host.kernel.exchange(ctx, "GET", "/api/providers", nil, &data) != nil {
 		return nil, errors.New("无法读取 ACU 来源")
 	}
-	base, protocol := "", "responses"
+	base, protocol := "", ""
 	selected, availableModel := false, false
 	for _, p := range data.Providers {
 		if p.ID != provider || p.Off || !p.Key.Set {
@@ -565,13 +574,7 @@ func (host *server) tapnowCredentialFromCatalog(ctx context.Context, provider, m
 			continue
 		}
 		availableModel = true
-		for _, endpoint := range []struct{ url, protocol string }{{p.Responses, "responses"}, {p.Chat, "chat_completions"}} {
-			if b, err := tapnowAPIBase(endpoint.url); err == nil {
-				base = b
-				protocol = endpoint.protocol
-				break
-			}
-		}
+		base, protocol = tapnowEndpoint(p)
 	}
 	if base == "" {
 		if !selected {

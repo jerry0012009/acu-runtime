@@ -28,22 +28,34 @@ def free_port():
 
 kernel, runtime = [str(Path(p).resolve()) for p in sys.argv[1:3]]
 native_reference = sys.argv[3:] == ["--native-reference"]
+previous_kernel = os.environ.get("ACU_TEST_PREVIOUS_KERNEL") if not native_reference else None
 if not native_reference:
     reference = subprocess.check_output(
         [sys.executable, __file__, kernel, runtime, "--native-reference"], text=True, timeout=300)
     expected_picks = json.loads(reference.strip().splitlines()[-1])
 flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
 listed_images = ["gpt-image-2.5-sunburst-2026-09-08"]
+listed_agents = []
+added_recommendations = ("gemini-4-neon", "gpt-6.3-astra")
 video_submissions = queue.Queue()
+chat_submissions = queue.Queue()
 class ModelList(BaseHTTPRequestHandler):
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        assert self.path == '/v1/videos',self.path
-        video_submissions.put(body)
-        payload=json.dumps({'id':'fixture-'+body['model'],'status':'queued','model':body['model']}).encode()
+        if self.path == "/v1/chat/completions":
+            chat_submissions.put((body["model"], self.headers.get("Authorization")))
+            data = {"id": "chatcmpl-fixture", "object": "chat.completion", "created": 1, "model": body["model"],
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "Fixture reply"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
+        else:
+            assert self.path == "/v1/videos", self.path
+            video_submissions.put(body)
+            data = {"id": "fixture-" + body["model"], "status": "queued", "model": body["model"]}
+        payload = json.dumps(data).encode()
         self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(payload)
     def do_GET(self):
         models=[{"id": "acu-auto"}, {"id": "gpt-6.1-sol", "input_modalities": ["text", "image"]}, {"id":"grok-imagine-video","kind":"video"}, {"id":"grok-imagine-video-1.5","kind":"video"}, *[{"id":model,"kind":"image"} for model in listed_images]]
+        models.extend({"id": model} for model in listed_agents)
         if self.path=='/fixture/models': models=[{'id':'clip-a','kind':'video'},{'id':'clip-b','kind':'video'}]
         payload = json.dumps({"data":models}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(payload)
@@ -128,18 +140,98 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                 for p in root.rglob("*") if p.is_file() and p.name in
                 ("config.toml", "config.yaml", "mcp.json", ".claude.json")}
 
+    def verify_agent_recommendations(picks, token):
+        listed_agents.extend(added_recommendations)
+        refreshed = request(origin + "/api/provider/models", {"id": "acu-runtime"})["provider"]
+        discovered = {m["id"]: m.get("on", False) for m in refreshed["models"]}
+        assert all(model in discovered and not discovered[model] for model in added_recommendations)
+        # Providers with a saved list keep their picks on refresh. Enabling
+        # the new IDs is the user's existing native provider operation.
+        subprocess.run([kernel, "provider", "models", "acu-runtime", *("+" + m for m in added_recommendations)],
+                       env=env, check=True, timeout=20, capture_output=True, **flags)
+        prepared = request(rt + "/runtime/models/prepare", {"provider": "acu-runtime", "agents": list(picks)}, token)
+        assert set(added_recommendations) <= set(prepared["enabled"]), prepared
+        for agent, original in picks.items():
+            result = request(rt + "/runtime/agents/configure",
+                             {"agent": agent, "provider": "acu-runtime", "model": "", "preserve": True}, token)
+            actual = next(a for a in result["agents"] if a["id"] == agent)
+            assert next((f["value"] for f in actual["fields"] if f["key"] == "model"), None) == original
+            catalog = request(rt + "/runtime/models/recommendations/sync",
+                              {"agent": agent, "provider": "acu-runtime",
+                               "recommended": ["acu-auto", "gpt-6.1-sol", *added_recommendations]}, token)
+            visible = {m["id"] for m in catalog["models"] if not any(m.get(k) for k in ("hidden", "kept", "off"))}
+            assert {"acu-runtime/" + model for model in added_recommendations} <= visible, agent
+        workbuddy = json.loads((Path(env["WORKBUDDY_CONFIG_DIR"]) / "models.json").read_text(encoding="utf-8"))
+        if isinstance(workbuddy, dict):
+            workbuddy = workbuddy["models"]
+        for model in added_recommendations:
+            row = next(row for row in workbuddy if row["id"] == "acu-runtime/" + model)
+            assert row["url"] == "http://" + env["MAGPIE_ADDR"] + "/v1/chat/completions"
+            assert row["apiKey"] and row["apiKey"] != "not-a-real-key"
+        for agent, directory, file, route in (
+                ("codex", "CODEX_HOME", "config.toml", 'wire_api = "responses"'),
+                ("claude", "CLAUDE_CONFIG_DIR", "settings.json", "ANTHROPIC_BASE_URL"),
+                ("hermes", "HERMES_HOME", "config.yaml", "chat_completions")):
+            config = Path(env[directory]) / file
+            for model in (*added_recommendations, "acu-auto"):
+                result = request(rt + "/runtime/agents/configure",
+                                 {"agent": agent, "provider": "acu-runtime", "model": model}, token)
+                field = next(f for a in result["agents"] if a["id"] == agent for f in a["fields"] if f["key"] == "model")
+                assert any(o["value"] == field["value"] and o.get("ref") == "acu-runtime/" + model
+                           for o in field["options"]), (agent, model)
+                written = config.read_text(encoding="utf-8")
+                assert route in written and env["MAGPIE_ADDR"] in written and model in written, (agent, model)
+                assert "not-a-real-key" not in written
+
+    def verify_agent_wires():
+        vendor_base = "http://127.0.0.1:" + str(vendor.server_port) + "/v1"
+        request(origin + "/api/provider/save", {"id": "routing-fixture", "name": "Routing fixture",
+                "key": "fixture-wire-key", "new": True, "chat": vendor_base, "models": list(added_recommendations)})
+        routes = (
+            ("responses", {"input": "Fixture prompt"}),
+            ("messages", {"max_tokens": 64, "messages": [{"role": "user", "content": "Fixture prompt"}]}),
+            ("chat/completions", {"messages": [{"role": "user", "content": "Fixture prompt"}]}),
+        )
+        for model in added_recommendations:
+            for path, body in routes:
+                reply = request("http://" + env["MAGPIE_ADDR"] + "/v1/" + path,
+                                {**body, "model": "routing-fixture/" + model})
+                assert "Fixture reply" in json.dumps(reply), (model, path)
+                assert chat_submissions.get(timeout=5) == (model, "Bearer fixture-wire-key")
+
     processes = []
     with (root / "kernel.log").open("wb") as log:
+        def start_kernel(executable):
+            proc = subprocess.Popen([executable, "web", "--addr", origin.split("//")[1], "--no-open"],
+                                    env=env, stdout=log, stderr=log, **flags)
+            processes.append(proc)
+            wait(origin + "/?k=" + env["MAGPIE_WEB_KEY"])
+            return proc, json.loads(wait("http://" + env["MAGPIE_ADDR"] + "/"))["version"]
+
+        def stop_process(proc):
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=10)
+            processes.remove(proc)
+
+        def saved_picks():
+            state = request(origin + "/api/state")
+            return {a["id"]: next((f["value"] for f in a["fields"] if f["key"] == "model"), None)
+                    for a in state["agents"] if a["id"] in ids and a.get("wired")}
+
         try:
             # Exercise Runtime's native update-policy commands with the new CLI.
             for args in (("update", "auto", "off", "notify"), ("settings", "set", "autoRestart", "off")):
                 subprocess.run([kernel, *args], env=env, check=True, timeout=20, stdout=log, stderr=log, **flags)
-            processes.append(subprocess.Popen([kernel, "web", "--addr", origin.split("//")[1], "--no-open"],
-                env=env, stdout=log, stderr=log, **flags))
-            wait(origin + "/?k=" + env["MAGPIE_WEB_KEY"])
+            kernel_proc, actual_kernel = start_kernel(previous_kernel or kernel)
             expected_kernel = os.environ.get("ACU_TEST_KERNEL_VERSION") or re.search(r'const kernelVersion = "v([^"]+)"', (Path(__file__).resolve().parent.parent / "kernel_install.go").read_text(encoding="utf-8"))[1]
-            actual_kernel = json.loads(wait("http://" + env["MAGPIE_ADDR"] + "/"))["version"]
-            assert actual_kernel == expected_kernel, (actual_kernel, expected_kernel)
+            if previous_kernel:
+                assert actual_kernel == "0.1.5546", actual_kernel
+            else:
+                assert actual_kernel == expected_kernel, (actual_kernel, expected_kernel)
             models = ["acu-auto", "gpt-6.1-sol", "gpt-image-2.5-sunburst-2026-09-08", "grok-imagine-video", "grok-imagine-video-1.5"]
             request(origin + "/api/provider/save", {"id": "acu-runtime", "name": "ACU fixture",
                 "key": "not-a-real-key", "new": True, "chat": "https://acu.best/v1", "modelsURL":"http://127.0.0.1:"+str(vendor.server_port)+"/v1/models", "models": models})
@@ -179,6 +271,14 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                 print(json.dumps(picks))
                 sys.exit(0)
             assert picks == expected_picks, (picks, expected_picks)
+            if previous_kernel:
+                stop_process(kernel_proc)
+                kernel_proc, actual_kernel = start_kernel(kernel)
+                assert actual_kernel == expected_kernel
+                assert saved_picks() == picks
+                assert request(origin + "/api/provider/key", {"id": "acu-runtime"})["key"] == "not-a-real-key"
+                print("Previous kernel profile retained on upgrade", flush=True)
+            verify_agent_recommendations(picks, token)
             # Switch and disconnect through the same proxy used by the desktop.
             # No separate gateway can be started or stopped by either action.
             service_before = json.loads(wait("http://" + env["MAGPIE_ADDR"] + "/"))
@@ -294,21 +394,25 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                                  "acu-vision": ["analyze_image"], "acu-search": ["web_search", "web_fetch"],
                                  "acu-video-reader": ["video_watch", "video_info", "video_detail"]}[tool["name"]]:
                     assert expected in data, (tool["name"], data[:500])
+            verify_agent_wires()
+            if previous_kernel:
+                configured = saved_picks()
+                stop_process(kernel_proc)
+                _, rollback_version = start_kernel(previous_kernel)
+                assert rollback_version == "0.1.5546"
+                assert saved_picks() == configured
+                assert request(origin + "/api/provider/key", {"id": "acu-runtime"})["key"] == "not-a-real-key"
+                print("Candidate profile readable by previous kernel", flush=True)
             print(json.dumps({"runtime": status["version"], "kernel": actual_kernel, "fourAgentsConfigured": True,
                 "kernelPolicyCLI": True, "existingCatalogRefresh": True, "repeatNoDuplicates": True, "existingMCPPreserved": True, "legacyMigration": True,
                 "sharedModels": True, "modelOnlySavePreservesAgentFiles": True, "fourMCPToolLists": True,
-                "freshCodexUsesAPIWithoutChatGPTAccount": True}))
+                "freshCodexUsesAPIWithoutChatGPTAccount": True, "recommendedAgentModelsAndProtocols": True}))
         except Exception:
             time.sleep(0.5)
             log.flush()
             print((root / "kernel.log").read_text(errors="replace")[-8000:], file=sys.stderr)
             raise
         finally:
-            for proc in reversed(processes):
-                proc.terminate()
-                try:
-                    proc.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=10)
+            for proc in reversed(processes[:]):
+                stop_process(proc)
 vendor.shutdown()
