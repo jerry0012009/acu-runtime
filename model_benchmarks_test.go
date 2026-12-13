@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http/httptest"
@@ -9,6 +10,53 @@ import (
 	"testing"
 	"time"
 )
+
+func TestGpt63BenchmarkPreservesPublishedComparison(t *testing.T) {
+	const prices = `[{"model_name":"gpt-6.3-astra","pricing_version":"fixture-book","payable":{"output_cny_per_million":8.088},"official_reference":{"source_type":"official","output_cny_per_million":269.6}},{"model_name":"gpt-6.3-astra-fast"},{"model_name":"gpt-6.3-astra-preview"}]`
+	host := &server{}
+	host.prices.priceSnapshot = priceSnapshot{Models: json.RawMessage(prices), Updated: time.Now().Unix()}
+	out := httptest.NewRecorder()
+	host.modelPrices(out, httptest.NewRequest("GET", "/runtime/billing/prices?cached=1", nil))
+	var response struct {
+		Models []map[string]json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if out.Code != 200 || len(response.Models) != 3 {
+		t.Fatalf("unexpected Runtime response: %d %s", out.Code, out.Body)
+	}
+	row := response.Models[0]
+	var score modelBenchmark
+	if err := json.Unmarshal(row["capability_benchmark"], &score); err != nil {
+		t.Fatal(err)
+	}
+	if score.Benchmark != "Artificial Analysis Intelligence Index v5.0.2" ||
+		score.ObservedAt != "2026-12-13" || score.Score != 64.0301395661311 ||
+		score.Selection != "highest_published_configuration" ||
+		score.SourceURL != "https://artificialanalysis.ai/models/gpt-6-3-astra" ||
+		len(score.Variants) != 6 || score.Variants[0].Name != "GPT-6.3 Astra (Max)" ||
+		score.Variants[4] != (benchmarkVariant{Name: "GPT-6.3 Astra (Medium)", Score: 57.2415063948594}) {
+		t.Fatalf("incorrect Astra benchmark: %+v", score)
+	}
+	var before []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(prices), &before); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"payable", "official_reference", "pricing_version"} {
+		if !bytes.Equal(before[0][field], row[field]) {
+			t.Fatalf("published %s changed: %s", field, row[field])
+		}
+	}
+	if !bytes.Equal(row["comparison_reference"], row["official_reference"]) {
+		t.Fatalf("official comparison changed: %s", row["comparison_reference"])
+	}
+	for _, alias := range response.Models[1:] {
+		if alias["capability_benchmark"] != nil {
+			t.Fatalf("Astra score attached to alias: %s", alias["model_name"])
+		}
+	}
+}
 
 func TestLiveBenchmarkPriceCatalog(t *testing.T) {
 	path := os.Getenv("ACU_BENCHMARK_PRICE_FIXTURE")

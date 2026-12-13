@@ -30,6 +30,7 @@ var publicBenchmarks = func() map[string]modelBenchmark {
 		Selection    string                        `json:"selection"`
 		Models       map[string][]benchmarkVariant `json:"models"`
 		ModelSources map[string]struct {
+			Benchmark  string `json:"benchmark"`
 			ObservedAt string `json:"observedAt"`
 		} `json:"modelSources"`
 	}
@@ -41,11 +42,15 @@ var publicBenchmarks = func() map[string]modelBenchmark {
 		if len(variants) == 0 {
 			continue
 		}
-		observedAt := snapshot.ObservedAt
-		if source := snapshot.ModelSources[slug]; source.ObservedAt != "" {
+		benchmark, observedAt := snapshot.Benchmark, snapshot.ObservedAt
+		source := snapshot.ModelSources[slug]
+		if source.Benchmark != "" {
+			benchmark = source.Benchmark
+		}
+		if source.ObservedAt != "" {
 			observedAt = source.ObservedAt
 		}
-		result[slug] = modelBenchmark{Benchmark: snapshot.Benchmark, Score: variants[0].Score,
+		result[slug] = modelBenchmark{Benchmark: benchmark, Score: variants[0].Score,
 			SourceURL: "https://artificialanalysis.ai/models/" + slug, ObservedAt: observedAt,
 			Selection: snapshot.Selection, Variants: variants}
 	}

@@ -235,7 +235,11 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
         const left = capabilityScore(a), right = capabilityScore(b);
         if (left === null && right !== null) return 1;
         if (right === null && left !== null) return -1;
-        if (left !== null && right !== null && left !== right) return right - left;
+        if (left !== null && right !== null) {
+          const byBenchmark = b.capability_benchmark.benchmark.localeCompare(a.capability_benchmark.benchmark, 'en', { numeric: true });
+          if (byBenchmark) return byBenchmark;
+          if (left !== right) return right - left;
+        }
       } else if (state.sort !== 'name') {
         const left = outputPrice(a), right = outputPrice(b);
         if (left === null && right !== null) return 1;
@@ -270,7 +274,14 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       const officialURL = comparisonReference?.source_type === 'official' ? globalThis.acuPriceSourceURL(sourceName) : '';
       const sourceNote = officialURL && typeof sourceName === 'string' ? sourceName.split(';').slice(1).map(note => note.trim()).filter(note => note && !note.startsWith('https://')).join(' · ') : '';
       const longComparison = comparison.longInput !== undefined || comparison.longOutput !== undefined ? `<div><dt>&gt; ${comparison.longThreshold.toLocaleString('zh-CN')} tokens 倍率</dt><dd>${comparison.long !== undefined ? multiple(comparison.long) : `${multiple(comparison.longInput)} / ${multiple(comparison.longOutput)}`}</dd></div>` : '';
-      const comparisonDetails = comparisonReference ? `<details class="billing-price-reference"><summary>${comparisonReference.source_type === 'official' ? '官方价对照' : '参考价对照'}</summary><dl><div><dt>输入参考价</dt><dd>${money(comparisonReference.input_cny_per_million)}</dd></div><div><dt>输出参考价</dt><dd>${money(comparisonReference.output_cny_per_million)}</dd></div><div><dt>输入 / 输出倍率</dt><dd>${multiple(comparison.input)} / ${multiple(comparison.output)}</dd></div>${longComparison}</dl><p>人民币 / 百万 tokens${comparisonReference.original_currency === 'USD' ? ` · USD/CNY ${esc(comparisonReference.fx_cny_per_usd)}` : ''}<br>${esc(comparisonSource)} · ${esc(comparisonReference.observed_at || '')}${sourceNote ? `<br>${esc(sourceNote)}` : ''}${officialURL ? `<br><a href="${esc(officialURL)}" target="_blank" rel="noopener noreferrer">查看官方定价</a>` : ''}</p></details>` : '';
+      const benchmark = model.capability_benchmark;
+      const score = capabilityScore(model);
+      const scoreText = value => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 1 });
+      const source = benchmark?.source_url;
+      const sourceLink = typeof source === 'string' && /^https:\/\/artificialanalysis\.ai\/models\/[a-z0-9-]+$/.test(source) ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">查看来源</a>` : '';
+      const comparisonBenchmark = comparisonReference?.source_type === 'official' && score !== null
+        ? `<p>独立能力评分 · ${esc(scoreText(score))}（${esc(benchmark.benchmark)}） ${sourceLink}</p>` : '';
+      const comparisonDetails = comparisonReference ? `<details class="billing-price-reference"><summary>${comparisonReference.source_type === 'official' ? '官方价对照' : '参考价对照'}</summary><dl><div><dt>输入参考价</dt><dd>${money(comparisonReference.input_cny_per_million)}</dd></div><div><dt>输出参考价</dt><dd>${money(comparisonReference.output_cny_per_million)}</dd></div><div><dt>输入 / 输出倍率</dt><dd>${multiple(comparison.input)} / ${multiple(comparison.output)}</dd></div>${longComparison}</dl><p>人民币 / 百万 tokens${comparisonReference.original_currency === 'USD' ? ` · USD/CNY ${esc(comparisonReference.fx_cny_per_usd)}` : ''}<br>${esc(comparisonSource)} · ${esc(comparisonReference.observed_at || '')}${sourceNote ? `<br>${esc(sourceNote)}` : ''}${officialURL ? `<br><a href="${esc(officialURL)}" target="_blank" rel="noopener noreferrer">查看官方定价</a>` : ''}</p>${comparisonBenchmark}</details>` : '';
       const officialMedia = mediaComparison?.reference;
       const mediaSource = globalThis.acuPriceSourceURL(officialMedia?.source_url);
       const mediaBasis = officialMedia ? mediaBases[officialMedia.basis] : '';
@@ -280,11 +291,6 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
         : mediaComparison
         ? `<span title="${mediaBasis}">${officialMedia.estimated || officialMedia.family_reference ? '≈' : ''}${multiple(mediaComparison.multiplier)}</span><small>${officialMedia.family_reference ? '系列参考' : officialMedia.estimated ? '输出估算' : media.unit === 'second' ? '480p' : media.unit === 'million_image_tokens' ? '图片输出' : '每张'}</small>`
         : `<span title="人民币实付价 ÷ 同档位参考价">${multiplier !== undefined ? multiple(multiplier) : comparison.input !== undefined || comparison.output !== undefined ? `<small>输入 ${multiple(comparison.input)}<br>输出 ${multiple(comparison.output)}</small>` : '—'}</span>${official ? '<small>相对厂商官价</small>' : ''}`;
-      const benchmark = model.capability_benchmark;
-      const score = capabilityScore(model);
-      const scoreText = value => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 1 });
-      const source = benchmark?.source_url;
-      const sourceLink = typeof source === 'string' && /^https:\/\/artificialanalysis\.ai\/models\/[a-z0-9-]+$/.test(source) ? `<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">查看来源</a>` : '';
       const reference = score !== null ? `<details class="billing-benchmark"><summary>能力参考 · ${esc(scoreText(score))}</summary><p>${esc(benchmark.benchmark)}</p><ul>${(benchmark.variants || []).filter(item => typeof item.score === 'number' && Number.isFinite(item.score)).map(item => `<li><span>${esc(item.name)}</span><span>${esc(scoreText(item.score))}</span></li>`).join('')}</ul><p>排序取最高公开配置 · ${esc(benchmark.observed_at || '')} ${sourceLink}</p></details>` : state.sort === 'capability_desc' && !dynamic ? '<small>暂无同榜评分</small>' : '';
       const cells = [
         ['output', '输出价格', mediaUnit ? media.output_cny : outputPrice(model), 'outputPricePerMillion'],
@@ -317,7 +323,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
   function pricesPage() {
     const rows = priceRows();
     renderedPriceRows = rows;
-    return `<section class="billing-prices"><div class="billing-toolbar"><div><h2>模型价格</h2><p>人民币 · 文本按百万 tokens，媒体按行内单位</p></div><div class="billing-price-controls"><input type="search" id="billing-price-search" aria-label="搜索模型价格" placeholder="搜索模型名称" value="${esc(state.query)}"><label>排序 <select data-billing-sort><option value="name" ${state.sort === 'name' ? 'selected' : ''}>模型名称</option><option value="output_asc" ${state.sort === 'output_asc' ? 'selected' : ''}>输出价格从低到高</option><option value="output_desc" ${state.sort === 'output_desc' ? 'selected' : ''}>输出价格从高到低</option><option value="capability_desc" ${state.sort === 'capability_desc' ? 'selected' : ''}>模型能力从高到低</option></select></label>${button(state.pricesBusy ? '刷新中…' : '刷新价格', `data-billing-refresh="prices" ${state.pricesBusy ? 'disabled' : ''}`)}</div></div>
+    return `<section class="billing-prices"><div class="billing-toolbar"><div><h2>模型价格</h2><p>人民币 · 文本按百万 tokens，媒体按行内单位</p></div><div class="billing-price-controls"><input type="search" id="billing-price-search" aria-label="搜索模型价格" placeholder="搜索模型名称" value="${esc(state.query)}"><label>排序 <select data-billing-sort><option value="name" ${state.sort === 'name' ? 'selected' : ''}>模型名称</option><option value="output_asc" ${state.sort === 'output_asc' ? 'selected' : ''}>输出价格从低到高</option><option value="output_desc" ${state.sort === 'output_desc' ? 'selected' : ''}>输出价格从高到低</option><option value="capability_desc" ${state.sort === 'capability_desc' ? 'selected' : ''}>模型能力（按评测版本分组）</option></select></label>${button(state.pricesBusy ? '刷新中…' : '刷新价格', `data-billing-refresh="prices" ${state.pricesBusy ? 'disabled' : ''}`)}</div></div>
       <div class="billing-price-filterbar">${priceFilterGroups.map(group => `<div class="billing-price-filtergroup"><span>${group.label}</span><div role="group" aria-label="${group.label === '类型' ? '模型类型' : '模型系列'}">${group.filters.map(priceFilterButton).join('')}</div></div>`).join('')}<div class="billing-price-filter-summary"><span id="billing-price-count">${filteredPriceModels().length} 个模型</span><button type="button" class="text-button" data-clear-price-filters ${state.filters.size ? '' : 'hidden'}>清除筛选</button></div></div>
       <div id="billing-price-status">${priceStatus()}</div>
       <div class="billing-table-scroll"><table class="billing-price-table" aria-label="模型价格"><thead><tr><th scope="col">模型</th><th scope="col">倍率</th><th scope="col">输出价格</th><th scope="col">输入价格</th><th scope="col">缓存命中</th><th scope="col">缓存写入</th><th scope="col" class="billing-price-probes" title="全池探针 · 6 小时 / 格 · 代表性 Profile 完整响应 P50">48h 探针</th></tr></thead><tbody id="billing-price-rows">${rows}</tbody></table></div><p class="billing-note" id="billing-price-empty" ${rows || !state.prices ? 'hidden' : ''}>没有匹配的模型价格。</p><p class="billing-note">固定结算倍率和单价来自同一价格版本。<br>— 表示暂无报价或倍率 · 价格更新于 <span id="billing-price-updated">${esc(date(state.prices?.updatedAt))}</span></p></section>`;
