@@ -9,7 +9,9 @@ function fixture(models) {
   let choice = { id:'acu', models };
   const ctx = vm.createContext({ setTimeout, clearTimeout });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/tapnow.js'),'utf8'),ctx);
-  const component = ctx.createACUTapnow({app:{addEventListener:(name,fn)=>listeners[name]=fn},ui:{status:{desktop:true}},request:async()=>({}),render(){},activeChoice:()=>choice,escapeHTML:String,icon:()=>'',toast(){}});
+  const source = fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
+  const recommendations = vm.runInContext(source.slice(source.indexOf('const defaultACURecommendations'), source.indexOf('function defaultSetupModel')) + '\ntapnowRecommendedModels', ctx);
+  const component = ctx.createACUTapnow({app:{addEventListener:(name,fn)=>listeners[name]=fn},ui:{status:{desktop:true}},request:async()=>({}),render(){},activeChoice:()=>choice,recommendedModels:recommendations,escapeHTML:String,icon:()=>'',toast(){}});
   return {component,listeners,setChoice:value=>choice=value};
 }
 
@@ -24,8 +26,11 @@ test('TapNow recommends GPT-6.1 Sol independently of the generic acu-auto recomm
 });
 
 test('missing Sol asks for a model instead of silently selecting acu-auto',()=>{
-  const f=fixture(['acu-auto']);
+  const f=fixture(['acu-auto','gemini-4-neon','gpt-6.3-astra']);
   assert(f.component.html().includes('value="" selected disabled'));
+  const recommended = f.component.html().match(/<optgroup label="推荐模型">(.*?)<\/optgroup>/)[1];
+  assert.match(recommended, /value="gemini-4-neon"/);
+  assert.match(recommended, /value="gpt-6.3-astra"/);
   assert(!f.component.html().includes('value="acu-auto" selected'));
   f.listeners.change({target:{id:'tapnow-model',value:'acu-auto'}});
   assert(f.component.html().includes('value="acu-auto" selected'));

@@ -1,3 +1,7 @@
+# ACU Runtime 0.1.176
+
+随包内核更新至官方 Magpie v0.1.6343。Codex、Claude Code、WorkBuddy 和 Hermes 的一键配置推荐新增 Gemini 4 Neon 与 GPT-6.3 Astra，沿用所选 ACU Key 和 Agent 的原生模型清单。TapNow 副驾驶也会在相同 Key 的可选模型中推荐这两款。现有默认值和已选模型保留。
+
 # ACU Runtime 0.1.175
 
 模型价格目录按已发布配置的逐模型显示开关实时更新。旧配置缺少该字段时继续展示模型，保留已有客户端可见状态。
