@@ -152,10 +152,11 @@ type connectionView struct {
 }
 
 type connectionChoice struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Masked string   `json:"masked"`
-	Models []string `json:"models"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Masked            string   `json:"masked"`
+	Models            []string `json:"models"`
+	TapnowUnavailable bool     `json:"tapnowUnavailable,omitempty"`
 }
 
 type localProvider struct {
@@ -244,7 +245,8 @@ func (host *server) connection(ctx context.Context) connectionView {
 				continue
 			}
 			current := connectionView{Known: true, Configured: true, Provider: provider.ID, Base: base + "/v1", Masked: provider.Key.Masked}
-			choice := connectionChoice{ID: provider.ID, Name: provider.Name, Masked: provider.Key.Masked, Models: []string{}}
+			tapnowBase, _ := tapnowEndpoint(provider)
+			choice := connectionChoice{ID: provider.ID, Name: provider.Name, Masked: provider.Key.Masked, Models: []string{}, TapnowUnavailable: tapnowBase == ""}
 			for _, model := range provider.Models {
 				if model.On {
 					current.Models++

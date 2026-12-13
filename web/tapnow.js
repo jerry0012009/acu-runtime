@@ -1,5 +1,5 @@
 (() => {
-  globalThis.createACUTapnow = ({ app, ui, request, render, activeChoice, escapeHTML: esc, icon, toast }) => {
+  globalThis.createACUTapnow = ({ app, ui, request, render, activeChoice, recommendedModels, escapeHTML: esc, icon, toast }) => {
     let state = null, loaded = false, loading = false, operation = '', error = '', model = '', provider = '', timer = null, generation = 0;
     const steps = {}, copied = {}, labels = { companion: 'TapNow 副驾驶', backup: '资产备份（可选）' };
     let backupOpen = false;
@@ -49,13 +49,20 @@
       return `<div class="tapnow-install-guide" aria-label="${labels[e.edition]}安装进度"><ol class="tapnow-step-tabs">${['打开扩展页','加载插件','连接'].map((text,i)=>`<li ${index === i ? 'aria-current="step"' : ''}><span>${i+1}</span>${text}</li>`).join('')}</ol>${content}<div class="tapnow-guide-footer"><span>文件已准备 · ${esc(e.prepared)}</span><button class="text-button" data-tapnow="cancel" data-edition="${e.edition}">取消</button></div></div>`;
     }
     function html() {
-      const choice = activeChoice();
+      const selectedChoice = activeChoice();
+      const choice = selectedChoice?.tapnowUnavailable ? null : selectedChoice;
       if (choice?.id !== provider || !choice?.models?.includes(model)) {
         provider = choice?.id || ''; model = choice?.models?.includes('gpt-6.1-sol') ? 'gpt-6.1-sol' : '';
       }
       const editions = state?.editions || [{ edition:'companion' }, { edition:'backup' }];
       const disabled = e => operation || state?.busy || !ui.status?.desktop || e.edition === 'companion' && (!choice || !model);
-      const modelControl = choice ? `<div class="tapnow-config"><label for="tapnow-model">副驾驶模型</label><select id="tapnow-model" ${operation || state?.busy ? 'disabled' : ''}>${!model ? '<option value="" selected disabled>请选择模型</option>' : ''}${choice.models.map(m => `<option value="${esc(m)}" ${m === model ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div><p class="tapnow-note">节点检测使用所选 API Key，可能产生费用。</p>` : '<p class="tapnow-note">连接 ACU 后可配置副驾驶。</p>';
+      const preferred = new Set(recommendedModels(choice));
+      const options = (choice?.models || []).map(m => ({ preferred: preferred.has(m), html: `<option value="${esc(m)}" ${m === model ? 'selected' : ''}>${esc(m)}</option>` }));
+      const groups = [[true, '推荐模型'], [false, '其他可选']].map(([recommended, label]) => {
+        const rows = options.filter(option => option.preferred === recommended).map(option => option.html).join('');
+        return rows ? `<optgroup label="${label}">${rows}</optgroup>` : '';
+      }).join('');
+      const modelControl = choice ? `<div class="tapnow-config"><label for="tapnow-model">副驾驶模型</label><select id="tapnow-model" ${operation || state?.busy ? 'disabled' : ''}>${!model ? '<option value="" selected disabled>请选择模型</option>' : ''}${groups}</select></div><p class="tapnow-note">节点检测使用所选 API Key，可能产生费用。</p>` : `<p class="tapnow-note">${selectedChoice ? '副驾驶需要 ACU Responses 或 Chat API 地址。' : '连接 ACU 后可配置副驾驶。'}</p>`;
       return `<div class="tapnow-agent" data-agent="tapnow">${error ? `<p class="tapnow-error" role="alert">${esc(error)} <button class="text-button" data-tapnow="refresh">重试</button></p>` : ''}${loading ? '<p role="status">读取中</p>' : ''}
         <div class="tapnow-editions">${editions.map(e => {
           const preparing = state?.preparing === e.edition || operation === `configure:${e.edition}`;

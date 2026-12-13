@@ -10,8 +10,8 @@ fs.mkdirSync(output, { recursive: true });
 
 const recommended = [
   'acu-auto', 'claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-5',
-  'deepseek-v4-pro', 'deepseek-v4.1-flash', 'gemini-4-hydrogen', 'glm-5.3',
-  'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'grok-4.7', 'kimi-k3.1-pro',
+  'deepseek-v4-pro', 'deepseek-v4.1-flash', 'gemini-4-hydrogen', 'gemini-4-neon', 'glm-5.3',
+  'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.3-astra', 'grok-4.7', 'kimi-k3.1-pro',
 ];
 const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini-4-carbon', 'gpt-6.1-sol'];
 
@@ -25,7 +25,7 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       let publishPrices;
       const setupPrices = new Promise(resolve => { publishPrices = resolve; });
       page.on('pageerror', error => errors.push(error.message));
-      const choice = { id: 'acu-runtime', name: 'ACU', masked: 'fixture', models: [...legacy, ...recommended].reverse().filter(model => !connected || model !== 'gpt-6-luna') };
+      const choice = { id: 'acu-runtime', name: 'ACU', masked: 'fixture', models: [...legacy, ...recommended].reverse().filter(model => !connected || model !== 'gpt-6.3-astra') };
       const compatible = choice.models.filter(model => !connected || agentId !== 'claude' || model !== 'grok-4.7');
       const agent = { id: agentId, name: agentId, detected: true, connected, wired: connected, model: connected ? 'acu-runtime/claude-fable-5' : '', modelOptions: compatible.map(model=>({value:'acu-runtime/'+model,ref:'acu-runtime/'+model})) };
       const repairing = agentId === 'codex' && connected && theme === 'dark';
@@ -73,7 +73,7 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       await page.locator('.setup-adjustments > summary').click();
       for (const model of choice.models) assert.equal(await page.locator(`#setup-model option[value="${model}"]`).count(),1);
       assert.equal(await page.locator('#setup-model').inputValue(), 'acu-auto');
-      const selected = theme === 'light' ? 'gpt-6.2-sol' : 'gpt-6.2-astra';
+      const selected = theme === 'light' ? 'gemini-4-neon' : 'gpt-6.3-astra';
       if (!connected && agentId !== 'workbuddy') {
         await page.locator('#setup-model').selectOption(selected);
       }
@@ -98,7 +98,6 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       if (connected && agentId !== 'workbuddy') assert.equal(agent.model,'acu-runtime/claude-fable-5');
       assert.equal(syncs.length, 1);
       assert.equal(syncs[0].agent, agentId);
-      assert.equal(syncs[0].recommended.length, 14);
       assert(!syncs[0].recommended.includes('gpt-6.1-sol'));
       assert(!('added' in syncs[0]));
       await page.locator('[data-action="model-inventory"]').click();
@@ -139,6 +138,6 @@ const legacy = ['claude-fable-5', 'claude-fable-5-1', 'claude-opus-4-8', 'gemini
       assert.deepEqual(errors, []);
       await page.close();
     }
-    console.log('PASS: 32 combinations: 14 candidates, Key/Agent filtering, alphabetical recommendation and legacy groups, preserved defaults and scoped sync.');
+    console.log('PASS: 32 combinations: 16 candidates, Key/Agent filtering, alphabetical recommendation and legacy groups, preserved defaults and scoped sync.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

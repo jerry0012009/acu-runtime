@@ -35,7 +35,7 @@ const nativeViews = new Set(['agents', 'providers', 'settings', 'library', 'usag
 const billing = globalThis.createACUBilling?.({ app, ui, request, navigation, escapeHTML, icon });
 const preferences = globalThis.createACUPreferences?.({ app, ui, request, navigation, escapeHTML });
 const workReview = globalThis.createACUWorkReview?.({ app, ui, request, navigation, escapeHTML, icon });
-const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, recommendedModels, escapeHTML, icon, toast, token });
+const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, recommendedModels: tapnowRecommendedModels, escapeHTML, icon, toast, token });
 
 
 async function request(path, options = {}) {
@@ -246,10 +246,10 @@ function activeChoice() {
 }
 
 // Recommended candidates are intersected with the account's current model list.
-// Keep the default small and predictable: automatic routing, two current
-// frontier variants, one stable Claude pair, one general Gemini and one
-// inexpensive general model. The provider's full list remains available.
-const recommendedACUModels = ['acu-auto', 'claude-fable-5-2', 'claude-opus-5-5', 'claude-haiku-5-5', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'gemini-4-hydrogen', 'glm-5.3', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'grok-4.7', 'kimi-k3.1-pro'];
+// The provider's full list remains available.
+const defaultACURecommendations = ['acu-auto', 'claude-fable-5-2', 'claude-opus-5-5', 'claude-haiku-5-5', 'deepseek-v4.1-flash', 'deepseek-v4-pro', 'gemini-4-hydrogen', 'glm-5.3', 'gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'grok-4.7', 'kimi-k3.1-pro'];
+const additionalACURecommendations = ['gemini-4-neon', 'gpt-6.3-astra'];
+const recommendedACUModels = [...defaultACURecommendations, ...additionalACURecommendations];
 const supersedingACUModels = {
   'claude-opus-4-8': 'claude-opus-5-5', 'claude-opus-4.8': 'claude-opus-5-5', 'claude-opus-5': 'claude-opus-5-5', 'claude-opus-5.5': 'claude-opus-5-5',
   'claude-fable-5': 'claude-fable-5-2', 'claude-fable-5-1': 'claude-fable-5-2',
@@ -273,6 +273,14 @@ function recommendedModels(choice) {
   return recommendedACUModels.filter(model => choice?.models?.includes(model)).sort((a, b) => a.localeCompare(b));
 }
 
+function tapnowRecommendedModels(choice) {
+  return ['gpt-6.1-sol', ...additionalACURecommendations].filter(model => choice?.models?.includes(model));
+}
+
+function defaultSetupModel(models) {
+  return models.find(model => defaultACURecommendations.includes(model)) || [...models].sort((a, b) => a.localeCompare(b))[0] || '';
+}
+
 function setupModels(choice, accepts = () => true) {
   const recommended = recommendedModels(choice).filter(accepts);
   return [...recommended, ...(choice?.models || []).filter(model => !recommended.includes(model) && accepts(model)).sort((a, b) => a.localeCompare(b))];
@@ -294,7 +302,7 @@ function agentRecommendation(agent, choice, selectedModel, settings) {
   const options = agent?.modelOptions || [];
   const nativeModels = [...new Set(options.filter(option => !option.ref && option.value).map(option => option.label || option.value))];
   const availableModels = setupModels(choice, model => agent.id === 'workbuddy' || (options.some(option => option.ref === `${choice.id}/${model}`) && !agent.catalog?.models?.some(row => row.id === `${choice.id}/${model}` && modelIsHidden(agent, row))));
-  const recommendedModel = availableModels.includes('acu-auto') ? 'acu-auto' : availableModels[0] || '';
+  const recommendedModel = defaultSetupModel(availableModels);
   const model = availableModels.includes(selectedModel) ? selectedModel : recommendedModel;
   const namesByAgent = {
     codex: { summary: '设置 ACU 默认模型，并同步可选模型。你仍然在 Codex 中使用。', change: '已有聊天保留原来的模型；在聊天中选择 ACU 来源的模型后，该聊天才使用 ACU。原生 ChatGPT 模型继续使用原账号。', retained: '保留已有聊天、原生登录和工具权限。' },
@@ -419,7 +427,7 @@ async function installAgent(id, update = false) {
   if(update) { try { await updateDesktopAgent(id==='codex'?'chatgpt':'workbuddy-desktop'); await checkAgentVersions(); await refresh(); } catch(error){toast(error.message);} return; }
   const choice = activeChoice();
   if (!choice || !ui.status?.ready || ui.applying) return;
-  const model = setupModels(choice)[0] || '';
+  const model = defaultSetupModel(setupModels(choice));
   try {
     ui.agentInstall = await request('/runtime/agents/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: id, provider: choice.id, model }) });
     render(); refresh();
@@ -1478,7 +1486,7 @@ async function applyAgents() {
   const choice = activeChoice();
   const agents = (ui.status?.agents || []).filter(agent => ui.selected?.has(agent.id) && agent.detected && names[agent.id]);
   if (!choice || !agents.length) { toast('请先选择 ACU 来源和应用'); return; }
-  ui.setup = { provider: choice.id, model: setupModels(choice)[0] || '', auxiliary: false, tools: true, agents: new Set(agents.map(agent => agent.id)) };
+  ui.setup = { provider: choice.id, model: defaultSetupModel(setupModels(choice)), auxiliary: false, tools: true, agents: new Set(agents.map(agent => agent.id)) };
   openSetup();
 }
 

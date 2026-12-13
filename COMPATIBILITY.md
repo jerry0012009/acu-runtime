@@ -246,3 +246,45 @@ results plus the latest user message). Both streams completed locally. The
 per-model limit lowered the upstream HTTP upload from 9.6 MB to 1.6 MB, left
 tool call/output pairs intact and preserved the latest user image. This does
 not change any defaults or establish throughput on the affected Windows link.
+## Runtime 0.1.176 / Magpie 0.1.6343
+
+Runtime 0.1.175 bundled Magpie v0.1.5546. The new pin is the official
+[yetone/magpie v0.1.6343 stable release](https://github.com/yetone/magpie/releases/tag/v0.1.6343).
+All four CLI binaries matched upstream `SHA256SUMS`. Its Ed25519 signature
+was verified with the embedded public key and version-prefixed format in
+[Magpie's release verifier](https://github.com/yetone/magpie/blob/v0.1.6343/internal/update/signed.go).
+The tagged source commit is `3e5d6c017baca9132da41f349a7cca3a47e0c835`.
+
+| Platform | Official CLI | SHA-256 |
+| --- | --- | --- |
+| Windows x64 | `magpie-cli-windows-amd64.exe` | `7e31bf89382c5b2ddb6a793dba50e1d16405f7c341908e02b136df7763c8fdb5` |
+| Windows ARM64 fallback | `magpie-cli-windows-arm64.exe` | `dc1b5711e3e7e98b2aab609befbd151fa08c63839c7f56012437b4816c504bac` |
+| macOS Intel | `magpie-cli-darwin-amd64` | `7195e67beec1ae7455a5b1ff2253991ca093e6fc11522f7b139aaa3baf291c1d` |
+| macOS Apple Silicon | `magpie-cli-darwin-arm64` | `ae49aafe9cdfc509cfb19081dd002d07056f12dc10f6f817cbfac5e1d08ce54b` |
+
+`--kernel-release-json` feeds both native packaging scripts and uses the same
+pin as managed fallback downloads. Windows includes the verified executable in
+the setup payload. macOS verifies before signing the app and includes the CLI
+in both the app ZIP and DMG. GitHub's release lane builds Windows x64 and both
+Mac architectures.
+
+Both recommendations use the ACU IDs `gemini-4-neon` and `gpt-6.3-astra`.
+
+| Entry | Protocol | Existing configuration |
+| --- | --- | --- |
+| ChatGPT desktop / Codex CLI | Responses through Magpie | Native picker and Runtime recommendation group use the enabled source catalog. |
+| Claude Code | Anthropic Messages through Magpie | Native picker uses the enabled source catalog. Existing auxiliary roles stay selected. |
+| WorkBuddy | Chat Completions through Magpie | Native synchronization writes the per-task picker. A running client may need to reopen. |
+| Hermes | Chat Completions for these picks through Magpie | Native synchronization writes the provider and preserves the current default unless explicitly changed. |
+| TapNow Companion | Responses preferred, Chat Completions fallback | The picker follows the enabled Key catalog. An explicit configuration applies a new model to the extension. Sources with only Messages are ineligible. |
+| TapNow Backup | Asset backup | This flow has no model field or inference. |
+| Native advanced Agent catalog, including Gemini CLI and OpenCode | Magpie-native | Runtime forwards the native UI and model options. Availability is determined by Magpie's per-Agent catalog. Runtime one-click recommendations cover the four workbench Agents. |
+
+Models already enabled and visible appear under recommendations after Runtime
+updates. When the saved ACU source still has an old explicit model list, use
+Magpie's **Fetch models** and enable the two entries on that source first.
+Magpie can refresh on an existing user-configured schedule and include new
+models matching the user's existing rules. Agent-specific visibility remains
+in effect. Runtime leaves those settings alone. The native fixture covers a
+refresh that discovers the IDs while preserving provider picks, explicit
+enablement, Agent selection and generated configuration, and loopback requests.
