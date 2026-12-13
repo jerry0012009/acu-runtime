@@ -6,6 +6,21 @@ const workspace = process.env.ACU_TEST_WORKSPACE || path.resolve(__dirname, '../
 const { chromium } = process.env.PLAYWRIGHT_MODULE ? require(process.env.PLAYWRIGHT_MODULE) : createRequire(path.join(workspace, '.build/package.json'))('playwright');
 fs.mkdirSync(path.join(workspace, '.build'), { recursive: true });
 const web = path.resolve(__dirname, '../web');
+const snapshot = require('../model_benchmarks.json');
+
+function addSnapshotBenchmark(model) {
+  const slug = model.model_name.replaceAll('.', '-');
+  const variants = snapshot.models[slug];
+  if (!variants?.length || model.capability_benchmark) return;
+  const source = snapshot.modelSources?.[slug];
+  model.capability_benchmark = {
+    benchmark: source?.benchmark || snapshot.benchmark,
+    score: variants[0].score,
+    variants,
+    observed_at: source?.observedAt || snapshot.observedAt,
+    source_url: `https://artificialanalysis.ai/models/${slug}`,
+  };
+}
 
 async function main() {
   const browser = await chromium.launch({ headless: true });
@@ -386,7 +401,12 @@ async function main() {
       assert.equal(await row.locator('[data-price="output"] .billing-price-value').innerText(), `¥${output}`);
     }
 
-    const astra = { model_name: 'gpt-6.3-astra', payable: { output_cny_per_million: 10 } };
+    const astra = {
+      model_name: 'gpt-6.3-astra',
+      payable: { output_cny_per_million: 10 },
+      comparison_reference: { source_type: 'official', input_cny_per_million: 53.92, output_cny_per_million: 269.6 },
+    };
+    addSnapshotBenchmark(astra);
     const astraRow = page.getByRole('row').filter({ has: page.getByText(astra.model_name, { exact: true }) });
     const astraOutput = astraRow.locator('[data-price="output"] .billing-price-value');
     const refreshPrices = async () => {
@@ -398,6 +418,24 @@ async function main() {
     prices.push(astra);
     await refreshPrices();
     assert.equal(await astraOutput.innerText(), '¥10');
+    await page.locator('[data-billing-sort]').selectOption('capability_desc');
+    assert.equal(await astraRow.locator('.billing-benchmark summary').innerText(), '能力参考 · 64');
+    assert(!(await astraRow.innerText()).includes('暂无同榜评分'));
+    await astraRow.locator('.billing-benchmark summary').click();
+    assert.equal(await astraRow.locator('.billing-benchmark li').count(), 6);
+    assert.match(await astraRow.locator('.billing-benchmark').innerText(), /GPT-6\.3 Astra \(Medium\)\s+57\.2/);
+    await astraRow.getByText('官方价对照', { exact: true }).click();
+    const astraComparison = astraRow.locator('.billing-price-reference');
+    assert.match(await astraComparison.innerText(), /独立能力评分 · 64（Artificial Analysis Intelligence Index v5\.0\.2）/);
+    assert.equal(await astraComparison.getByRole('link', { name: '查看来源' }).getAttribute('href'), 'https://artificialanalysis.ai/models/gpt-6-3-astra');
+    await page.getByRole('searchbox').fill('');
+    const premium = prices.find(model => model.model_name === 'premium');
+    const originalPremiumScore = premium.capability_benchmark.score;
+    premium.capability_benchmark.score = 65;
+    await refreshPrices();
+    assert.equal(await page.locator('#billing-price-rows tr').first().locator('strong').textContent(), astra.model_name);
+    premium.capability_benchmark.score = originalPremiumScore;
+    await page.getByRole('searchbox').fill(astra.model_name);
 
     // A publication with visibility off omits the row from the public price catalog.
     prices.splice(prices.indexOf(astra), 1);
@@ -434,19 +472,18 @@ async function main() {
     assert.equal(await embed.locator('.billing-price-multiplier > span').innerText(), '0.500×');
     await page.locator('[data-clear-price-filters]').click();
     if (process.env.ACU_PUBLIC_PRICE_FIXTURE) {
-      const snapshot = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../model_benchmarks.json'), 'utf8'));
       const fixture = JSON.parse(fs.readFileSync(process.env.ACU_PUBLIC_PRICE_FIXTURE, 'utf8'));
       const publicPrices = fixture.models || fixture.data;
-      for (const model of publicPrices) {
-        const variants = snapshot.models[model.model_name.replaceAll('.', '-')];
-        if (variants?.length) model.capability_benchmark = {benchmark:snapshot.benchmark,score:variants[0].score,variants,observed_at:snapshot.observedAt};
-      }
+      publicPrices.forEach(addSnapshotBenchmark);
       prices.splice(0, prices.length, ...publicPrices);
       await page.getByRole('button', { name: '刷新价格', exact: true }).click();
       await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
       await page.locator('[data-billing-sort]').selectOption('capability_desc');
       const sorted = await page.locator('#billing-price-rows tr').evaluateAll(rows => rows.map(row=>row.querySelector('strong').textContent));
-      assert(sorted[0].includes('Fable 5.2') || sorted[0].includes('claude-fable-5-2'));
+      const astraRowPublished = publicPrices.some(model => model.model_name === astra.model_name);
+      if (astraRowPublished) assert(sorted[0].includes('GPT-6.3 Astra') || sorted[0] === astra.model_name);
+      const firstLegacy = sorted[astraRowPublished ? 1 : 0];
+      assert(firstLegacy.includes('Fable 5.2') || firstLegacy.includes('claude-fable-5-2'));
       if (process.env.ACU_GPT62_PRICE_CHECK === '1') {
         const names = await page.locator('#billing-price-rows tr').evaluateAll(rows => rows.map(row=>row.querySelector('td:first-child').textContent));
         const astraIndex = names.findIndex(name=>name.includes('gpt-6.2-astra'));

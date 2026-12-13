@@ -616,6 +616,32 @@
         "name": "GPT-6.2 Astra (Low)",
         "score": 45.6504174923967
       }
+    ],
+    "gpt-6-3-astra": [
+      {
+        "name": "GPT-6.3 Astra (Max)",
+        "score": 64.0301395661311
+      },
+      {
+        "name": "GPT-6.3 Astra (Persistent)",
+        "score": 62.9643205480681
+      },
+      {
+        "name": "GPT-6.3 Astra (Xhigh)",
+        "score": 62.1655488842943
+      },
+      {
+        "name": "GPT-6.3 Astra (High)",
+        "score": 61.0519718589323
+      },
+      {
+        "name": "GPT-6.3 Astra (Medium)",
+        "score": 57.2415063948594
+      },
+      {
+        "name": "GPT-6.3 Astra (Low)",
+        "score": 43.2449427404596
+      }
     ]
   },
   "modelSources": {
@@ -628,6 +654,12 @@
       "observedAt": "2026-11-18",
       "sourceUrl": "https://artificialanalysis.ai/leaderboards/models",
       "sourceSha256": "8b718fb5c869a261e29293675f8452bda822da52dd4e8f9408c6e5319baf6632"
+    },
+    "gpt-6-3-astra": {
+      "benchmark": "Artificial Analysis Intelligence Index v5.0.2",
+      "observedAt": "2026-12-13",
+      "sourceUrl": "https://artificialanalysis.ai/leaderboards/models",
+      "sourceSha256": "87c69447307ec65092df32e7efeaae1b1d1ca23f789e61f4ba9f798ef474a9f7"
     }
   }
 }

@@ -1,3 +1,7 @@
+# ACU Runtime 0.1.177
+
+模型价格页补充 GPT-6.3 Astra 的 Artificial Analysis v5.0.2 能力评分和各推理配置成绩，官方价对照同步显示该能力参考。能力排序按评测版本分组，组内按最高公开配置分数排序。
+
 # ACU Runtime 0.1.176
 
 随包内核更新至官方 Magpie v0.1.6343。Codex、Claude Code、WorkBuddy 和 Hermes 的一键配置推荐新增 Gemini 4 Neon 与 GPT-6.3 Astra，沿用所选 ACU Key 和 Agent 的原生模型清单。TapNow 副驾驶也会在相同 Key 的可选模型中推荐这两款。现有默认值和已选模型保留。
