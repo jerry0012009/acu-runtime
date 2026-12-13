@@ -40,7 +40,7 @@ func validPriceModels(models json.RawMessage) bool {
 	var rows []struct {
 		Name string `json:"model_name"`
 	}
-	if json.Unmarshal(models, &rows) != nil || len(rows) == 0 {
+	if json.Unmarshal(models, &rows) != nil || rows == nil {
 		return false
 	}
 	for _, row := range rows {
@@ -95,6 +95,7 @@ func (host *server) fetchPrices(ctx context.Context, site string) (json.RawMessa
 		return nil, err
 	}
 	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Cache-Control", "no-cache")
 	request.Header.Set("User-Agent", "ACU-Runtime/"+appVersion)
 	transport := http.RoundTripper(priceTransport)
 	if host.cloudTransport != nil {
@@ -194,7 +195,7 @@ func (host *server) modelPrices(response http.ResponseWriter, request *http.Requ
 	host.prices.Lock()
 	host.prices.restore()
 	cacheOnly := request.URL.Query().Get("cached") == "1"
-	if !cacheOnly && (host.prices.Models == nil || time.Now().Unix()-host.prices.Updated >= 300 || request.URL.Query().Get("refresh") == "1") && host.prices.inflight == nil {
+	if !cacheOnly && host.prices.inflight == nil {
 		host.prices.inflight = make(chan struct{})
 		go host.refreshPrices(host.prices.inflight)
 	}

@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -138,8 +140,69 @@ func TestPricesCoalesceConcurrentRefreshes(t *testing.T) {
 	}
 }
 
+func TestPricesFollowThePublishedRuntimeCatalogOnEachRead(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "model-prices.json")
+	host := &server{}
+	host.prices.File = file
+	var catalog atomic.Value
+	transport := accountTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.RequestURI() != "/api/pricing?view=runtime" || r.Header.Get("Cache-Control") != "no-cache" {
+			t.Errorf("expected a fresh Runtime catalog request, got %s %v", r.URL.RequestURI(), r.Header)
+		}
+		return cloudFixture(catalog.Load().(string)), nil
+	})
+	host.cloudTransport = transport
+
+	type priceRow struct {
+		Name    string `json:"model_name"`
+		Payable struct {
+			Output float64 `json:"output_cny_per_million"`
+		} `json:"payable"`
+	}
+	check := func(t *testing.T, host *server, names []string, prices []float64, warning bool) {
+		t.Helper()
+		out := httptest.NewRecorder()
+		host.modelPrices(out, httptest.NewRequest(http.MethodGet, "/runtime/billing/prices", nil))
+		var got struct {
+			Models  []priceRow `json:"models"`
+			Warning string     `json:"warning"`
+		}
+		if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		var gotNames []string
+		var gotPrices []float64
+		for _, row := range got.Models {
+			gotNames = append(gotNames, row.Name)
+			gotPrices = append(gotPrices, row.Payable.Output)
+		}
+		if got.Models == nil || !slices.Equal(gotNames, names) || !slices.Equal(gotPrices, prices) || (got.Warning != "") != warning {
+			t.Fatalf("models = %v, prices = %v, warning wanted = %t, got %s", names, prices, warning, out.Body)
+		}
+	}
+
+	// Console applies the published book's visibility field before returning data.
+	catalog.Store(`{"success":true,"data":[{"model_name":"legacy","payable":{"output_cny_per_million":5}},{"model_name":"gpt-6.2-astra","payable":{"output_cny_per_million":10}}]}`)
+	check(t, host, []string{"legacy", "gpt-6.2-astra"}, []float64{5, 10}, false)
+	catalog.Store(`{"success":true,"data":[{"model_name":"legacy","payable":{"output_cny_per_million":6}}]}`)
+	check(t, host, []string{"legacy"}, []float64{6}, false)
+
+	catalog.Store(`{"success":false}`)
+	check(t, host, []string{"legacy"}, []float64{6}, true)
+	restarted := &server{cloudTransport: transport}
+	restarted.prices.File = file
+	check(t, restarted, []string{"legacy"}, []float64{6}, true)
+
+	catalog.Store(`{"success":true,"data":[{"model_name":"legacy","payable":{"output_cny_per_million":6}},{"model_name":"gpt-6.2-astra","payable":{"output_cny_per_million":11}},{"model_name":"new","payable":{"output_cny_per_million":2}}]}`)
+	check(t, restarted, []string{"legacy", "gpt-6.2-astra", "new"}, []float64{6, 11, 2}, false)
+	catalog.Store(`{"success":true,"data":[]}`)
+	check(t, restarted, nil, nil, false)
+	catalog.Store(`{"success":false}`)
+	check(t, restarted, nil, nil, true)
+}
+
 func TestInvalidPricesNeverReplaceGoodCatalog(t *testing.T) {
-	for _, body := range []string{`{"success":true,"data":[]}`, `{"success":true,"data":[{}]}`, `{"success":false,"data":[{"model_name":"bad"}]}`, `<html>verify</html>`} {
+	for _, body := range []string{`{"success":true,"data":null}`, `{"success":true,"data":[{}]}`, `{"success":false,"data":[{"model_name":"bad"}]}`, `<html>verify</html>`} {
 		host := &server{}
 		host.prices.priceSnapshot = priceSnapshot{Models: []byte(`[{"model_name":"saved"}]`), Updated: time.Now().Unix()}
 		host.cloudTransport = accountTransport(func(*http.Request) (*http.Response, error) { return cloudFixture(body), nil })
