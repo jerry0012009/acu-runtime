@@ -1,5 +1,5 @@
 globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, icon }) => {
-  const state = { tab: 'local', days: 7, page: 1, account: null, prices: null, accountError: '', pricesError: '', accountBusy: false, pricesBusy: false, query: '', sort: 'capability_desc', filters: new Set(), identity: '', generation: 0, localQuery: '', localReady: false, accountAttempt: 0 };
+  const state = { tab: 'local', days: 7, page: 1, account: null, prices: null, accountError: '', pricesError: '', accountBusy: false, pricesBusy: false, query: '', sort: 'capability_desc', filters: new Set(), identity: '', generation: 0, localQuery: '', localReady: false, accountAttempt: 0, pricesAttempt: 0 };
   const money = value => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : '¥' + new Intl.NumberFormat('zh-CN', Number(value) !== 0 && Math.abs(Number(value)) < 0.000001 ? { maximumSignificantDigits: 4 } : { maximumFractionDigits: 6 }).format(Number(value));
   const priceMoney = value => '¥' + Number(value).toLocaleString('zh-CN', { maximumSignificantDigits: 10 });
   const date = value => value ? new Date(value * 1000).toLocaleString('zh-CN') : '尚未刷新';
@@ -20,7 +20,10 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
   const post = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
   function syncAccount() {
-    if (ui.page === 'usage' && state.tab === 'prices' && !document.hidden) loadProbes();
+    if (ui.page === 'usage' && state.tab === 'prices' && !document.hidden) {
+      loadProbes();
+      if (Date.now() - state.pricesAttempt >= 60000) loadPrices();
+    }
     const current = identity();
     if (current === state.identity) {
       if (ui.page === 'usage' && !document.hidden && !state.accountBusy && Date.now() - state.accountAttempt > 60000) loadAccount();
@@ -70,21 +73,19 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
     }
   }
 
-  async function loadPrices(force = false) {
+  async function loadPrices() {
     if (state.pricesBusy) return;
     state.pricesBusy = true;
+    state.pricesAttempt = Date.now();
     state.pricesError = '';
     update();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     try {
-      if (!state.prices) {
-        const cached = await request('/runtime/billing/prices?cached=1', { signal: controller.signal });
-        if (Array.isArray(cached.models) && cached.models.length) { state.prices = cached; update('prices'); }
-      }
-      const result = await request('/runtime/billing/prices' + (force ? '?refresh=1' : ''), { signal: controller.signal });
-      if (Array.isArray(result.models) && result.models.length) state.prices = result;
-      state.pricesError = result.warning || (!result.models?.length ? '暂时没有可用的价格数据，请稍后重试。' : '');
+      const result = await request('/runtime/billing/prices', { signal: controller.signal });
+      const hasCatalog = Array.isArray(result.models);
+      if (hasCatalog) state.prices = result;
+      state.pricesError = result.warning || (hasCatalog ? '' : '暂时没有可用的价格数据，请稍后重试。');
     } catch (error) { state.pricesError = error.name === 'AbortError' ? '获取价格超时，请稍后重试。' : error.message; }
     finally { clearTimeout(timeout); state.pricesBusy = false; update('prices'); }
   }
@@ -415,7 +416,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       return true;
     }
     const refresh = target.closest('[data-billing-refresh]');
-    if (refresh) { refresh.dataset.billingRefresh === 'prices' ? loadPrices(true) : loadAccount(); return true; }
+    if (refresh) { refresh.dataset.billingRefresh === 'prices' ? loadPrices() : loadAccount(); return true; }
     const priceFilter = target.closest('[data-price-filter]');
     if (priceFilter) {
       const value = priceFilter.dataset.priceFilter;

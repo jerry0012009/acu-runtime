@@ -199,7 +199,7 @@ func TestPriceRefreshFailureRetainsLastSuccessfulCatalog(t *testing.T) {
 		if request.URL.Path != "/api/pricing" {
 			t.Fatal(request.URL.Path)
 		}
-		if calls == 1 {
+		if calls <= 2 {
 			return cloudFixture(`{"success":true,"data":[{"model_name":"fixture","payable":{"input_cny_per_million":0}}]}`), nil
 		}
 		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader("unavailable"))}, nil
@@ -214,7 +214,7 @@ func TestPriceRefreshFailureRetainsLastSuccessfulCatalog(t *testing.T) {
 			t.Fatal("failure not reported")
 		}
 	}
-	if calls != 3 {
-		t.Fatal("catalog cache not reused")
+	if calls != 4 {
+		t.Fatalf("expected each read to refresh and the failed request to try both sites, got %d calls", calls)
 	}
 }

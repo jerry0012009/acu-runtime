@@ -10,11 +10,12 @@ const web = path.resolve(__dirname, '../web');
 async function main() {
   const browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
+  await page.clock.install();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let account = { loggedIn: true, identity: 'fixture-login', username: '隔离测试账号', site: 'https://console.acucompute.com', selected: 9 };
   let redeemCalls = 0, balanceQuota = 10000000, storeCalls = 0;
-  let failAccount = false, failPrices = false, localLoads = 0, coldPrices = false, delayPrices = false, comparisonMode = 'official';
+  let failAccount = false, failPrices = false, localLoads = 0, coldPrices = false, emptyPrices = false, delayPrices = false, comparisonMode = 'official';
   let releaseProbes;
   const probeGate = new Promise(resolve => { releaseProbes = resolve; });
   let probeMode = 'delayed';
@@ -48,7 +49,7 @@ async function main() {
     }
     if (url.pathname === '/runtime/billing/prices') {
       if (delayPrices && !url.searchParams.has('cached')) await new Promise(resolve => setTimeout(resolve, 1000));
-      return json({ models: coldPrices ? null : prices, updatedAt: coldPrices ? 0 : 1794490000, warning: failPrices ? '隔离价格刷新失败' : '' });
+      return json({ models: coldPrices ? null : emptyPrices ? [] : prices, updatedAt: coldPrices ? 0 : 1794490000, warning: failPrices ? '隔离价格刷新失败' : '' });
     }
     if (url.pathname === '/runtime/billing/model-probe-summary') {
       if (probeMode === 'delayed') await probeGate;
@@ -281,16 +282,19 @@ async function main() {
     await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
     assert.equal(await page.locator('[data-probe-model="fixture-sol"]').getAttribute('aria-label'), '探针数据暂不可用');
     assert.equal(await page.locator('.billing-probe-strip').count(), 0, 'unavailable snapshots do not show false failures');
-    // A restarted UI receives disk cache before a slow upstream refresh completes.
+    // A restarted UI waits for the live catalog before displaying any rows.
     delayPrices = true;
     probeMode = 'stale';
     await page.reload();
     await page.getByRole('button', { name: '用量与费用', exact: true }).click();
     await page.getByRole('button', { name: '模型价格', exact: true }).click();
-    await page.getByText('按实际选中模型计费', { exact: true }).waitFor();
     assert(await page.getByRole('button', { name: '刷新中…', exact: true }).isVisible());
+    assert.equal(await page.locator('#billing-price-rows tr').count(), 0);
+    assert(!calls.includes('/runtime/billing/prices?cached=1'));
+    await page.getByText('按实际选中模型计费', { exact: true }).waitFor();
     await page.locator('[data-probe-model="fixture-sol"] .billing-probe-latency sup').waitFor();
     await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
+    delayPrices = false;
     prices.push({ model_name: 'fixture-model-with-a-very-long-unbroken-name-for-responsive-pricing', payable: { model_multiplier: 'invalid', input_cny_per_million: -1, output_cny_per_million: 3, cached_input_cny_per_million: 0.0003042, cache_write_cny_per_million: 0, context_tiers: { thresholdTokens: 100000, longContext: { inputPricePerMillion: 2, outputPricePerMillion: 6, cachedInputPricePerMillion: 0.0006084, cacheWritePricePerMillion: 0 } } } });
     await page.getByRole('button', { name: '刷新价格', exact: true }).click();
     await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
@@ -381,7 +385,45 @@ async function main() {
       assert.equal(await row.locator('.billing-price-multiplier').innerText(), '0.550×');
       assert.equal(await row.locator('[data-price="output"] .billing-price-value').innerText(), `¥${output}`);
     }
+
+    const astra = { model_name: 'gpt-6.3-astra', payable: { output_cny_per_million: 10 } };
+    const astraRow = page.getByRole('row').filter({ has: page.getByText(astra.model_name, { exact: true }) });
+    const astraOutput = astraRow.locator('[data-price="output"] .billing-price-value');
+    const refreshPrices = async () => {
+      const refresh = page.getByRole('button', { name: '刷新价格', exact: true });
+      await refresh.click();
+      await refresh.waitFor();
+    };
+    await page.getByRole('searchbox').fill(astra.model_name);
+    prices.push(astra);
+    await refreshPrices();
+    assert.equal(await astraOutput.innerText(), '¥10');
+
+    // A publication with visibility off omits the row from the public price catalog.
+    prices.splice(prices.indexOf(astra), 1);
+    await page.clock.fastForward(65000);
+    await page.getByText('没有匹配的模型价格。', { exact: true }).waitFor();
+    assert.equal(await astraRow.count(), 0);
+    failPrices = true;
+    await refreshPrices();
+    await page.getByText(/价格刷新失败/).waitFor();
+    assert.equal(await astraRow.count(), 0);
+
+    failPrices = false;
+    astra.payable.output_cny_per_million = 11;
+    prices.push(astra);
+    await page.getByRole('button', { name: 'ACU 账户', exact: true }).click();
+    await page.getByRole('button', { name: '模型价格', exact: true }).click();
+    await astraOutput.getByText('¥11', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('searchbox').inputValue(), astra.model_name);
+
     await page.getByRole('searchbox').fill('');
+    emptyPrices = true;
+    await refreshPrices();
+    await page.getByText('没有匹配的模型价格。', { exact: true }).waitFor();
+    assert.equal(await page.locator('#billing-price-rows tr').count(), 0);
+    assert.equal(await page.getByText(/价格刷新失败/).count(), 0);
+    emptyPrices = false;
     prices.push({ model_name: 'text-embedding-3-small', supported_endpoint_types: ['embeddings'], payable: { input_cny_per_million: 0.0674 }, comparison_reference: { source_type: 'official', input_cny_per_million: 0.1348 } });
     await page.getByRole('button', { name: '刷新价格', exact: true }).click();
     await page.getByRole('button', { name: '刷新价格', exact: true }).waitFor();
@@ -464,7 +506,7 @@ async function main() {
       assert(await fast.getByText('¥674', { exact: true }).isVisible());
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: default capability sort, stable native sort control during refresh, prices and tiers, search, refresh persistence, historical charges, failure recovery, logout isolation and responsive themes.');
+    console.log('PASS: live published price visibility and rates, empty catalogs, offline fallback, sorting, search, price tiers, historical charges, logout isolation and responsive themes.');
   } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
