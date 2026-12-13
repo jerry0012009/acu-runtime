@@ -18,6 +18,26 @@ import (
 
 const fixturePriceCatalog = `{"success":true,"data":[{"model_name":"fixture","payable":{"input_cny_per_million":0}}]}`
 
+func TestPricesConsumeRouterCapabilityBenchmark(t *testing.T) {
+	host := &server{}
+	host.cloudTransport = accountTransport(func(*http.Request) (*http.Response, error) {
+		return cloudFixture(`{"success":true,"data":[{"model_name":"gpt-6.3-astra","capability_benchmark":{"benchmark":"Artificial Analysis Intelligence Index v5.0.2","score":64.0301395661311,"observed_at":"2026-12-13","source_url":"https://artificialanalysis.ai/models/gpt-6-3-astra","variants":[{"name":"GPT-6.3 Astra (Max)","score":64.0301395661311}]} }]}`), nil
+	})
+	out := httptest.NewRecorder()
+	host.modelPrices(out, httptest.NewRequest(http.MethodGet, "/runtime/billing/prices", nil))
+	var response struct {
+		Models []struct {
+			Benchmark json.RawMessage `json:"capability_benchmark"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Models) != 1 || !strings.Contains(string(response.Models[0].Benchmark), "64.0301395661311") {
+		t.Fatalf("Router capability benchmark was not consumed: %s", out.Body)
+	}
+}
+
 func TestPricesFallbackUsesOfficialSitesWithoutCredentials(t *testing.T) {
 	for _, preferred := range []string{billingSite, "https://acu.best"} {
 		t.Run(preferred, func(t *testing.T) {
