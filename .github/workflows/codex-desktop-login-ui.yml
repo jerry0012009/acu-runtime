@@ -37,6 +37,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item -LiteralPath 'dist/windows-amd64/ACU Runtime Setup.exe' -Destination dist/runtime-setup.exe
+      - name: Use the published kernel pin for the baseline smoke check
+        if: startsWith(matrix.variant, 'published')
+        shell: pwsh
+        run: |
+          # The install smoke compares the installed kernel with kernel_install.go.
+          # The published 0.1.178 bundles v0.1.6343, so use main's pin for it.
+          git fetch --depth=1 origin main
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git show FETCH_HEAD:kernel_install.go | Set-Content -LiteralPath kernel_install.go -Encoding utf8NoBOM
+          Select-String -Path kernel_install.go -Pattern 'const kernelVersion'
       - name: Install Runtime
         shell: pwsh
         run: |
