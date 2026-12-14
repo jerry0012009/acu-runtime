@@ -233,6 +233,14 @@ try {
     if (!$runtimeOrigin) { throw 'Published Runtime did not reach ready state' }
 
     $runtimeListeners = @(Get-TreeListeners $runtime.Id)
+    $codexStatus = @($runtimeStatus.agents | Where-Object { $_.id -eq 'codex' } | ForEach-Object {
+        [ordered]@{
+            detected = $_.detected
+            connected = $_.connected
+            configFound = $_.configFound
+            canConnect = $_.canConnect
+        }
+    })
     $runningState = Get-LocalPortSnapshot 'runtime-running-before-codex'
     $runningProbe = Invoke-CodexLoginProbe 'runtime-running-codex-off' $codexExecutable
     $runningStateAfter = Get-LocalPortSnapshot 'runtime-running-after-codex'
@@ -242,6 +250,7 @@ try {
         desktop = $runtimeStatus.desktop
         ready = $runtimeStatus.ready
         kernelFound = $runtimeStatus.kernelFound
+        codex = $codexStatus
         runtimeListeners = $runtimeListeners
         settingsPortFields = $runningSettings
     }
