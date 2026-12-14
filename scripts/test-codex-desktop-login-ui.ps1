@@ -233,7 +233,12 @@ server.serve_forever()
 try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
-    $appx = Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
+    $appx = $null
+    $packageDeadline = (Get-Date).AddSeconds(90)
+    do {
+        $appx = Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
+        if (!$appx) { Start-Sleep -Seconds 2 }
+    } until ($appx -or (Get-Date) -gt $packageDeadline)
     if (!$appx) { throw 'OpenAI.Codex package is not installed' }
     $manifest = Get-AppxPackageManifest -Package $appx | Select-Object -ExpandProperty Package
     $script:evidence.chatGPT = [ordered]@{
