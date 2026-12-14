@@ -127,7 +127,8 @@ function Find-LoginButton {
     foreach ($window in Get-UiWindows) {
         $elements = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
         foreach ($element in $elements) {
-            if ((Sanitize $element.Current.Name) -match '(?i)^(continue to sign\s*in|sign in another way|log\s*in|登录|登入)$') {
+            $name = [string]$element.Current.Name
+            if ($name -eq 'Continue to sign in' -or $name -eq 'Sign in another way' -or $name -eq 'Log in' -or $name -eq '登录' -or $name -eq '登入') {
                 return $element
             }
         }
