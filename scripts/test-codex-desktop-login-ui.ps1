@@ -127,11 +127,9 @@ function Find-LoginButton {
     foreach ($window in Get-UiWindows) {
         $elements = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
         foreach ($element in $elements) {
-            if ((Sanitize $element.Current.Name) -match '(?i)continue to sign\s*in|log\s*in|sign\s*in|登录|登入') {
-                try {
-                    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) | Out-Null
-                    return $element
-                } catch {}
+            $isButton = $element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+            if ($isButton -and (Sanitize $element.Current.Name) -match '(?i)continue to sign\s*in|log\s*in|sign\s*in|登录|登入') {
+                return $element
             }
         }
     }
@@ -144,13 +142,22 @@ function Invoke-LoginAttempt([string]$Label) {
     $button = Find-LoginButton
     $clicked = $false
     $clickError = ''
+    $patternUsed = ''
     if ($button) {
         try {
             $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
             $pattern.Invoke()
             $clicked = $true
+            $patternUsed = 'InvokePattern'
         } catch {
-            $clickError = $_.Exception.Message
+            try {
+                $legacy = $button.GetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern)
+                $legacy.DoDefaultAction()
+                $clicked = $true
+                $patternUsed = 'LegacyIAccessiblePattern'
+            } catch {
+                $clickError = Sanitize $_.Exception.Message
+            }
         }
     }
     Start-Sleep -Seconds 8
@@ -165,7 +172,8 @@ function Invoke-LoginAttempt([string]$Label) {
         loginButtonFound = [bool]$button
         loginButtonName = if ($button) { Sanitize $button.Current.Name } else { '' }
         clicked = $clicked
-        clickError = Sanitize $clickError
+        patternUsed = $patternUsed
+        clickError = $clickError
         windows = $windowDump
     }
     $script:evidence.attempts += [ordered]@{
