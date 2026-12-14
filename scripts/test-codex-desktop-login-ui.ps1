@@ -47,13 +47,17 @@ function Get-PortSnapshot([string]$Label) {
 
 function Get-ProcessSnapshot([string]$Label) {
     $names = 'Codex', 'ChatGPT', 'OpenAI', 'codex', 'msedge', 'WebViewHost'
+    $processInfo = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.Name -or $_.Name -match '(?i)codex|chatgpt|openai|webview' })
     return [ordered]@{
         label = $Label
         processes = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $names -contains $_.ProcessName } | ForEach-Object {
+            $info = $processInfo | Where-Object ProcessId -eq $_.Id | Select-Object -First 1
             [ordered]@{
                 pid = $_.Id
                 name = $_.ProcessName
                 hasWindow = $_.MainWindowHandle -ne 0
+                parentPid = if ($info) { $info.ParentProcessId } else { $null }
+                command = if ($info) { Sanitize $info.CommandLine } else { '' }
             }
         })
     }
@@ -98,7 +102,7 @@ function Get-UiWindows {
 }
 
 function Dump-UiElement($Element, [int]$Depth = 0) {
-    if (!$Element -or $Depth -gt 4) { return @() }
+    if (!$Element -or $Depth -gt 10) { return @() }
     $rows = @()
     try {
         $name = Sanitize $Element.Current.Name
@@ -179,7 +183,7 @@ function Invoke-LoginAttempt([string]$Label) {
 
 function Start-ChatGPT {
     $command = Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App' -PassThru
-    Start-Sleep -Seconds 10
+    Start-Sleep -Seconds 30
     return $command
 }
 
@@ -200,7 +204,7 @@ import json
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.endswith('/models'):
-            body = json.dumps({"models": [{"id": "acu-auto"}]}).encode()
+            body = json.dumps({"data": [{"id": "acu-auto"}]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -247,6 +251,10 @@ try {
     $origin = $runtimeInfo.origin
     $html = (Invoke-WebRequest -UseBasicParsing -Uri $origin -TimeoutSec 5).Content
     $token = [regex]::Match($html, 'name="acu-token" content="([^"]+)"').Groups[1].Value
+    $env:CODEX_HOME = Join-Path $env:RUNNER_TEMP 'acu-codex-desktop-home'
+    New-Item -ItemType Directory -Force -Path $env:CODEX_HOME | Out-Null
+    Start-ChatGPT | Out-Null
+    Stop-ChatGPT
     $before = Invoke-Json "$origin/runtime/status"
     $configure = $null
     $enabled = $before
@@ -284,8 +292,6 @@ try {
     }
     Save-Evidence
 
-    $env:CODEX_HOME = Join-Path $env:RUNNER_TEMP 'acu-codex-desktop-home'
-    New-Item -ItemType Directory -Force -Path $env:CODEX_HOME | Out-Null
     Start-ChatGPT | Out-Null
     Invoke-LoginAttempt 'runtime-running-after-disconnect'
     Stop-ChatGPT
