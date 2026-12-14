@@ -28,7 +28,7 @@ jobs:
         env:
           ACU_CHATGPT_INSTALL_SMOKE: '1'
         shell: pwsh
-        run: go test -run '^TestOfficialChatGPTInstallSmoke$' -v -timeout 35m .
+        run: go test -count=1 -run '^TestOfficialChatGPTInstallSmoke$' -v -timeout 35m .
       - name: Exercise unauthenticated official desktop login UI
         shell: pwsh
         run: |
