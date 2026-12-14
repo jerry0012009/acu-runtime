@@ -1,3 +1,44 @@
+## Runtime 0.1.179 / Magpie 0.1.6466
+
+Runtime 0.1.178 bundled Magpie v0.1.6343. The new pin is the official
+[yetone/magpie v0.1.6466 stable release](https://github.com/yetone/magpie/releases/tag/v0.1.6466)
+(published 2026-12-14T19:00:46Z; not a draft or pre-release; the tag is a
+lightweight tag on commit `0f39b02bce2909c0c68f716d1674a0bd7aa15c40`). It was
+the latest stable release when pinned. v0.1.6464 and v0.1.6465 were checked
+earlier and superseded the same day.
+
+All four CLI binaries matched upstream `SHA256SUMS`. The Ed25519 signature in
+`SHA256SUMS.sig` was verified with the public key embedded in
+[Magpie's release verifier](https://github.com/yetone/magpie/blob/v0.1.6466/internal/update/signed.go),
+over the message `"magpie release 0.1.6466\n"` followed by the exact
+`SHA256SUMS` bytes (the version has no `v` prefix; the `v`-prefixed message
+fails).
+
+| Platform | Official CLI | SHA-256 |
+| --- | --- | --- |
+| Windows x64 | `magpie-cli-windows-amd64.exe` | `07f6460b6c16b75653819576651407dc5972f700e292ce4899a091c573a85aaf` |
+| Windows ARM64 fallback | `magpie-cli-windows-arm64.exe` | `a3229918602230836705e07af56d65c0189ec61591aced92c1f411097135dce4` |
+| macOS Intel | `magpie-cli-darwin-amd64` | `c9cedb9911c39c100f7925a31872abdb64b4cb11f957b5a45d6cdc9c6d81c458` |
+| macOS Apple Silicon | `magpie-cli-darwin-arm64` | `a0343ef9dafcb2195a882dee8daa4cea9f8ef4362b3dba32e779731fbdd53754` |
+
+v0.1.6465 to v0.1.6466 is 17 commits and 74 files. Its notes include
+"Removed an unnecessary OpenAI authentication check on a T3 Code / Codex
+instance". The source change (commit `9e4c1d6c`) adds
+`model_providers.magpie.requires_openai_auth=false` to the launch arguments of
+T3 Code's `magpie-codex` instance only (`internal/agent/t3code.go`). It does not
+touch `internal/agent/codex.go`, which writes the Codex desktop configuration,
+and no file in the diff covers the Codex login server or the OAuth callback.
+Runtime has no reference to T3 Code or `launchArgs`. So this change is not a
+ChatGPT Desktop login fix and, from the code read here, has no effect on
+Runtime's glue. The other changes touch the Claude Code `/model` tier-row
+toggle, gateway search/reader retries, usage heatmap caching, browser MCP wait
+limits, WSL/Alma agent management and GUI pages.
+
+This is a kernel upgrade only. It does not establish a fix for Windows ChatGPT
+Desktop `failed to start login server` / `os error 10013`, and it does not prove
+the account authorization step works. Those are tracked as separate items in
+the PR description.
+
 ## Runtime 0.1.114 Mac Update Installation
 
 Mac arm64/amd64 can check, download and install an architecture-matched official

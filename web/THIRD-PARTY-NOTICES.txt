@@ -8,7 +8,7 @@ Magpie remains the unchanged official distribution.
 
 Magpie
 Source: https://github.com/yetone/magpie
-Pinned kernel release and isolated UI integration: v0.1.6343
+Pinned kernel release and isolated UI integration: v0.1.6466
 The runtime reuses an existing executable when available. Development
 installers bundle the verified CLI executable from the release above.
 Upstream source assets used for isolated integration tests are not bundled here.

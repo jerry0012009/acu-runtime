@@ -196,6 +196,30 @@ func TestNativeGPTProxyThroughOfficialKernel(t *testing.T) {
 			}
 			delete(before, "accountProxies")
 			delete(after, "accountProxies")
+			// Magpie v0.1.6465 stamps a provider's "edited" time on every user
+			// save (internal/provider/edited.go, stampEdits). It is kernel
+			// bookkeeping, not a Runtime change. Accept it only as a valid time
+			// that did not move backwards; every other field must stay equal.
+			// A kernel that does not stamp must leave it absent on both sides.
+			beforeEdited, afterEdited := before["edited"], after["edited"]
+			delete(before, "edited")
+			delete(after, "edited")
+			if len(afterEdited) == 0 {
+				if len(beforeEdited) != 0 {
+					t.Fatalf("native save dropped the edited stamp: %s", beforeEdited)
+				}
+			} else {
+				stamped, parseErr := time.Parse(time.RFC3339Nano, strings.Trim(string(afterEdited), `"`))
+				if parseErr != nil {
+					t.Fatalf("native save wrote an invalid edited stamp %s: %v", afterEdited, parseErr)
+				}
+				if len(beforeEdited) != 0 {
+					previous, parseErr := time.Parse(time.RFC3339Nano, strings.Trim(string(beforeEdited), `"`))
+					if parseErr != nil || stamped.Before(previous) {
+						t.Fatalf("native edited stamp moved backwards: %s -> %s (%v)", beforeEdited, afterEdited, parseErr)
+					}
+				}
+			}
 			if !reflect.DeepEqual(before, after) {
 				for k, field := range before {
 					if string(after[k]) != string(field) {
