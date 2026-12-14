@@ -8,22 +8,40 @@ permissions:
   contents: read
 jobs:
   windows:
+    name: windows (${{ matrix.variant }})
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [published-0.1.178, candidate-0.1.179]
     steps:
       - uses: actions/checkout@v4
-      - name: Download and verify published Runtime
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          python scripts/download-release.py jerry0012009/acu-runtime v0.1.178 ACU-Runtime-0.1.178-windows-amd64-Setup.exe 7192ff6042eb0a6ab7bc287aedfd051321116111986c54bd4618b0376a06b70d dist/published-runtime.exe
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Install published Runtime
-        shell: pwsh
-        run: ./scripts/smoke-windows-install.ps1 -Installer (Resolve-Path dist/published-runtime.exe).Path -Version '0.1.178'
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Download and verify published Runtime
+        if: startsWith(matrix.variant, 'published')
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          python scripts/download-release.py jerry0012009/acu-runtime v0.1.178 ACU-Runtime-0.1.178-windows-amd64-Setup.exe 7192ff6042eb0a6ab7bc287aedfd051321116111986c54bd4618b0376a06b70d dist/runtime-setup.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build candidate Runtime installer
+        if: startsWith(matrix.variant, 'candidate')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          ./scripts/build-windows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item -LiteralPath 'dist/windows-amd64/ACU Runtime Setup.exe' -Destination dist/runtime-setup.exe
+      - name: Install Runtime
+        shell: pwsh
+        run: |
+          $version = if ('${{ matrix.variant }}' -like 'published*') { '0.1.178' } else { '0.1.179' }
+          ./scripts/smoke-windows-install.ps1 -Installer (Resolve-Path dist/runtime-setup.exe).Path -Version $version
       - name: Install official ChatGPT desktop package
         env:
           ACU_CHATGPT_INSTALL_SMOKE: '1'
@@ -32,13 +50,14 @@ jobs:
       - name: Exercise unauthenticated official desktop login UI
         shell: pwsh
         run: |
+          $version = if ('${{ matrix.variant }}' -like 'published*') { '0.1.178' } else { '0.1.179' }
           $runtimeRoot = Join-Path $env:LOCALAPPDATA 'Programs/ACU Runtime'
-          ./scripts/test-codex-desktop-login-ui.ps1 -RuntimeRoot $runtimeRoot -RuntimeVersion '0.1.178'
-      - name: Upload UI evidence (JSON redacted; screenshots from isolated runner)
+          ./scripts/test-codex-desktop-login-ui.ps1 -RuntimeRoot $runtimeRoot -RuntimeVersion $version
+      - name: Upload UI evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: codex-desktop-login-ui-windows
+          name: codex-desktop-login-ui-${{ matrix.variant }}
           path: |
             ${{ runner.temp }}/acu-codex-desktop-login-ui/result.json
             ${{ runner.temp }}/acu-codex-desktop-login-ui/*.png

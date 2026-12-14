@@ -244,6 +244,39 @@ function Invoke-LoginAttempt([string]$Label) {
     Save-Evidence
 }
 
+function Invoke-CancelAttempt([string]$Label) {
+    # Press the official "Cancel sign-in" button, then record whether the
+    # callback listener is released.
+    $cancel = $null
+    $deadline = (Get-Date).AddSeconds(20)
+    do {
+        foreach ($window in Get-UiWindows) {
+            $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Cancel sign-in')
+            $cancel = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($cancel) { break }
+        }
+        if (!$cancel) { Start-Sleep -Seconds 1 }
+    } until ($cancel -or (Get-Date) -gt $deadline)
+    $invoked = $false
+    $cancelError = ''
+    if ($cancel) {
+        try {
+            $cancel.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $invoked = $true
+        } catch { $cancelError = Sanitize $_.Exception.Message }
+    }
+    Start-Sleep -Seconds 6
+    $script:evidence.attempts += [ordered]@{
+        label = $Label
+        cancelControlFound = [bool]$cancel
+        cancelInvoked = $invoked
+        cancelError = $cancelError
+        afterPorts = Get-PortSnapshot "$Label-after"
+        screenshot = Save-Screenshot $Label
+    }
+    Save-Evidence
+}
+
 function Start-ChatGPT {
     $command = Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App' -PassThru
     Start-Sleep -Seconds 30
@@ -352,6 +385,7 @@ try {
     }
     $script:evidence.runtime = [ordered]@{
         version = $runtimeInfo.status.version
+        kernelVersion = $(try { (Invoke-RestMethod 'http://127.0.0.1:3425/' -TimeoutSec 5).version } catch { "unavailable: $($_.Exception.Message)" })
         ready = $runtimeInfo.status.ready
         beforeCodex = @($before.agents | Where-Object id -eq 'codex' | Select-Object detected,connected,configFound,canConnect)
         configureResult = @($configure.agents | Where-Object id -eq 'codex' | Select-Object wired,drift)
@@ -362,6 +396,8 @@ try {
 
     Start-ChatGPT | Out-Null
     Invoke-LoginAttempt 'runtime-running-after-disconnect'
+    Invoke-CancelAttempt 'runtime-running-cancel'
+    Invoke-LoginAttempt 'runtime-running-retry-after-cancel'
     Stop-ChatGPT
     Start-ChatGPT | Out-Null
     Invoke-LoginAttempt 'runtime-running-reopen'
