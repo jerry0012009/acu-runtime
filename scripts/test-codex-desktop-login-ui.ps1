@@ -312,6 +312,7 @@ try {
     Start-ChatGPT | Out-Null
     Invoke-LoginAttempt 'runtime-running-after-disconnect'
     Stop-ChatGPT
+    Start-ChatGPT | Out-Null
     Invoke-LoginAttempt 'runtime-running-reopen'
     Stop-ChatGPT
 
