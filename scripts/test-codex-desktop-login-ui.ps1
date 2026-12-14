@@ -125,12 +125,13 @@ function Dump-UiElement($Element, [int]$Depth = 0) {
 
 function Find-LoginButton {
     foreach ($window in Get-UiWindows) {
-        $buttons = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-            $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button'
-        })
-        foreach ($button in $buttons) {
-            if ((Sanitize $button.Current.Name) -match '(?i)log\s*in|sign\s*in|登录|登入') {
-                return $button
+        $elements = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
+        foreach ($element in $elements) {
+            if ((Sanitize $element.Current.Name) -match '(?i)continue to sign\s*in|log\s*in|sign\s*in|登录|登入') {
+                try {
+                    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern) | Out-Null
+                    return $element
+                } catch {}
             }
         }
     }
