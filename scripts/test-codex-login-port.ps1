@@ -93,12 +93,12 @@ function Get-PortConfiguration {
 }
 
 function Invoke-CodexLoginProbe([string]$Label, [string]$Executable, [int]$Seconds = 8) {
-    $home = Join-Path $outputRoot "codex-home-$Label"
-    New-Item -ItemType Directory -Force -Path $home | Out-Null
+    $codexHome = Join-Path $outputRoot "codex-home-$Label"
+    New-Item -ItemType Directory -Force -Path $codexHome | Out-Null
     $stdout = Join-Path $outputRoot "$Label.stdout"
     $stderr = Join-Path $outputRoot "$Label.stderr"
     $before = Get-LocalPortSnapshot "$Label-before"
-    $process = Start-Process -FilePath $Executable -ArgumentList @('login') -WorkingDirectory $home -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment @{ CODEX_HOME = $home }
+    $process = Start-Process -FilePath $Executable -ArgumentList @('login') -WorkingDirectory $codexHome -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment @{ CODEX_HOME = $codexHome }
     Start-Sleep -Seconds $Seconds
     $during = Get-LocalPortSnapshot "$Label-during"
     $treeListeners = @(Get-TreeListeners $process.Id)
@@ -129,11 +129,11 @@ function Invoke-CodexLoginProbe([string]$Label, [string]$Executable, [int]$Secon
 }
 
 function Invoke-DeviceAuthProbe([string]$Executable) {
-    $home = Join-Path $outputRoot 'codex-home-device-auth'
-    New-Item -ItemType Directory -Force -Path $home | Out-Null
+    $codexHome = Join-Path $outputRoot 'codex-home-device-auth'
+    New-Item -ItemType Directory -Force -Path $codexHome | Out-Null
     $stdout = Join-Path $outputRoot 'device-auth.stdout'
     $stderr = Join-Path $outputRoot 'device-auth.stderr'
-    $process = Start-Process -FilePath $Executable -ArgumentList @('login', '--device-auth') -WorkingDirectory $home -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment @{ CODEX_HOME = $home }
+    $process = Start-Process -FilePath $Executable -ArgumentList @('login', '--device-auth') -WorkingDirectory $codexHome -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Environment @{ CODEX_HOME = $codexHome }
     Start-Sleep -Seconds 20
     $exited = $process.HasExited
     $exitCode = $null
