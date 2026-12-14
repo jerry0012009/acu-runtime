@@ -123,7 +123,7 @@ function Dump-UiElement($Element, [int]$Depth = 0) {
     return $rows
 }
 
-$script:OfficialAccountPattern = '(?i)^(continue with chatgpt|sign in with chatgpt|log in with chatgpt|continue with your chatgpt account|sign in with your chatgpt account)$'
+$script:OfficialAccountPattern = '(?i)^(continue to sign in|continue with chatgpt|sign in with chatgpt|log in with chatgpt|continue with your chatgpt account|sign in with your chatgpt account)$'
 $script:ProviderEntryPattern = '(?i)another way|api key|bedrock|google cloud|gateway|custom provider|azure|vertex|back$'
 
 function Get-InitialButtons {
@@ -134,6 +134,18 @@ function Get-InitialButtons {
         }
     }
     return $rows
+}
+
+function Wait-OfficialAccountControl([int]$Seconds = 45) {
+    # Chromium builds the web accessibility tree lazily; poll until the page
+    # content is exposed or the time is up.
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    do {
+        $found = Find-LoginButton
+        if ($found) { return $found }
+        Start-Sleep -Seconds 2
+    } until ((Get-Date) -gt $deadline)
+    return $null
 }
 
 function Find-LoginButton {
@@ -174,9 +186,11 @@ function Save-Screenshot([string]$Label) {
 function Invoke-LoginAttempt([string]$Label) {
     $beforePorts = Get-PortSnapshot "$Label-before"
     $beforeProcesses = Get-ProcessSnapshot "$Label-before"
+    $button = Wait-OfficialAccountControl
     $initialButtons = @(Get-InitialButtons)
     $initialScreenshot = Save-Screenshot "$Label-initial"
-    $button = Find-LoginButton
+    $targetRect = ''
+    if ($button) { $targetRect = [string]$button.Current.BoundingRectangle }
     $clicked = $false
     $clickError = ''
     $patternUsed = ''
@@ -209,6 +223,8 @@ function Invoke-LoginAttempt([string]$Label) {
         initialButtons = $initialButtons
         initialScreenshot = $initialScreenshot
         officialAccountControlFound = [bool]$button
+        clickedControlName = if ($button) { Sanitize $button.Current.Name } else { '' }
+        clickedControlRect = $targetRect
         loginButtonFound = [bool]$button
         loginButtonName = if ($button) { Sanitize $button.Current.Name } else { '' }
         clicked = $clicked
