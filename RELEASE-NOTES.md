@@ -1,3 +1,7 @@
+# ACU Runtime 0.1.179
+
+随包内核更新至官方 Magpie v0.1.6465，已核对官方 SHA256SUMS 及其 Ed25519 签名，保留协议翻译、原有用户配置和 ACU 接入。该升级只是内核更新：Windows ChatGPT 桌面端「failed to start login server / os error 10013」未被证明修复，账号授权步骤也尚未验证。
+
 # ACU Runtime 0.1.178
 
 Runtime 价格页现在直接消费 Router 公共 pricing 的 `capability_benchmark` 字段。随包不再维护第二份 AA 评分表，GPT-6.3 Astra 的 v5.0.2 六档评分、来源和观测日期由当前 Router 生产价目表提供。

@@ -1,3 +1,34 @@
+## Runtime 0.1.179 / Magpie 0.1.6465
+
+Runtime 0.1.178 bundled Magpie v0.1.6343. The new pin is the official
+[yetone/magpie v0.1.6465 stable release](https://github.com/yetone/magpie/releases/tag/v0.1.6465)
+(published 2026-12-14T16:38:06Z; not a draft or pre-release; the tag is a
+lightweight tag on commit `c670e1db198a9a29e33104ee27ffa0ce945587bb`). It was
+the latest stable release when pinned. v0.1.6464 was checked first and
+superseded within the hour.
+
+All four CLI binaries matched upstream `SHA256SUMS`. The Ed25519 signature in
+`SHA256SUMS.sig` was verified with the public key embedded in
+[Magpie's release verifier](https://github.com/yetone/magpie/blob/v0.1.6465/internal/update/signed.go),
+over the message `"magpie release 0.1.6465\n"` followed by the exact
+`SHA256SUMS` bytes (the version has no `v` prefix; the `v`-prefixed message
+fails).
+
+| Platform | Official CLI | SHA-256 |
+| --- | --- | --- |
+| Windows x64 | `magpie-cli-windows-amd64.exe` | `da3de9477e9aca50a54d21833ac1d627c465b8695711811ff9577c1163dae0a8` |
+| Windows ARM64 fallback | `magpie-cli-windows-arm64.exe` | `28a3216fcbc6783f16e747fbc04362892f04a8b52e305ad4f0f48c6182370f44` |
+| macOS Intel | `magpie-cli-darwin-amd64` | `854c823efaff093fd7e094432084ad0ace5f2cacff561d723d530a6ab4700426` |
+| macOS Apple Silicon | `magpie-cli-darwin-arm64` | `8c55255a52cf97630906fbb812ddd8b49d12b418245f0a7d7d391bb1a3b647f7` |
+
+The upstream v0.1.6465 notes list gateway compaction-trigger handling,
+Responses failover recognition of foreign encrypted-reasoning refusals,
+and Gateway Models listing changes. None concerns the ChatGPT Desktop login
+server. This is a kernel upgrade only. It does not establish a fix for Windows
+ChatGPT Desktop `failed to start login server` / `os error 10013`, and it does
+not prove the account authorization step works. Those are tracked as separate
+items in the PR description.
+
 ## Runtime 0.1.114 Mac Update Installation
 
 Mac arm64/amd64 can check, download and install an architecture-matched official
