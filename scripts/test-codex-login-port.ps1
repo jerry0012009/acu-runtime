@@ -189,14 +189,14 @@ if (!$runtimeOrigin) { throw 'Published Runtime did not reach ready state' }
 
 $runtimeListeners = @(Get-TreeListeners $runtime.Id)
 $runningState = Get-LocalPortSnapshot 'runtime-running-before-codex'
-$runningProbe = Invoke-CodexLoginProbe 'runtime-running-codex-off'
+$runningProbe = Invoke-CodexLoginProbe 'runtime-running-codex-off' $codex
 $runningStateAfter = Get-LocalPortSnapshot 'runtime-running-after-codex'
 $runningSettings = Get-PortConfiguration
 
 & taskkill.exe /PID $runtime.Id /T /F | Out-Null
 Start-Sleep -Seconds 3
 $stoppedState = Get-LocalPortSnapshot 'runtime-stopped'
-$stoppedProbe = Invoke-CodexLoginProbe 'runtime-stopped-codex-off'
+$stoppedProbe = Invoke-CodexLoginProbe 'runtime-stopped-codex-off' $codex
 $deviceProbe = Invoke-DeviceAuthProbe $deviceCodex
 
 $excluded = @(netsh.exe interface ipv4 show excludedportrange protocol=tcp 2>&1 | Out-String)
