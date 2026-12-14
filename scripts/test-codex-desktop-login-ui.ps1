@@ -126,7 +126,7 @@ function Dump-UiElement($Element, [int]$Depth = 0) {
 function Find-LoginButton {
     foreach ($window in Get-UiWindows) {
         $buttons = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | Where-Object {
-            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button
+            $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button'
         })
         foreach ($button in $buttons) {
             if ((Sanitize $button.Current.Name) -match '(?i)log\s*in|sign\s*in|登录|登入') {
