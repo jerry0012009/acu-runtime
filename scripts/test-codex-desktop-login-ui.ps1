@@ -124,11 +124,16 @@ function Dump-UiElement($Element, [int]$Depth = 0) {
 }
 
 function Find-LoginButton {
+    $names = 'Continue to sign in', 'Sign in another way', 'Log in', '登录', '登入'
+    $scope = [System.Windows.Automation.TreeScope]::Descendants
     foreach ($window in Get-UiWindows) {
-        $elements = @($window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition))
-        foreach ($element in $elements) {
-            $name = [string]$element.Current.Name
-            if ($name -eq 'Continue to sign in' -or $name -eq 'Sign in another way' -or $name -eq 'Log in' -or $name -eq '登录' -or $name -eq '登入') {
+        foreach ($name in $names) {
+            $condition = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::NameProperty,
+                $name
+            )
+            $element = $window.FindFirst($scope, $condition)
+            if ($element) {
                 return $element
             }
         }
