@@ -32,6 +32,8 @@ The original external-lock test reinstalled identical files and could miss a fai
 
 [Windows job 152853547601](https://github.com/jerry0012009/acu-runtime/actions/runs/49631502869/job/152853547601) on `41a75a34bc5dc50a3b67457c5ed4a8acb56e185e` passed the cross-version replacement, failed update, byte checks, restart of 0.1.178 with kernel 6343, and successful three-helper upgrade. The desktop window had 48 UI Automation elements including Continue but no New chat or ACU label. The next check handles a bounded first-run Continue sequence on the disposable profile with authentication and consent screens excluded, keeping the original chat and label requirements.
 
+[Windows job 152859138157](https://github.com/jerry0012009/acu-runtime/actions/runs/49633057344/job/152859138157) on `50945667ef035799a6dfa909fb6fbcfc78a70134` repeated the rollback and upgrade checks successfully. The desktop remained at “Which best describes your work?” without reaching New chat. The retest selects Engineering on that specific disposable first-run screen before Continue.
+
 ## Rollback limits
 
 Setup retries only confirmed executable conflicts after a grace period. A headless helper may need forced exit and its active operation may be interrupted. Persistent relaunch, third-party locks and permissions can still prevent installation. Backups cover file replacement, digest verification, launch and early process exit, not later service health. Failed rollback retains `.acu-update-backup-*` files. Reverting the PR changes the bundled version and installer for future builds only. An existing local label can be reset via the native Account name setting.

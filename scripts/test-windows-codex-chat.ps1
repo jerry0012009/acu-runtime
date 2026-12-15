@@ -56,6 +56,27 @@ function Show-DesktopState($Controls) {
     } | ForEach-Object { $_.Current.Name } | Sort-Object -Unique | Select-Object -First 24)
     Write-Host "Desktop captions before send=$($captions -join ' | ')"
 }
+function Select-FixtureRole($Role) {
+    # Chromium may expose the caption as a child of a radio or list item.
+    $item = $Role
+    for ($i = 0; $i -lt 3 -and $item -and $item.Current.ProcessId -eq $window.Current.ProcessId; $i++) {
+        $action = $null
+        if ($item.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$action)) {
+            $action.Select()
+            return
+        }
+        if ($item.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$action)) {
+            $action.Invoke()
+            return
+        }
+        if ($item.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$action)) {
+            if ($action.Current.ToggleState -eq [Windows.Automation.ToggleState]::Off) { $action.Toggle() }
+            return
+        }
+        $item = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($item)
+    }
+    throw 'No selection action for the fixture role'
+}
 $origin = $null
 $token = $null
 $fixture = $null
@@ -105,6 +126,7 @@ try {
     Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
     $deadline = (Get-Date).AddSeconds(90)
     $visited = @{}
+    $roleSelected = $false
     do {
         Start-Sleep -Seconds 3
         $controls = @(Get-DesktopControls)
@@ -113,6 +135,22 @@ try {
         if ($newChat) { break }
         $forward = @($buttons | Where-Object { $_.Current.Name -ceq 'Continue' })
         $screen = ($controls | ForEach-Object { $_.Current.Name }) -join ' '
+        if ($screen.Contains('Which best describes your work?')) {
+            if (!$roleSelected) {
+                $role = $controls | Where-Object { $_.Current.Name -ceq 'Engineering' -and !$_.Current.IsOffscreen } | Select-Object -First 1
+                if (!$role) { continue }
+                Select-FixtureRole $role
+                $roleSelected = $true
+                Write-Output 'Selected Engineering on disposable desktop onboarding'
+                continue
+            }
+            if ($forward.Count -eq 1 -and !$visited.ContainsKey('role')) {
+                $visited['role'] = $true
+                $forward[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Write-Output 'Advanced past desktop work selection'
+            }
+            continue
+        }
         if ($forward.Count -eq 1 -and $visited.Count -lt 4 -and !$visited.ContainsKey($screen) -and
             $screen -notmatch 'sign in|log in|login|accept|agree|terms|grant|authorize|permission|password|email|api key|subscribe|purchase|trust this') {
             Show-DesktopState $controls
