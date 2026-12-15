@@ -129,6 +129,25 @@ func TestAgentSetupUsesExactNativeModelAndPreservesOtherSettings(t *testing.T) {
 	testNativeDesktopSetup(t)
 }
 
+func TestCodexUnavailableVsMissingSource(t *testing.T) {
+	for _, test := range []struct{ agents, reason string }{
+		{`[]`, "尚未检测到 Codex"},
+		{`[{"id":"codex","cliMissing":true}]`, "尚未检测到 Codex"},
+		{`[{"id":"codex","fields":[{"key":"model","options":[{"ref":"other/gpt-6.3-astra","value":"other/gpt-6.3-astra"}]}]}]`, "没有所选来源"},
+	} {
+		host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != "GET" || r.URL.Path != "/api/state" {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			}
+			fmt.Fprintf(w, `{"agents":%s}`, test.agents)
+		}))
+		result := setupRequest(host, `{"agent":"codex","provider":"acu-runtime","model":"gpt-6.3-astra"}`)
+		if result.Code != http.StatusBadRequest || !strings.Contains(result.Body.String(), test.reason) {
+			t.Errorf("%s: %d %s", test.agents, result.Code, result.Body)
+		}
+	}
+}
+
 func TestNativeWriteErrorIsReturnedWithoutPollingOrReplaying(t *testing.T) {
 	writes := 0
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

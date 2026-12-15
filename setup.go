@@ -181,6 +181,10 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		case input.Model != "":
 			main = pickACU(before.Fields, "model", input.Provider, input.Model)
 			if main == "" {
+				if input.Agent == "codex" && (before.ID == "" || before.CLIMissing) {
+					host.json(response, 400, map[string]string{"error": "ACU内核尚未检测到 Codex。请先打开一次应用，再重新检测"})
+					return
+				}
 				host.json(response, 400, map[string]string{"error": "ACU内核当前没有所选来源的模型选项，未替换成其他来源"})
 				return
 			}
