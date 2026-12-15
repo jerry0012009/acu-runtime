@@ -79,6 +79,12 @@ func (host *server) forgetAccount() {
 	host.account.session, host.account.ticket = loginTicket{}, loginTicket{}
 	host.account.userID, host.account.expires = 0, 0
 	host.account.mu.Unlock()
+	host.tapnow.Lock()
+	delete(host.tapnow.grants, "companion")
+	if host.desktop {
+		_ = os.Remove(host.tapnow.pairPath())
+	}
+	host.tapnow.Unlock()
 	if host.accountFile != "" {
 		_ = os.Remove(host.accountFile)
 	}

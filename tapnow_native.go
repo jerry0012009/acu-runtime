@@ -21,6 +21,8 @@ import (
 )
 
 const tapnowNativeName = "com.acucompute.tapnow"
+const tapnowReplyLimit = 1000 << 10
+const tapnowReplyTooLarge = "Runtime 回复过大，请减少素材或缩短请求后重试"
 
 // Stable unpacked-extension identities from the ZIP manifest public keys.
 // These identify callers; they do not authenticate unsigned extension code.
@@ -60,6 +62,9 @@ func tapnowAPIBase(raw string) (string, error) {
 }
 
 type tapnowGrant struct {
+	Pair            *tapnowPair
+	Owner           string
+	KeyHash         string
 	ID              string
 	Provider        string
 	Model           string
@@ -79,15 +84,18 @@ type tapnowNativeSession struct {
 }
 
 type tapnowNativeMessage struct {
-	Action  string `json:"action"`
-	Origin  string `json:"origin,omitempty"`
-	Grant   string `json:"grant,omitempty"`
-	Version string `json:"version"`
-	Success bool   `json:"success,omitempty"`
-	URL     string `json:"url,omitempty"`
+	Call    *tapnowCall `json:"call,omitempty"`
+	Action  string      `json:"action"`
+	Origin  string      `json:"origin,omitempty"`
+	Grant   string      `json:"grant,omitempty"`
+	Version string      `json:"version"`
+	Success bool        `json:"success,omitempty"`
+	URL     string      `json:"url,omitempty"`
 }
 
 type tapnowNativeReply struct {
+	Settings  *tapnowConfigSettings   `json:"settings,omitempty"`
+	Result    *tapnowResult           `json:"result,omitempty"`
 	OK        bool                    `json:"ok"`
 	Confirmed bool                    `json:"confirmed,omitempty"`
 	Grant     string                  `json:"grant,omitempty"`
@@ -139,6 +147,9 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 			s.cancel()
 		}
 		delete(s.grants, edition)
+		if edition == "companion" {
+			_ = os.Remove(s.pairPath())
+		}
 		s.Unlock()
 		host.json(w, 200, s.snapshot())
 		return
@@ -162,6 +173,9 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 	// A failed new configuration must not leave an earlier success visible.
 	if install {
 		delete(s.grants, edition)
+		if edition == "companion" {
+			_ = os.Remove(s.pairPath())
+		}
 	}
 	s.preparing, s.phase, s.message, s.cancel = edition, "checking", "", cancel
 	if s.nativeToken == "" {
@@ -196,12 +210,16 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		s.Unlock()
 		host.json(w, 400, map[string]string{"error": message})
 	}
+	owner := host.tapnowOwner()
+	keyHash := ""
 	if edition == "companion" {
 		// Validate before opening Chrome, but discard the credential immediately.
-		if _, err := host.tapnowCredential(ctx, provider, model); err != nil {
+		config, err := host.tapnowCredential(ctx, provider, model)
+		if err != nil {
 			fail(err)
 			return
 		}
+		keyHash = tapnowHash(config.APIKey)
 	}
 	if install {
 		catalog, err := fetchTapnowCatalog(ctx, client, endpoint)
@@ -269,7 +287,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		host.json(w, 400, map[string]string{"error": "本机连接组件未准备完成，请重试"})
 		return
 	}
-	grant := &tapnowGrant{ID: secret(), Provider: provider, Model: model, Phase: "waiting", RequiredVersion: requiredVersion, ReloadRequired: reloadRequired, Expires: time.Now().Add(5 * time.Minute)}
+	grant := &tapnowGrant{Owner: owner, KeyHash: keyHash, ID: secret(), Provider: provider, Model: model, Phase: "waiting", RequiredVersion: requiredVersion, ReloadRequired: reloadRequired, Expires: time.Now().Add(5 * time.Minute)}
 	s.Lock()
 	if ctx.Err() != nil {
 		s.Unlock()
@@ -280,6 +298,9 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		s.grants = map[string]*tapnowGrant{}
 	}
 	s.grants[edition] = grant
+	if edition == "companion" {
+		_ = os.Remove(s.pairPath())
+	}
 	s.Unlock()
 	// Extension pages may be blocked when launched from an external process,
 	// even with a valid local extension ID. Native connection is extension-owned.
@@ -369,16 +390,21 @@ func (host *server) tapnowNativeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var msg tapnowNativeMessage
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, tapnowRequestLimit))
 	dec.DisallowUnknownFields()
 	if dec.Decode(&msg) != nil || dec.Decode(&struct{}{}) != io.EOF || !releaseVersionPattern.MatchString(msg.Version) {
 		host.json(w, 400, tapnowNativeReply{Error: "invalid native message"})
 		return
 	}
 	edition := tapnowOriginEdition(msg.Origin)
+	if edition == "companion" && (msg.Action == "pair" || msg.Action == "restore" || msg.Action == "commit" || msg.Action == "reject" || msg.Action == "request") {
+		host.tapnowManaged(w, r, msg)
+		return
+	}
+	owner := host.tapnowOwner()
 	s.Lock()
 	g := s.grants[edition]
-	if edition == "" || g == nil || (g.Phase != "configured" && time.Now().After(g.Expires)) {
+	if edition == "" || g == nil || g.Pair != nil || (edition == "companion" && owner != g.Owner) || (g.Phase != "configured" && time.Now().After(g.Expires)) {
 		s.Unlock()
 		host.json(w, 409, tapnowNativeReply{Error: "请先在 ACU Runtime 点击接入；授权五分钟内有效"})
 		return
@@ -438,6 +464,9 @@ func (host *server) tapnowNativeAPI(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
 		config, err = host.tapnowCredential(ctx, provider, model)
+		if err == nil && (tapnowHash(config.APIKey) != g.KeyHash || host.tapnowOwner() != g.Owner) {
+			err = errors.New("连接已改变")
+		}
 	}
 	s.Lock()
 	defer s.Unlock()
@@ -455,11 +484,15 @@ func (host *server) tapnowNativeAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func readNativeFrame(in io.Reader) ([]byte, error) {
+	return readBoundedFrame(in, 16<<10)
+}
+
+func readBoundedFrame(in io.Reader, limit uint32) ([]byte, error) {
 	var length uint32
 	if err := binary.Read(in, binary.LittleEndian, &length); err != nil {
 		return nil, err
 	}
-	if length == 0 || length > 16<<10 {
+	if length == 0 || length > limit {
 		return nil, errors.New("invalid native frame")
 	}
 	body := make([]byte, length)
@@ -472,7 +505,7 @@ func writeNativeFrame(out io.Writer, value any) error {
 	if err != nil {
 		return err
 	}
-	if len(body) > 64<<10 {
+	if len(body) > tapnowReplyLimit {
 		return errors.New("native reply too large")
 	}
 	if err = binary.Write(out, binary.LittleEndian, uint32(len(body))); err != nil {
@@ -489,14 +522,23 @@ func runTapnowNative(origin string, in io.Reader, out io.Writer) error {
 	if tapnowOriginEdition(origin) == "" {
 		return fail("untrusted extension origin")
 	}
-	body, err := readNativeFrame(in)
+	body, err := readBoundedFrame(in, tapnowRequestLimit)
 	if err != nil {
 		return fail("invalid native frame")
 	}
 	var msg tapnowNativeMessage
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&msg) != nil || dec.Decode(&struct{}{}) != io.EOF || msg.Origin != "" || !releaseVersionPattern.MatchString(msg.Version) || (msg.Action != "connect" && msg.Action != "ack") {
+	if dec.Decode(&msg) != nil || dec.Decode(&struct{}{}) != io.EOF || msg.Origin != "" || !releaseVersionPattern.MatchString(msg.Version) {
+		return fail("invalid native message")
+	}
+	switch msg.Action {
+	case "pair", "restore", "commit", "reject", "request":
+		if tapnowOriginEdition(origin) != "companion" {
+			return fail("untrusted extension origin")
+		}
+	case "connect", "ack":
+	default:
 		return fail("invalid native message")
 	}
 	root, err := (&tapnowState{}).directory()
@@ -520,6 +562,9 @@ func runTapnowNative(origin string, in io.Reader, out io.Writer) error {
 	msg.Origin = origin
 	body, _ = json.Marshal(msg)
 	timeout := 30 * time.Second
+	if msg.Action == "request" {
+		timeout = 5 * time.Minute
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", session.Origin+"/runtime/tapnow/native", bytes.NewReader(body))
@@ -535,7 +580,7 @@ func runTapnowNative(origin string, in io.Reader, out io.Writer) error {
 	}
 	defer res.Body.Close()
 	var reply tapnowNativeReply
-	if json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&reply) != nil {
+	if json.NewDecoder(io.LimitReader(res.Body, tapnowReplyLimit)).Decode(&reply) != nil {
 		return fail("invalid native reply")
 	}
 	return writeNativeFrame(out, reply)
