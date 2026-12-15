@@ -140,7 +140,7 @@ func (host *server) nativeGPTKernel(ctx context.Context) (nativeGPTKernel, error
 	}
 	version := strings.TrimPrefix(s.Version, "v")
 	// An existing standalone copy can still be the last qualified kernel.
-	if version != strings.TrimPrefix(kernelVersion, "v") && version != "0.1.5066" {
+	if version != strings.TrimPrefix(kernelVersion, "v") && version != "0.1.6525" && version != "0.1.5066" {
 		return s, errors.New("当前 ACU内核版本未通过代理配置兼容验证")
 	}
 	if strings.HasPrefix(s.Dir, "~/") || strings.HasPrefix(s.Dir, `~\`) {

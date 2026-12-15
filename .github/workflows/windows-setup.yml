@@ -6,6 +6,7 @@ on:
       - 'install*.go'
       - 'internal/installfiles/**'
       - 'scripts/*windows*.ps1'
+      - 'scripts/windows-chat-fixture.py'
       - '.github/workflows/windows-setup.yml'
   workflow_dispatch:
 permissions:
@@ -13,11 +14,11 @@ permissions:
 jobs:
   first-install:
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        package: [published, candidate, restricted-temp]
+        package: [published, candidate, restricted-temp, hot-upgrade]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -44,9 +45,28 @@ jobs:
         run: |
           go test -v -tags setup ./cmd/setup
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -v ./internal/installfiles
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -v -run '^TestSetupWithLockedInstalledFile$' .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe'
+      - name: Exercise running 0.1.178 handoff, external lock and rollback
+        if: matrix.package == 'hot-upgrade'
+        shell: pwsh
+        run: |
+          python scripts/download-release.py jerry0012009/acu-runtime v0.1.178 ACU-Runtime-0.1.178-windows-amd64-Setup.exe 7192ff6042eb0a6ab7bc287aedfd051321116111986c54bd4618b0376a06b70d dist/previous.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/smoke-windows-install.ps1 -PreviousInstaller dist/previous.exe -PreviousVersion '0.1.178' -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -ExerciseLocks
+      - name: Verify the official desktop with a local Responses fixture
+        if: matrix.package == 'hot-upgrade'
+        shell: pwsh
+        env:
+          GH_TOKEN: ''
+          ACU_CHATGPT_INSTALL_SMOKE: '1'
+        run: |
+          go test -count=1 -run '^TestOfficialChatGPTInstallSmoke$' -v -timeout 35m .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/test-windows-codex-chat.ps1
       - name: Test candidate when Windows denies execution from staging
         if: matrix.package == 'restricted-temp'
         shell: pwsh

@@ -458,6 +458,16 @@ test('Codex login entry is absent for other Agents and when the kernel reports n
   assert.equal(instance.elements.overlay.innerHTML, '');
 });
 
+test('known Codex drift identifies the affected route without recommending a login change', async () => {
+  for (const [driftKind, expected] of [['proxied', '代理阻止'], ['unwired', '模型配置'], ['replaced', '更改所选模型'], ['outside', '外部设置'], ['unreachable', '无法连接']]) {
+    const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, needsRepair: true, driftKind, loginMode: '', loginOptions: loginOptions() }] });
+    const html = instance.elements.app.innerHTML;
+    assert(html.includes('ACU内核报告接入异常') && html.includes(expected));
+    assert(!html.includes('可以尝试切换登录方式'));
+    assert.equal(posts(instance).length, 0);
+  }
+});
+
 test('接入异常 alert offers the same entry, suggests 始终 ACU内核 and changes nothing by itself', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, needsRepair: true, loginMode: '', loginOptions: loginOptions() }] });
   assert(instance.elements.app.innerHTML.includes('可以尝试切换登录方式'));

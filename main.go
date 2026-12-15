@@ -86,6 +86,7 @@ type kernelState struct {
 	client          *http.Client
 	stream          *http.Client
 	process         *exec.Cmd
+	processDone     chan struct{}
 	enforceVersion  bool
 	externalUpdate  string
 	externalVersion string
@@ -397,14 +398,16 @@ func (kernel *kernelState) start(ctx context.Context) error {
 		kernel.mu.Unlock()
 		return errors.New("无法启动已有内核的控制通道")
 	}
-	kernel.endpoint, kernel.key, kernel.process = endpoint, key, command
+	done := make(chan struct{})
+	kernel.endpoint, kernel.key, kernel.process, kernel.processDone = endpoint, key, command, done
 	kernel.lastErr = ""
 	kernel.mu.Unlock()
 	go func() {
+		defer close(done)
 		err := command.Wait()
 		kernel.mu.Lock()
 		if kernel.process == command {
-			kernel.process = nil
+			kernel.process, kernel.processDone = nil, nil
 			if kernel.endpoint != nil && kernel.endpoint.Host == address {
 				kernel.endpoint, kernel.key = nil, ""
 			}
@@ -458,10 +461,21 @@ func (kernel *kernelState) shutdown() {
 
 func (kernel *kernelState) close() {
 	kernel.mu.Lock()
-	process := kernel.process
+	process, done := kernel.process, kernel.processDone
 	kernel.mu.Unlock()
 	if process != nil && process.Process != nil {
-		_ = process.Process.Kill()
+		if err := process.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			log.Print("未能停止 Runtime 启动的 ACU内核控制进程")
+		}
+		// Wait for our own waiter, never an attached external gateway. Do
+		// not hand the installer an image still being torn down on Windows.
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				log.Print("等待 ACU内核控制进程退出超时")
+			}
+		}
 	}
 }
 
@@ -929,6 +943,7 @@ func main() {
 		host.nativeGPTProxyFile = filepath.Join(dataDirectory, "ACURuntime", "native-gpt-proxy.json")
 		host.recommendationFile = filepath.Join(dataDirectory, "ACURuntime", "recommendations.json")
 		kernel.onReady = func(ctx context.Context) {
+			host.refreshCodexDisplayName(ctx)
 			if err := host.applyClaudeCompacts(ctx); err != nil {
 				log.Print("ACU Claude compact recommendation not refreshed")
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -40,7 +41,12 @@ type setupAgent struct {
 	Wired      bool         `json:"wired"`
 	CLIMissing bool         `json:"cliMissing"`
 	Fields     []setupField `json:"fields"`
-	Drift      *agentDrift  `json:"drift,omitempty"`
+	Own        []struct {
+		Key     string
+		Value   *string
+		Setting struct{ Path, Type string }
+	} `json:"own"`
+	Drift *agentDrift `json:"drift,omitempty"`
 }
 
 type agentDrift struct {
@@ -175,6 +181,10 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		case input.Model != "":
 			main = pickACU(before.Fields, "model", input.Provider, input.Model)
 			if main == "" {
+				if input.Agent == "codex" && (before.ID == "" || before.CLIMissing) {
+					host.json(response, 400, map[string]string{"error": "ACU内核尚未检测到 Codex。请先打开一次应用，再重新检测"})
+					return
+				}
 				host.json(response, 400, map[string]string{"error": "ACU内核当前没有所选来源的模型选项，未替换成其他来源"})
 				return
 			}
@@ -212,7 +222,43 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	if input.Agent == "codex" && actual.Drift != nil && actual.Drift.Kind == "proxied" {
 		host.fixCodexLoopback(ctx, actual)
 	}
+	if input.Agent == "codex" {
+		result = host.codexDisplayName(ctx, result)
+	}
 	host.json(response, 200, result)
+}
+
+func (host *server) refreshCodexDisplayName(ctx context.Context) {
+	if !host.desktop || !host.connection(ctx).Configured {
+		return
+	}
+	if state, err := host.kernel.readState(ctx); err == nil {
+		host.codexDisplayName(ctx, state)
+	}
+}
+
+// The native field targets only the local provider label. A missing value
+// means unknown, while an explicit empty value is the kernel's default.
+func (a setupAgent) localNameIs(value string) bool {
+	for _, f := range a.Own {
+		if f.Key == "account_name" && f.Setting.Path == "model_providers.magpie.name" && f.Setting.Type == "text" {
+			return a.Wired && f.Value != nil && *f.Value == value
+		}
+	}
+	return false
+}
+
+func (host *server) codexDisplayName(ctx context.Context, state map[string]json.RawMessage) map[string]json.RawMessage {
+	if !setupAgentFrom(state, "codex").localNameIs("") {
+		return state
+	}
+	var saved map[string]json.RawMessage
+	body := map[string]string{"agent": "codex", "field": "account_name", "value": "ACU"}
+	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/set", body, &saved); err != nil || !setupAgentFrom(saved, "codex").localNameIs("ACU") {
+		log.Print("ACU内核未确认本地代理显示名，保留已完成的接入")
+		return state
+	}
+	return saved
 }
 
 func (host *server) configureRoles(response http.ResponseWriter, request *http.Request) {

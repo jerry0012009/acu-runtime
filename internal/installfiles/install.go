@@ -36,15 +36,19 @@ func CopyAgentPackages(source, target string, names ...string) error {
 }
 
 func Copy(source, target string, mode os.FileMode) error {
+	return copyWith(source, target, mode, Replace)
+}
+
+func copyWith(source, target string, mode os.FileMode, replace func(string, string) error) error {
 	input, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer input.Close()
-	return write(input, target, mode)
+	return write(input, target, mode, replace)
 }
 
-func write(input io.Reader, target string, mode os.FileMode) error {
+func write(input io.Reader, target string, mode os.FileMode, replace func(string, string) error) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return err
 	}
@@ -63,12 +67,18 @@ func write(input io.Reader, target string, mode os.FileMode) error {
 	if err := output.Close(); err != nil {
 		return err
 	}
-	return Replace(output.Name(), target)
+	return replace(output.Name(), target)
 }
 
 // Install commits verified staged files without executing them from staging.
 // Legacy Runtime invocations supply the notices from their embedded web files.
 func Install(source, target, kernelName string, legacyNotices fs.FS) error {
+	return InstallAndStart(source, target, kernelName, legacyNotices, Replace, nil)
+}
+
+// Only verified Setup may supply a process-aware replacement for executables.
+// Backups remain available through the launch check. Restoring never stops processes.
+func InstallAndStart(source, target, kernelName string, legacyNotices fs.FS, replaceExe func(string, string) error, start func() error) error {
 	if !filepath.IsAbs(target) || filepath.Clean(source) == filepath.Clean(target) {
 		return errors.New("无效的安装目录")
 	}
@@ -110,12 +120,23 @@ func Install(source, target, kernelName string, legacyNotices fs.FS) error {
 				return err
 			}
 			defer input.Close()
-			return write(input, destination, modes[i])
+			return write(input, destination, modes[i], Replace)
 		}
-		return Copy(filepath.Join(source, name), destination, modes[i])
+		if name == notice {
+			return Copy(filepath.Join(source, name), destination, modes[i])
+		}
+		return copyWith(filepath.Join(source, name), destination, modes[i], replaceExe)
 	}
-	for i, name := range files {
-		if err := copyFile(i, name); err != nil {
+	for i := 0; i <= len(files); i++ {
+		var err error
+		stage := "启动 Runtime"
+		if i < len(files) {
+			stage = "写入 " + files[i]
+			err = copyFile(i, files[i])
+		} else if start != nil {
+			err = start()
+		}
+		if err != nil {
 			var rollbackErrors []error
 			// Restore only files already replaced, not the file still locked.
 			for j := i - 1; j >= 0; j-- {
@@ -132,7 +153,7 @@ func Install(source, target, kernelName string, legacyNotices fs.FS) error {
 				keepBackups = true
 				return fmt.Errorf("安装失败且无法完整恢复；请保留 .acu-update-backup-* 文件: %w", errors.Join(append([]error{err}, rollbackErrors...)...))
 			}
-			return fmt.Errorf("无法写入 %s；原安装未被更改。若 Runtime 正在运行，请从系统托盘退出后重试: %w", name, err)
+			return fmt.Errorf("无法%s；已保留原安装。请检查文件占用和目录权限: %w", stage, err)
 		}
 	}
 	return nil
