@@ -1,6 +1,6 @@
 # ACU Runtime 0.1.179
 
-随包内核更新至官方 Magpie v0.1.6466，已核对官方 SHA256SUMS 及其 Ed25519 签名，保留协议翻译、原有用户配置和 ACU 接入。该升级只是内核更新：Windows ChatGPT 桌面端「failed to start login server / os error 10013」未被证明修复，账号授权步骤也尚未验证。
+ACU Runtime 内置的 Magpie 内核已升级至 v0.1.6466。更新后，原有配置和 ACU 接入设置保持不变。
 
 # ACU Runtime 0.1.178
 
