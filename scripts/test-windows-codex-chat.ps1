@@ -1,0 +1,78 @@
+# Disposable GitHub-hosted desktop only. No account login or real inference.
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or (Test-Path "$env:USERPROFILE/.codex/auth.json")) { throw 'Clean hosted runner required' }
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+$package = Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
+if (!$package) { throw 'Missing OpenAI.Codex' }
+$desktop = Join-Path $package.InstallLocation 'app/ChatGPT.exe'
+$runtimeRoot = Join-Path $env:LOCALAPPDATA 'Programs/ACU Runtime'
+$out = Join-Path $env:RUNNER_TEMP 'acu-local-fixture.txt'
+$fixture = Start-Process python.exe -ArgumentList '-u scripts/windows-chat-fixture.py' -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
+$runtime = Start-Process -FilePath (Join-Path $runtimeRoot 'ACU Runtime.exe') -WorkingDirectory $runtimeRoot -PassThru
+
+function Send-RuntimeRequest([string]$Path, [hashtable]$Body) {
+    Invoke-RestMethod -Uri "$origin$Path" -Headers @{'X-ACU-Token'=$token;Origin=$origin} -Method Post -ContentType 'application/json' -Body ($Body | ConvertTo-Json -Compress) -TimeoutSec 60
+}
+function Get-DesktopControls {
+    $script:window = $null
+    foreach ($process in @(Get-Process -Name ChatGPT -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $desktop -and $_.MainWindowHandle })) {
+        $script:window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        return $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    }
+}
+try {
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+        Start-Sleep -Seconds 1
+        foreach ($listener in @(Get-NetTCPConnection -State Listen -OwningProcess $runtime.Id -ErrorAction SilentlyContinue | Where-Object LocalAddress -eq '127.0.0.1')) {
+            $candidate = "http://127.0.0.1:$($listener.LocalPort)"
+            try {
+                if ((Invoke-RestMethod "$candidate/runtime/status" -TimeoutSec 5).ready) { $origin = $candidate; break }
+            } catch {}
+        }
+    } until ($origin -or (Get-Date) -gt $deadline)
+    if (!$origin) { throw 'Runtime not ready' }
+    $token = [regex]::Match((Invoke-WebRequest $origin).Content, 'name="acu-token" content="([^"]+)"').Groups[1].Value
+    $port = [int](Get-Content $out -First 1)
+    if (!$port -or !$token) { throw 'Fixture or Runtime unavailable' }
+    $base = "http://127.0.0.1:$port/v1"
+    Send-RuntimeRequest '/api/provider/save' @{id='acu-runtime'; name='ACU fixture'; new=$true; key='isolated-fixture'; socket='off'; responses=$base; modelsURL="$base/models"; models=@('gpt-6.3-astra')} | Out-Null
+    Send-RuntimeRequest '/api/provider/models' @{id='acu-runtime'} | Out-Null
+    Send-RuntimeRequest '/api/agents/rescan' @{} | Out-Null
+    Send-RuntimeRequest '/runtime/agents/configure' @{agent='codex';provider='acu-runtime';model='gpt-6.3-astra'} | Out-Null
+    $agent = (Invoke-RestMethod "$origin/runtime/status").agents | Where-Object id -eq 'codex'
+    Write-Output "Desktop $($package.Version) connected=$($agent.connected) drift=$($agent.driftKind)"
+    if (!$agent.connected -or $agent.needsRepair -or $null -eq $agent.loginMode -or $agent.loginMode -ne '') { throw 'Expected healthy default mode' }
+    Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+        Start-Sleep -Seconds 3
+        $controls = @(Get-DesktopControls)
+        $newChat = $controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(New chat|新聊天)(\s+Ctrl\+N)?$' } | Select-Object -First 1
+    } until ($newChat -or (Get-Date) -gt $deadline)
+    $bounds = $window.Current.BoundingRectangle
+    $label = $controls | Where-Object {
+        $_.Current.Name -match '^(Settings,? )?ACU$' -and !$_.Current.IsOffscreen -and
+        $_.Current.BoundingRectangle.Left -lt ($bounds.Left + $bounds.Width / 2) -and $_.Current.BoundingRectangle.Top -gt ($bounds.Top + $bounds.Height / 2)
+    }
+    Write-Output "New chat available=$([bool]$newChat) lower-left ACU=$([bool]$label)"
+    if (!$newChat) { throw 'Official desktop did not expose New chat' }
+    $newChat.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Start-Sleep -Seconds 3
+    $focus = [Windows.Automation.AutomationElement]::FocusedElement
+    if ($focus.Current.ProcessId -ne $window.Current.ProcessId -or $focus.Current.ControlType -notin @([Windows.Automation.ControlType]::Edit, [Windows.Automation.ControlType]::Document)) { throw 'Desktop composer not focused' }
+    [Windows.Forms.SendKeys]::SendWait('ACUwindowprobe{ENTER}')
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Seconds 2
+        $reply = Get-DesktopControls | Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -eq 'WindowReplyVerified' }
+    } until ($reply -or (Get-Date) -gt $deadline)
+    $seen = Select-String -Path $out -SimpleMatch 'received desktop marker on fixture model' -Quiet
+    Write-Output "Local fixture received marker=$seen desktop reply visible=$([bool]$reply)"
+    if (!$reply -or !$seen -or !$label -or (Test-Path "$env:USERPROFILE/.codex/auth.json")) { throw 'Desktop fixture acceptance incomplete' }
+} finally {
+    if (!$fixture.HasExited) { $fixture.Kill() }
+    if ($origin -and $token) { Send-RuntimeRequest '/runtime/desktop/quit' @{} | Out-Null }
+}

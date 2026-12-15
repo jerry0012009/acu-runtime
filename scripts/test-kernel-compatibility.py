@@ -16,6 +16,7 @@ import tempfile
 import time
 import urllib.request
 import threading
+import tomllib
 import queue
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -279,6 +280,18 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                 assert request(origin + "/api/provider/key", {"id": "acu-runtime"})["key"] == "not-a-real-key"
                 print("Previous kernel profile retained on upgrade", flush=True)
             verify_agent_recommendations(picks, token)
+            if not previous_kernel:
+                # The default stays empty. No signed-in identity is manufactured.
+                for mode in (None, 'chatgpt', 'api', 'gateway', ''):
+                    if mode is not None:
+                        request(rt + '/api/set', {'agent': 'codex', 'field': 'login', 'value': mode}, token)
+                    status = next(a for a in request(rt + '/runtime/status')['agents'] if a['id'] == 'codex')
+                    assert status['loginMode'] == (mode or '') and status['connected'], mode
+                    cfg = tomllib.loads((Path(env['CODEX_HOME']) / 'config.toml').read_text(encoding='utf-8'))
+                    assert cfg['model_provider'] == 'magpie'
+                    assert cfg['model_providers']['magpie']['name'] == 'ACU', mode
+                    assert not (Path(env['CODEX_HOME']) / 'auth.json').exists()
+                print('Four native login modes, local display name and return to default verified (no account)', flush=True)
             # Switch and disconnect through the same proxy used by the desktop.
             # No separate gateway can be started or stopped by either action.
             service_before = json.loads(wait("http://" + env["MAGPIE_ADDR"] + "/"))

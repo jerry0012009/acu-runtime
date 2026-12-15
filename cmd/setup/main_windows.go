@@ -77,9 +77,6 @@ func createStartMenuShortcut(executable string) error {
 }
 
 func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, failure error) {
-	if err := waitForRuntime(waitPID); err != nil {
-		return nil, err
-	}
 	staging, err := os.MkdirTemp("", "acu-setup-*")
 	if err != nil {
 		return nil, fmt.Errorf("创建临时安装目录失败: %w", err)
@@ -103,7 +100,39 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 	if !filepath.IsAbs(target) || filepath.Clean(target) != filepath.Clean(defaultTarget) {
 		return nil, fmt.Errorf("更新目录不受信任")
 	}
-	if err := installfiles.Install(staging, target, "acu-kernel.exe", nil); err != nil {
+	mutexName, _ := windows.UTF16PtrFromString(`Local\ACURuntimeSetup`)
+	mutex, err := windows.CreateMutex(nil, false, mutexName)
+	if mutex != 0 {
+		defer windows.CloseHandle(mutex)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("无法独占安装目录，请确认没有其他更新正在运行: %w", err)
+	}
+	if err := waitForRuntime(waitPID); err != nil {
+		return nil, err
+	}
+	executable := filepath.Join(target, "ACU Runtime.exe")
+	start := func() error {
+		if !verifyFile(executable, setupAppSHA256) || !verifyFile(filepath.Join(target, "kernel", "acu-kernel.exe"), setupKernelSHA256) {
+			return errors.New("安装后校验失败")
+		}
+		command := exec.Command(executable)
+		command.Dir = target
+		if err := command.Start(); err != nil {
+			return err
+		}
+		defer command.Process.Release()
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(command.Process.Pid))
+		if err != nil {
+			return err
+		}
+		defer windows.CloseHandle(h)
+		if state, err := windows.WaitForSingleObject(h, 2000); err != nil || state != uint32(windows.WAIT_TIMEOUT) {
+			return errors.Join(errors.New("Runtime 启动后意外退出"), err)
+		}
+		return nil
+	}
+	if err := installfiles.InstallAndStart(staging, target, "acu-kernel.exe", nil, replaceExecutable, start); err != nil {
 		return nil, installerCommandError("安装 Runtime 文件失败", err, nil)
 	}
 	var warnings []error
@@ -115,18 +144,10 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 			}
 		}
 	}
-	executable := filepath.Join(target, "ACU Runtime.exe")
 	if requestedTarget == "" {
 		if err := createStartMenuShortcut(executable); err != nil {
 			warnings = append(warnings, err)
 		}
-	}
-	command := exec.Command(executable)
-	command.Dir = target
-	if err := command.Start(); err != nil {
-		warnings = append(warnings, installerCommandError("无法自动启动 Runtime", err, nil))
-	} else {
-		_ = command.Process.Release()
 	}
 	if warning := errors.Join(warnings...); warning != nil {
 		return fmt.Errorf("应用已安装。安装位置：%s\n%w", executable, warning), nil
@@ -142,19 +163,10 @@ func waitForRuntime(waitPID int) error {
 		}
 		if err == nil {
 			defer syscall.CloseHandle(handle)
-			exited := false
-			for attempt := 0; attempt < 120; attempt++ {
-				state, err := syscall.WaitForSingleObject(handle, 500)
-				if err != nil {
-					return fmt.Errorf("无法确认 Runtime 已退出: %w", err)
-				}
-				if state == 0 {
-					exited = true
-					break
-				}
-			}
-			if !exited {
-				return fmt.Errorf("Runtime 尚未退出，取消更新")
+			// The PID is a courtesy wait only. A timeout never authorizes
+			// termination. Only a blocked rename can enter stopBlockers.
+			if _, err := syscall.WaitForSingleObject(handle, 10000); err != nil {
+				return fmt.Errorf("无法确认 Runtime 已退出: %w", err)
 			}
 		}
 	}

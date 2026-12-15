@@ -20,6 +20,34 @@ func setupRequest(host *server, body string) *httptest.ResponseRecorder {
 	return response
 }
 
+func TestCodexLocalLabelOnlyForNativeDefault(t *testing.T) {
+	const field = `{"key":"account_name","setting":{"path":"model_providers.magpie.name","type":"text"},"value":""}`
+	state := func(wired bool, own string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"agents": json.RawMessage(fmt.Sprintf(`[{"id":"codex","wired":%t,"own":[%s]}]`, wired, own))}
+	}
+	writes := 0
+	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if r.URL.Path != "/api/set" || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 3 || body["agent"] != "codex" || body["field"] != "account_name" || body["value"] != "ACU" {
+			t.Error("unexpected write")
+		}
+		writes++
+		json.NewEncoder(w).Encode(state(true, strings.Replace(field, `""`, `"ACU"`, 1)))
+	}))
+	for _, other := range []string{"", strings.Replace(field, `""`, `"Custom"`, 1), strings.Replace(field, `""`, `null`, 1), strings.Replace(field, "magpie.name", "other.name", 1)} {
+		host.codexDisplayName(t.Context(), state(true, other))
+	}
+	host.codexDisplayName(t.Context(), state(false, field))
+	if writes != 0 {
+		t.Fatal("changed an unowned label")
+	}
+	saved := host.codexDisplayName(t.Context(), state(true, field))
+	host.codexDisplayName(t.Context(), saved)
+	if writes != 1 || !setupAgentFrom(saved, "codex").localNameIs("ACU") {
+		t.Fatal("label not set exactly once")
+	}
+}
+
 func rolesRequest(host *server, body string) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
 	host.configureRoles(response, httptest.NewRequest("POST", "/runtime/agents/configure-roles", strings.NewReader(body)))

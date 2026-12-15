@@ -811,6 +811,17 @@ function openModelInventory(id) {
   filterModelInventory();
 }
 
+function connectionWarning(agent) {
+  const reason = {
+    unwired: '模型配置与本机网关不一致。',
+    replaced: '应用已更改所选模型。',
+    unreachable: '应用无法连接到网关地址。',
+    proxied: '代理阻止了应用连接本机网关。',
+    outside: '外部设置改变了应用的请求路径。',
+  };
+  return 'ACU内核报告接入异常。' + (Object.hasOwn(reason, agent.driftKind) ? reason[agent.driftKind] : '');
+}
+
 function agentCard(agent) {
   const ready = ui.status?.ready;
   const options = agent.modelOptions || [];
@@ -820,11 +831,11 @@ function agentCard(agent) {
   const acuRoute = routed && (ui.status?.connection?.choices || []).some(choice => selectedModel?.ref?.startsWith(choice.id + '/'));
   const state = !ready ? '上次检测' : !agent.detected ? '未检测到' : agent.needsRepair ? '配置有变化' : !agent.connected ? '原生配置' : inApp ? '模型列表已配置' : acuRoute ? '已接入 ACU' : routed ? '本机路由已配置' : selectedModel ? '原来源已选' : '已接入';
   const disabled = !ready || !agent.detected || ui.applying || ui.accountBusy;
-  const route = !agent.detected ? '安装并打开一次应用后，重新检测。' : agent.needsRepair ? 'ACU内核报告接入异常。' : !agent.connected ? '未接入 ACU · 保留应用当前设置' : inApp ? '已准备模型 · 在应用内选择通道' : acuRoute ? '所选默认模型 → ACU' : routed ? '所选默认模型 → 本机网关' : selectedModel ? '当前模型使用原生通道' : '已保存接入配置 · 在应用内选择';
+  const route = !agent.detected ? '安装并打开一次应用后，重新检测。' : agent.needsRepair ? connectionWarning(agent) : !agent.connected ? '未接入 ACU · 保留应用当前设置' : inApp ? '已准备模型 · 在应用内选择通道' : acuRoute ? '所选默认模型 → ACU' : routed ? '所选默认模型 → 本机网关' : selectedModel ? '当前模型使用原生通道' : '已保存接入配置 · 在应用内选择';
   const routeButton = !agent.detected ? `<button class="route-toggle route-toggle-disabled" disabled title="等待检测此 Agent">${icon('link')}<span><strong>等待检测</strong><small>打开 Agent 后重新检测</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : agent.connected ? `<button class="route-toggle route-toggle-on" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="true" title="点击关闭${inApp ? '附加模型列表' : '本地接入'}" ${disabled ? 'disabled' : ''}><span class="route-toggle-icon">${icon('check')}</span><span><strong>${inApp ? '附加模型已开启' : 'ACU 接入已开启'}</strong><small>点击关闭${inApp ? '并预览移除项' : '并还原原配置'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : `<button class="route-toggle route-toggle-off" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="false" title="点击开启 ACU 接入" ${disabled || !activeChoice() ? 'disabled' : ''}><span class="route-toggle-icon">${icon('link')}</span><span><strong>ACU 接入未开启</strong><small>${!activeChoice() ? '先连接 ACU' : '点击查看推荐配置并开启'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>`;
   const hasLoginModes = agent.id === 'codex' && agent.loginOptions?.length > 0;
   const loginButton = hasLoginModes ? `<button class="button secondary advanced-link" data-action="login-mode" data-agent-id="${agent.id}" ${disabled ? 'disabled' : ''}>登录方式</button>` : '';
-  const loginHint = ready && hasLoginModes && agent.needsRepair ? `<p class="agent-route login-hint">可以尝试切换登录方式。<button type="button" class="text-button" data-action="login-mode" data-agent-id="${agent.id}" data-login-from="alert" ${disabled ? 'disabled' : ''}>切换登录方式</button></p>` : '';
+  const loginHint = ready && hasLoginModes && agent.needsRepair && !agent.driftKind ? `<p class="agent-route login-hint">可以尝试切换登录方式。<button type="button" class="text-button" data-action="login-mode" data-agent-id="${agent.id}" data-login-from="alert" ${disabled ? 'disabled' : ''}>切换登录方式</button></p>` : '';
   const restartNotice = ready && agent.id === 'workbuddy' && agent.restartRequired ? `<div class="agent-restart-notice"><span>重启后生效</span><button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重启</button></div>` : '';
   const headerState = ready && agent.id === 'workbuddy' && agent.connected ? `<div class="agent-header-actions"><span class="agent-state ${!agent.needsRepair ? 'route-on' : ''}">已连接</span>${restartNotice}</div>` : `<span class="agent-state ${ready && agent.connected && !agent.needsRepair ? 'route-on' : ''}">${state}</span>`;
   return `<article class="agent-card compact-card routing-card ${agent.connected ? 'is-configured' : ''}" data-agent="${agent.id}"><div class="agent-card-top"><div class="agent-identity"><span class="agent-monogram ${agent.id}" aria-hidden="true">${({ codex: 'C', claude: '✳', workbuddy: 'W', hermes: 'H' })[agent.id] || 'A'}</span><h3>${escapeHTML(agent.name)}</h3></div>${headerState}</div>${routeButton}
