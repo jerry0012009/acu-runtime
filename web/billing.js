@@ -1,10 +1,10 @@
 globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, icon }) => {
-  const state = { tab: 'local', days: 7, page: 1, account: null, prices: null, accountError: '', pricesError: '', accountBusy: false, pricesBusy: false, query: '', sort: 'capability_desc', filters: new Set(), identity: '', generation: 0, localQuery: '', localReady: false, accountAttempt: 0, pricesAttempt: 0 };
+  const { money: overviewMoney, identity, retainFields, metrics } = globalThis.acuBillingAccount;
+  const state = { tab: 'account', days: 7, page: 1, account: null, prices: null, accountError: '', pricesError: '', accountBusy: false, pricesBusy: false, query: '', sort: 'capability_desc', filters: new Set(), identity: '', generation: 0, localQuery: '', localReady: false, accountAttempt: 0, pricesAttempt: 0 };
   const money = value => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : '¥' + new Intl.NumberFormat('zh-CN', Number(value) !== 0 && Math.abs(Number(value)) < 0.000001 ? { maximumSignificantDigits: 4 } : { maximumFractionDigits: 6 }).format(Number(value));
   const priceMoney = value => '¥' + Number(value).toLocaleString('zh-CN', { maximumSignificantDigits: 10 });
   const date = value => value ? new Date(value * 1000).toLocaleString('zh-CN') : '尚未刷新';
   const quota = value => value == null || !state.account?.cnyPerQuota ? '—' : money(value * state.account.cnyPerQuota);
-  const overviewMoney = value => value == null || value === '' || !Number.isFinite(Number(value)) ? '—' : Number(value) > 0 && Number(value) < .01 ? '< ¥0.01' : '¥' + Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   let modelOrder = 'charge', showAllModels = false;
   let redemption = { code: '', busy: false, error: '', success: '', opening: false, storeError: '' };
   let renderedPriceRows = '';
@@ -15,7 +15,6 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
   ];
   const note = message => `<p class="billing-note" role="status">${esc(message)}</p>`;
   const button = (label, attributes = '') => `<button class="button secondary" ${attributes}>${label}</button>`;
-  const identity = () => `${ui.status?.account?.identity || ui.status?.account?.site || ''}/${ui.status?.account?.username || ''}/${!!ui.status?.account?.loggedIn}`;
   const site = () => state.account?.site || ui.status?.account?.site || 'https://console.acucompute.com';
   const post = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -24,7 +23,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       loadProbes();
       if (Date.now() - state.pricesAttempt >= 60000) loadPrices();
     }
-    const current = identity();
+    const current = identity(ui.status?.account);
     if (current === state.identity) {
       if (ui.page === 'usage' && !document.hidden && !state.accountBusy && Date.now() - state.accountAttempt > 60000) loadAccount();
       return;
@@ -52,16 +51,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
     try {
       const result = await request(`/runtime/billing/account?days=${days}&page=${page}`);
       if (generation !== state.generation || days !== state.days || page !== state.page) return;
-      const previous = state.account;
-      if (previous && previous.days === days && previous.page === page) {
-        if (result.warnings?.balance) result.balanceQuota = previous.balanceQuota;
-        if (result.warnings?.currency) result.cnyPerQuota = previous.cnyPerQuota;
-        if (result.warnings?.overview) result.overview = previous.overview;
-        if (result.warnings?.summary) result.summary = previous.summary;
-        if (result.warnings?.logs) { result.logs = previous.logs; result.total = previous.total; }
-        if (Object.keys(result.warnings || {}).length) result.updatedAt = previous.updatedAt;
-      }
-      state.account = result;
+      state.account = retainFields(result, state.account);
       state.accountError = '';
     } catch (error) { if (generation === state.generation) state.accountError = error.message; }
     finally {
@@ -176,20 +166,13 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
   }
 
   function accountPage() {
+    if (!ui.status) return note('正在读取 ACU 账户…');
     const login = ui.status?.account;
     if (!login?.loggedIn) return `<section class="panel billing-empty"><h2>${login?.restoring ? '正在恢复登录' : '登录后查看余额与消费'}</h2>${login?.error ? note(login.error) : ''}${button(login?.restoring ? '手动登录' : '登录 ACU', 'data-action="account-login"')}</section>`;
     const data = state.account;
-    const summary = data?.summary;
+    const { summary, overview } = data || {};
     const rows = data?.logs || [];
     const warnings = Object.values(data?.warnings || {});
-    const overview = data?.overview;
-    const comparison = overview?.comparison;
-    const comparable = comparison?.savedPercent != null && Number.isFinite(Number(comparison.savedPercent)) && Number(comparison.referenceCny) > 0;
-    const saved = Number(comparison?.savedCny), premium = saved < 0;
-    const basis = comparison?.basis === 'official' ? '官方价' : comparison?.basis === 'openrouter' ? 'OpenRouter 参考价' : '平台参考价';
-    const fullComparison = comparable && comparison.count === overview.count;
-    const comparisonTitle = comparable ? `${fullComparison ? '' : '可比用量 · ' }较${basis}${premium ? '多付' : '节省'}` : '费用对比';
-    const percent = comparable ? Math.abs(Number(comparison.savedPercent)).toLocaleString('zh-CN', { maximumFractionDigits: 1 }) : '';
     const range = `<select aria-label="消费时段" data-billing-days ${state.accountBusy ? 'disabled' : ''}>${[1,7,30].map(days => `<option value="${days}" ${days === state.days ? 'selected' : ''}>最近 ${days === 1 ? '24 小时' : days + ' 天'}</option>`).join('')}</select>`;
     return `<div class="billing-account" aria-label="ACU 账户概览"><div class="billing-account-heading"><div><span class="billing-eyebrow">ACU 账户</span><h2>${esc(login.username || 'ACU 账户')}</h2><p>账户全部 Key</p></div><div class="billing-account-actions"><a class="text-button" href="${esc(site())}/usage-logs" target="_blank" rel="noopener noreferrer">消费明细 ${icon('link')}</a><details class="billing-account-menu"><summary aria-label="账户菜单" title="账户菜单">${icon('settings')}</summary><div>${button('退出账号', 'data-billing-logout')}</div></details></div></div>
       ${redemptionPanel(login)}
@@ -197,7 +180,7 @@ globalThis.createACUBilling = ({ app, ui, request, navigation, escapeHTML: esc, 
       ${state.accountError ? note('刷新失败：' + state.accountError + (data ? '。下方保留上次数据。' : '')) : ''}
       ${warnings.length ? note('部分数据暂不可用：' + [...new Set(warnings)].join('；')) : ''}
       ${data && data.loggedIn === false ? note(data.message) : ''}
-      <div class="billing-account-metrics"><section><span>账户余额</span><strong title="${esc(quota(data?.balanceQuota))}">${overviewMoney(data?.balanceQuota != null && data?.cnyPerQuota ? data.balanceQuota * data.cnyPerQuota : null)}</strong><small>当前可用</small></section><section><span>最近 ${state.days === 1 ? '24 小时' : state.days + ' 天'}消费</span><strong>${overviewMoney(overview?.chargeCny ?? summary?.user_charge_cny)}</strong><small>${overview ? Number(overview.count).toLocaleString('zh-CN') + ' 笔消费' : '—'}</small></section><section class="billing-saving ${comparable && !premium ? 'is-saving' : ''}"><span>${esc(comparisonTitle)}</span><div class="billing-saving-value"><strong>${comparable ? overviewMoney(Math.abs(saved)) : '—'}</strong>${comparable ? `<span class="billing-saving-percent">${premium ? '+' : '−'}${esc(percent)}%</span>` : ''}</div>${comparable ? `<details class="billing-comparison"><summary>查看对照</summary><dl><div><dt>${basis}同用量费用</dt><dd>${overviewMoney(comparison.referenceCny)}</dd></div><div><dt>ACU 实际扣费</dt><dd>${overviewMoney(comparison.chargeCny)}</dd></div><div><dt>可比记录</dt><dd>${Number(comparison.count).toLocaleString('zh-CN')} / ${Number(overview.count).toLocaleString('zh-CN')}</dd></div></dl></details>` : '<small>暂无可比账单</small>'}</section></div>
+      ${metrics(data, state.days, esc(quota(data?.balanceQuota)))}
       ${modelRanking(overview)}
       <section class="billing-account-history"><div class="billing-toolbar"><div><h2>消费记录</h2></div><div class="billing-actions">${summary?.legacy_charge_count ? `<span class="billing-muted">含 ${Number(summary.legacy_charge_count).toLocaleString('zh-CN')} 笔历史换算</span>` : ''}</div></div>
       ${state.accountBusy && !data ? note('正在读取云端账户与消费记录…') : ''}

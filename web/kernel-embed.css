@@ -59,6 +59,51 @@ body.acu-embedded.acu-panel[data-acu-surface="overview"] #ptabs { margin-top: 14
 body.acu-embedded.acu-panel .foot { border-top: 1px solid var(--acu-line); padding: 10px 14px; }
 body.acu-embedded.acu-panel .acu-usage-note { display: none; font-size: 11px; color: var(--acu-muted); margin: 0 2px 8px; }
 body.acu-embedded.acu-panel[data-ptab="stats"] .acu-usage-note { display: block; }
+.acu-tray-account { display: none; }
+.acu-panel[data-ptab="stats"] .acu-tray-account {
+  display: block;
+  flex: none;
+  margin: 0 2px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--acu-line);
+  border-radius: 10px;
+  background: var(--acu-surface);
+}
+.acu-tray-account-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.acu-tray-account-heading h2 { margin: 0; font-size: 13px; }
+.acu-tray-account-heading button { white-space: nowrap; color: var(--acu-accent-text); font-size: 12px; }
+.acu-tray-billing-status { margin: 6px 0 0; color: var(--acu-muted); font-size: 11px; }
+.acu-tray-billing-status:empty { display: none; }
+.acu-tray-account .billing-account-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 8px; }
+.acu-tray-account .billing-account-metrics section { display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.acu-tray-account .billing-account-metrics section > span,
+.acu-tray-account .billing-account-metrics small { color: var(--acu-muted); font-size: 11px; }
+.acu-tray-account .billing-account-metrics strong { font-size: 17px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.acu-tray-account .billing-account-metrics .billing-saving {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 8px;
+  border-top: 1px solid var(--acu-line);
+  padding-top: 7px;
+}
+.acu-tray-account .billing-saving-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.acu-tray-account .billing-saving-percent { border-radius: 4px; padding: 2px 4px; background: var(--acu-surface-alt); font-size: 11px; }
+.acu-tray-account .is-saving .billing-saving-percent { color: var(--acu-accent-text); background: var(--acu-accent-soft); }
+.acu-tray-account .billing-comparison { grid-column: 1 / -1; width: 100%; color: var(--acu-muted); font-size: 11px; }
+.acu-tray-account .billing-comparison summary { width: fit-content; cursor: pointer; color: var(--acu-accent-text); }
+.acu-tray-account .billing-comparison dl { margin: 6px 0 0; }
+.acu-tray-account .billing-comparison dl div { display: flex; justify-content: space-between; gap: 8px; }
+.acu-tray-account .billing-comparison dd { margin: 0; color: var(--acu-text); font-variant-numeric: tabular-nums; }
+.acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar:has(> .sess-pick + .sess-pick) { grid-template-columns: auto repeat(2, minmax(0, 1fr)) auto; }
+.acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar .opt { padding-inline: 6px; }
+.acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar .sess-pick { justify-self: start; max-width: 100%; }
+.acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar > :is(.grow, [data-feature="usage"]) { display: none; }
 :root[data-acu-theme] body.acu-panel { --bg: var(--acu-bg); --card: var(--acu-surface); --card-2: var(--acu-surface-alt); --pill: var(--acu-surface-alt); --pill-hover: var(--acu-line); --muted: var(--acu-muted); --line: var(--acu-line); --line-2: var(--acu-line); }
 body.acu-panel header .brand::before { content: 'A'; display: inline-grid; place-items: center; width: 23px; height: 23px; margin-right: 8px; border-radius: 6px; background: #202120; color: #f3b23c; font-size: 15px; font-weight: 750; }
 body.acu-panel #ptabs > .thumb { background: var(--acu-accent-soft); }

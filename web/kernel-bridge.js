@@ -28,10 +28,39 @@
     };
     prepare();
     setInterval(prepare, 1500);
+    const local = document.getElementById('panelUsage');
     const note = document.createElement('p');
     note.className = 'acu-usage-note';
-    note.textContent = '本机统计 · 费用为估算，非 ACU 账单';
-    document.getElementById('panelUsage')?.before(note);
+    note.textContent = '本机用量 · 日期、供应商与刷新仅作用于本机统计，费用为估算';
+    local?.before(note);
+    if (surface === 'tray' && local) {
+      const account = document.createElement('section');
+      account.className = 'acu-tray-account';
+      account.setAttribute('aria-labelledby', 'acu-tray-account-title');
+      account.innerHTML = `<div class="acu-tray-account-heading"><h2 id="acu-tray-account-title">ACU 账户</h2><button type="button" class="text">打开用量</button></div>
+        <p class="acu-tray-billing-status" role="status">正在读取 ACU 账户账单…</p><div class="acu-tray-metrics"></div>`;
+      note.before(account);
+      const status = account.querySelector('.acu-tray-billing-status');
+      const metrics = account.querySelector('.acu-tray-metrics');
+      const send = data => window.parent.postMessage(data, location.origin);
+      account.querySelector('button').onclick = () => send({ type: 'acu:window', action: 'main', query: 'view=usage&tab=account' });
+      let markup = '';
+      window.addEventListener('message', event => {
+        if (event.origin !== location.origin || event.source !== window.parent || event.data?.type !== 'acu:tray-billing') return;
+        if (status.textContent !== event.data.status) status.textContent = event.data.status;
+        if (markup === event.data.metrics) return;
+        const comparison = metrics.querySelector('details');
+        const focused = comparison?.contains(document.activeElement);
+        markup = event.data.metrics;
+        metrics.innerHTML = markup;
+        const next = metrics.querySelector('details');
+        if (comparison?.open && next) next.open = true;
+        if (focused) next?.querySelector('summary').focus({ preventScroll: true });
+      });
+      const reportTab = () => send({ type: 'acu:tray-usage', active: document.body.dataset.ptab === 'stats' });
+      new MutationObserver(reportTab).observe(document.body, { attributes: true, attributeFilter: ['data-ptab'] });
+      reportTab();
+    }
   }
   let attempts = 0;
   const navigate = () => {
