@@ -1,5 +1,34 @@
 # TapNow ZIP Agent Candidate
 
+## Managed Companion pairing (candidate, task 150)
+
+The protocol below supersedes the older key handoff for matching Companion
+builds. Desktop startup registers the current-user native host and refreshes the
+private loopback rendezvous while running. `restore` requires the existing
+profile receipt or an explicit waiting Runtime grant. A click in Companion
+uses `pair` to replace a lost or mismatched profile. Only `commit` after local
+readback marks the profile configured. A failed readback sends `reject`.
+
+Runtime checks the active login, selected account key, provider, model and
+prepared version. Chrome stores settings and a profile receipt. Runtime retains
+hashes of the receipt, account identity and key, and verifies the active
+credential before forwarding a bounded `request` to allowed ACU routes or the
+pinned video tool. Logout clears the binding. One current profile is supported.
+The desktop must remain running. Unpacked extension IDs do not sign code.
+Use the official verified ZIP and a trusted OS account.
+
+Release Runtime first. Old Companion still uses the explicit five-minute
+Runtime grant and legacy local storage. A managed-only Companion against an old
+host prompts for an app update. Rolling back both requires an explicit legacy
+configuration and does not restore removed keys or revoke previously issued ones.
+No version bump, channel change or published package is included here.
+
+To exercise the real Linux GTK3 desktop with isolated account, kernel and
+upstream responses, build `go test -c -tags desktop,production,gtk3 -o
+.build/pairing/desktop .` and follow the matching TapNow repository's
+`docs/runtime-pairing-150.md`. The fixture uses an isolated HOME and Xvfb.
+The rest of this document describes earlier releases.
+
 ## Pending One-Click Configuration Fix
 
 The primary command now calls `/runtime/tapnow/configure`: every attempt fetches

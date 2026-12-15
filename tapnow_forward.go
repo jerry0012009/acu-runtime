@@ -1,0 +1,158 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os/exec"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// Chrome allows 64 MiB towards the host and 1 MiB back. Companion's existing
+// 28 MB review budget includes original images. Keep the reply below 1 MiB.
+const tapnowRequestLimit = 32 << 20
+
+type tapnowCall struct {
+	Path      string          `json:"path"`
+	Body      json.RawMessage `json:"body,omitempty"`
+	RequestID string          `json:"requestId,omitempty"`
+	Session   string          `json:"session,omitempty"`
+	VideoURL  string          `json:"videoUrl,omitempty"`
+}
+
+type tapnowResult struct {
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers,omitempty"`
+	Body    string            `json:"body,omitempty"`
+	Video   json.RawMessage   `json:"video,omitempty"`
+}
+
+func (host *server) tapnowForward(w http.ResponseWriter, r *http.Request, msg tapnowNativeMessage, config *tapnowCredentialConfig, owner string) {
+	fail := func() {
+		host.json(w, 400, tapnowNativeReply{Error: "Runtime 未能完成本次请求，请检查连接和模型权限"})
+	}
+	call := msg.Call
+	if call == nil || len(call.Body) > 28_000_000 || len(call.RequestID) > 200 || len(call.Session) > 200 {
+		fail()
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	result := &tapnowResult{}
+	method := http.MethodPost
+	switch call.Path {
+	case "/private-acu/tapnow-capabilities":
+		if len(call.Body) != 0 {
+			fail()
+			return
+		}
+		method = http.MethodGet
+	case "/private-acu/creative-assist":
+		var input struct {
+			Mode string `json:"mode"`
+		}
+		if json.Unmarshal(call.Body, &input) != nil || input.Mode != "review" {
+			fail()
+			return
+		}
+	case "/responses", "/chat/completions":
+		var input struct {
+			Model    string `json:"model"`
+			Stream   bool   `json:"stream"`
+			Metadata struct {
+				Review string `json:"acu_tapnow"`
+			} `json:"metadata"`
+		}
+		if json.Unmarshal(call.Body, &input) != nil || input.Stream {
+			fail()
+			return
+		}
+		team := call.Path == "/responses" && input.Model == "gpt-6.3-astra" && (input.Metadata.Review == "review_v1" || input.Metadata.Review == "feedback_v1")
+		if !team && (input.Model != config.Settings.Model || (call.Path == "/responses") != (config.Settings.Protocol == "responses")) {
+			fail()
+			return
+		}
+	case "/video-frames":
+		video, err := host.tapnowVideo(ctx, msg, config, owner)
+		if err != nil || bytes.Contains(video, []byte(config.APIKey)) {
+			fail()
+			return
+		}
+		result.Status, result.Video = 200, video
+	default:
+		fail()
+		return
+	}
+	if result.Video == nil {
+		req, err := http.NewRequestWithContext(ctx, method, config.Settings.Base+call.Path, bytes.NewReader(call.Body))
+		if err != nil || host.tapnowOwner() != owner {
+			fail()
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+config.APIKey)
+		req.Header.Set("Content-Type", "application/json")
+		if call.RequestID != "" {
+			req.Header.Set("X-Client-Request-Id", call.RequestID)
+		}
+		if call.Session != "" {
+			req.Header.Set("session-id", call.Session)
+		}
+		client := http.Client{Transport: host.cloudTransport, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") }}
+		res, err := client.Do(req)
+		if err != nil {
+			fail()
+			return
+		}
+		defer res.Body.Close()
+		result.Status = res.StatusCode
+		result.Headers = map[string]string{}
+		for _, key := range []string{"Content-Type", "X-Request-ID", "Request-ID", "X-New-Api-Request-ID", "X-ACU-TapNow-Review", "X-ACU-TapNow-Feedback"} {
+			if value := res.Header.Get(key); value != "" && !strings.Contains(value, config.APIKey) {
+				result.Headers[key] = value
+			}
+		}
+		body, err := io.ReadAll(io.LimitReader(res.Body, 900<<10+1))
+		if err != nil || len(body) > 900<<10 || bytes.Contains(body, []byte(config.APIKey)) {
+			fail()
+			return
+		}
+		result.Body = string(body)
+	}
+	if host.tapnowOwner() != owner {
+		fail()
+		return
+	}
+	host.json(w, 200, tapnowNativeReply{OK: true, Result: result})
+}
+
+// Preserve the independent video's existing native protocol. Only the pinned
+// tool receives the audio credential, over stdin, never a command-line flag.
+func (host *server) tapnowVideo(ctx context.Context, msg tapnowNativeMessage, config *tapnowCredentialConfig, owner string) (json.RawMessage, error) {
+	invalid := errors.New("video unavailable")
+	if len(msg.Call.VideoURL) > 8192 || (!strings.HasPrefix(msg.Call.VideoURL, "https://files.tapnow.media/") && !strings.HasPrefix(msg.Call.VideoURL, "https://files.tapnow.top/")) {
+		return nil, invalid
+	}
+	target, err := videoMCPPath()
+	p, e := videoMCPRelease(runtime.GOOS, runtime.GOARCH)
+	if err != nil || e != nil || !verifyVideoMCP(target, p.SHA256) || host.tapnowOwner() != owner {
+		return nil, invalid
+	}
+	var frame bytes.Buffer
+	if writeNativeFrame(&frame, map[string]any{"action": "video-frames", "version": msg.Version, "url": msg.Call.VideoURL, "audio": map[string]string{"baseUrl": config.Settings.Base, "apiKey": config.APIKey, "model": "gemini-3.5-flash-lite"}}) != nil {
+		return nil, invalid
+	}
+	cmd := exec.CommandContext(ctx, target, msg.Origin)
+	hideProcess(cmd)
+	cmd.Stdin = &frame
+	data, err := cmd.Output()
+	if err != nil || len(data) < 4 || len(data) > 901<<10 || int(binary.LittleEndian.Uint32(data)) != len(data)-4 || !json.Valid(data[4:]) {
+		return nil, invalid
+	}
+	return data[4:], nil
+}
