@@ -464,7 +464,7 @@ test('recommendation follows the selected model and only offers supported Agent 
 test('empty native model options use native connect without guessing a default', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), modelOptions: [] }] });
   await instance.run('configureAgent("codex")');
-  assert(instance.elements.overlay.innerHTML.includes('使用 Magpie 原生接入'));
+  assert(instance.elements.overlay.innerHTML.includes('使用 ACU内核原生接入'));
   assert(!instance.elements.overlay.innerHTML.includes('data-confirm-setup disabled'));
   await instance.run('confirmSetup()');
   assert.equal(JSON.parse(posts(instance)[0].body).model, '');
@@ -610,7 +610,7 @@ test('unchanged model is a no-op; fresh choices and disconnected agents go to Ma
 test('model change must verify the native response and never claims failed writes succeeded', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, model: 'old', modelOptions: [{ value: 'new' }] }] }, async route => route === '/api/set' ? { body: { agents: [{ id: 'codex', wired: true, fields: [{ key: 'model', value: 'old' }] }] } } : undefined);
   await instance.run('setAgentModel("codex", "new")');
-  assert(instance.elements.toast.textContent.includes('Magpie 尚未确认所选模型'));
+  assert(instance.elements.toast.textContent.includes('ACU内核尚未确认所选模型'));
   assert.equal(instance.run('ui.applying'), false);
 });
 
@@ -844,10 +844,10 @@ test('repeated confirmations cannot start concurrent writes', async () => {
 });
 
 test('native setup failure still blocks that Agent', async () => {
-  const instance = await setup({ ready: true, agents: [codex()] }, async route => route === '/runtime/agents/configure' ? { ok:false, status:409, body:{error:'Magpie 尚未确认所选接入配置'} } : undefined);
+  const instance = await setup({ ready: true, agents: [codex()] }, async route => route === '/runtime/agents/configure' ? { ok:false, status:409, body:{error:'ACU内核尚未确认所选接入配置'} } : undefined);
   await instance.run('applyAgents()'); await instance.run('confirmSetup()');
   assert.equal(instance.run('ui.results[0].ok'), false);
-  assert.equal(instance.run('ui.results[0].message'), 'Magpie 尚未确认所选接入配置');
+  assert.equal(instance.run('ui.results[0].message'), 'ACU内核尚未确认所选接入配置');
 });
 
 test('account dropdown selection prepares a Key without writing Agent files', async () => {

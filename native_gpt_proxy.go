@@ -136,26 +136,26 @@ func (host *server) nativeGPTKernel(ctx context.Context) (nativeGPTKernel, error
 	var s nativeGPTKernel
 	endpoint, err := host.kernel.target("/")
 	if err != nil || !loopback(endpoint.Hostname()) || host.kernel.exchange(ctx, http.MethodGet, "/api/settings", nil, &s) != nil {
-		return s, errors.New("本机 Magpie 未就绪，请重试")
+		return s, errors.New("本机 ACU内核未就绪，请重试")
 	}
 	version := strings.TrimPrefix(s.Version, "v")
 	// An existing standalone copy can still be the last qualified kernel.
 	if version != strings.TrimPrefix(kernelVersion, "v") && version != "0.1.5066" {
-		return s, errors.New("当前 Magpie 版本未通过代理配置兼容验证")
+		return s, errors.New("当前 ACU内核版本未通过代理配置兼容验证")
 	}
 	if strings.HasPrefix(s.Dir, "~/") || strings.HasPrefix(s.Dir, `~\`) {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return s, errors.New("无法确认 Magpie 本地配置目录")
+			return s, errors.New("无法确认 ACU内核本地配置目录")
 		}
 		s.Dir = filepath.Join(home, s.Dir[2:])
 	}
 	if !filepath.IsAbs(s.Dir) {
-		return s, errors.New("无法确认 Magpie 本地配置目录")
+		return s, errors.New("无法确认 ACU内核本地配置目录")
 	}
 	s.Dir, err = filepath.EvalSymlinks(s.Dir)
 	if err != nil {
-		return s, errors.New("无法确认 Magpie 本地配置目录")
+		return s, errors.New("无法确认 ACU内核本地配置目录")
 	}
 	return s, nil
 }
@@ -192,7 +192,7 @@ func (host *server) nativeGPTProvider(ctx context.Context) (nativeGPTProvider, e
 			return p, nil
 		}
 	}
-	return nativeGPTProvider{}, errors.New("未找到 Magpie 中的原生 ChatGPT 登录")
+	return nativeGPTProvider{}, errors.New("未找到 ACU内核中的原生 ChatGPT 登录")
 }
 
 // The native Save API accepts the existing stored subscription fields. Read
@@ -201,7 +201,7 @@ func nativeGPTProviderRecord(dir string) (map[string]json.RawMessage, map[string
 	var stored struct{ Providers []map[string]json.RawMessage }
 	data, err := readNetworkFile(filepath.Join(dir, "providers.json"), 16<<20)
 	if err != nil && !os.IsNotExist(err) || err == nil && json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), &stored) != nil {
-		return nil, nil, errors.New("无法读取 Magpie 的代理配置，未修改")
+		return nil, nil, errors.New("无法读取 ACU内核的代理配置，未修改")
 	}
 	for _, fields := range stored.Providers {
 		if fieldString(fields, "id") != "codex" {
@@ -222,7 +222,7 @@ func nativeGPTProviderRecord(dir string) (map[string]json.RawMessage, map[string
 func (host *server) setNativeGPTProxy(ctx context.Context, change nativeGPTProxyChange, from, to string) (bool, error) {
 	s, err := host.nativeGPTKernel(ctx)
 	if err != nil || s.Dir != change.Dir {
-		return false, errors.New("当前 Magpie 实例与记录不一致，未修改")
+		return false, errors.New("当前 ACU内核实例与记录不一致，未修改")
 	}
 	fields, proxies, err := nativeGPTProviderRecord(s.Dir)
 	if err != nil || proxies[change.Account] != from {
@@ -253,7 +253,7 @@ func (host *server) setNativeGPTProxy(ctx context.Context, change nativeGPTProxy
 	if saveErr != nil {
 		return false, saveErr
 	}
-	return false, errors.New("未能确认 Magpie 已保存代理配置")
+	return false, errors.New("未能确认 ACU内核已保存代理配置")
 }
 
 func (host *server) nativeGPTChange() (nativeGPTProxyChange, error) {
@@ -263,7 +263,7 @@ func (host *server) nativeGPTChange() (nativeGPTProxyChange, error) {
 		return change, nil
 	}
 	if err != nil || json.Unmarshal(data, &change) != nil || !filepath.IsAbs(change.Dir) || change.Account == "" || nativeGPTProxyURL(change.Applied) == nil {
-		return change, errors.New("无法读取代理撤回记录，未修改 Magpie")
+		return change, errors.New("无法读取代理撤回记录，未修改 ACU内核")
 	}
 	return change, nil
 }
@@ -282,7 +282,7 @@ func (host *server) nativeGPTProxySettings(w http.ResponseWriter, r *http.Reques
 	if err == nil && r.Method == http.MethodGet && view.Enabled {
 		_, live, readErr := nativeGPTProviderRecord(change.Dir)
 		if readErr == nil && live[change.Account] != change.Applied {
-			view.Message = "Magpie 中的代理已更改；关闭开关不会覆盖现有设置"
+			view.Message = "ACU内核中的代理已更改；关闭开关不会覆盖现有设置"
 		}
 	}
 	if err == nil && r.Method == http.MethodPost {
@@ -319,7 +319,7 @@ func (host *server) enableNativeGPTProxy(ctx context.Context, view nativeGPTProx
 		return view, errors.New("请先将 Codex 接入 ACU")
 	}
 	if a.Drift != nil && a.Drift.Kind == "proxied" {
-		return view, errors.New("Codex 未能直连本机 Magpie；此开关只调整 Magpie 到 OpenAI 的连接")
+		return view, errors.New("Codex 未能直连本机 ACU内核；此开关只调整 ACU内核到 OpenAI 的连接")
 	}
 	p, err := host.nativeGPTProvider(ctx)
 	if err != nil {
@@ -370,7 +370,7 @@ func (host *server) enableNativeGPTProxy(ctx context.Context, view nativeGPTProx
 		_, live, readErr := nativeGPTProviderRecord(s.Dir)
 		if readErr == nil && live[account] != applied {
 			if os.Remove(host.nativeGPTProxyFile) == nil {
-				return view, errors.New("代理未应用：Magpie 配置已变化或保存失败")
+				return view, errors.New("代理未应用：ACU内核配置已变化或保存失败")
 			}
 		}
 		view.Enabled = true
@@ -393,7 +393,7 @@ func (host *server) disableNativeGPTProxy(ctx context.Context, view nativeGPTPro
 	if changed {
 		view.Message = "已撤回兼容代理"
 	} else {
-		view.Message = "保留 Magpie 中现有的代理设置"
+		view.Message = "保留 ACU内核中现有的代理设置"
 	}
 	return view, nil
 }

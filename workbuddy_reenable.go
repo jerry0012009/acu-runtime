@@ -102,7 +102,7 @@ func (host *server) reenableWorkBuddyModels(w http.ResponseWriter, r *http.Reque
 	fail := func(status int, message string) { host.json(w, status, map[string]string{"error": message}) }
 	endpoint, err := host.kernel.target("/")
 	if !host.desktop || err != nil || !loopback(endpoint.Hostname()) {
-		fail(409, "请先连接本机 Magpie")
+		fail(409, "请先连接本机 ACU内核")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
