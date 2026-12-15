@@ -58,8 +58,8 @@
   };
   const scrubAttributes = root => {
     if (root.nodeType !== Node.ELEMENT_NODE) return;
-    for (const element of [root, ...root.querySelectorAll('[title],[aria-label]')]) {
-      for (const attribute of ['title', 'aria-label']) {
+    for (const element of [root, ...root.querySelectorAll('[title],[aria-label],[placeholder]')]) {
+      for (const attribute of ['title', 'aria-label', 'placeholder']) {
         const value = element.getAttribute(attribute);
         if (value && /\bmagpie\b/i.test(value)) element.setAttribute(attribute, kernelName(value));
       }
@@ -74,9 +74,9 @@
       else if (record.type === 'characterData') scrub(record.target);
       else for (const node of record.addedNodes) if (node.nodeType === Node.ELEMENT_NODE || node.nodeType === Node.TEXT_NODE) { scrub(node); scrubAttributes(node); }
     }
-    observer.observe(document.body, { childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label'], subtree: true });
+    observer.observe(document.body, { childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder'], subtree: true });
   });
-  observer.observe(document.body, { childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label'], subtree: true });
+  observer.observe(document.body, { childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder'], subtree: true });
   const focusID = parameters.get('acu-focus');
   if (new Set(['imagesList', 'searchList', 'agentsInstall']).has(focusID)) {
     if (focusID === 'agentsInstall') document.body.classList.add('acu-agent-install');

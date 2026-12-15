@@ -119,7 +119,7 @@ test('embedded kernel page shows ACU内核 in visible text, title and aria-label
   const attrs = (map) => ({ getAttribute: name => map[name] ?? null, setAttribute: (name, value) => { map[name] = value; } });
   const plain = { nodeType: 3, nodeValue: 'Magpie 正在运行', parentElement: { closest: () => null } };
   const command = { nodeType: 3, nodeValue: 'magpie provider set acu', parentElement: { closest: () => ({}) } };
-  const button = { nodeType: 1, ...attrs({ title: 'Open Magpie settings', 'aria-label': 'Magpie 更新' }) };
+  const button = { nodeType: 1, ...attrs({ title: 'Open Magpie settings', 'aria-label': 'Magpie 更新', placeholder: 'magpie' }) };
   const link = { nodeType: 1, ...attrs({ title: 'https://github.com/yetone/magpie' }) };
   const body = { nodeType: 1, dataset: {}, classList: { add() {} }, ...attrs({}), querySelectorAll: () => [button, link] };
   let queue = [plain, command];
@@ -140,5 +140,6 @@ test('embedded kernel page shows ACU内核 in visible text, title and aria-label
   assert.equal(command.nodeValue, 'magpie provider set acu');
   assert.equal(button.getAttribute('title'), 'Open ACU内核 settings');
   assert.equal(button.getAttribute('aria-label'), 'ACU内核 更新');
+  assert.equal(button.getAttribute('placeholder'), 'ACU内核');
   assert.equal(link.getAttribute('title'), 'https://github.com/yetone/magpie');
 });
