@@ -1703,8 +1703,9 @@ function openNative(view, agent = '', developer = false, tab = '', focus = '', a
   if (view === 'usage' && billing) {
     const query = new URLSearchParams();
     for (const key of ['req', 'provider', 'computer', 'period', 'day', 'q']) if (extra.get(key)) query.set(key, extra.get(key));
-    if (tab) query.set('tab', tab);
-    billing.open('local', query); return;
+    if (tab && tab !== 'account') query.set('tab', tab);
+    billing.open(tab === 'account' || !query.toString() ? 'account' : 'local', tab === 'account' ? new URLSearchParams() : query);
+    return;
   }
   if (!ui.status?.ready) { connectKernel(); return; }
     ui.workbenchPrices = null;
@@ -1735,7 +1736,8 @@ app.addEventListener('click', event => {
       ui.capabilityReturn = false;
       ui.frame = null;
       ui.page = page.dataset.page;
-      if (['usage', 'routing'].includes(ui.page)) openNative(ui.page);
+      if (ui.page === 'usage') openNative('usage', '', false, 'account');
+      else if (ui.page === 'routing') openNative('routing');
       else { app.innerHTML = ''; render(); }
       if (ui.page === 'settings') { loadNetworkSettings(); loadNativeGPTProxy(); }
       refresh(false, true);
@@ -1920,7 +1922,7 @@ window.addEventListener?.('acu:show-main', event => {
   if (ui.setup || ui.inventory || ui.disconnect) return;
   const query = new URLSearchParams(event.detail || '');
   const view = query.get('view');
-  if (!ui.applying && !ui.setupProgress && nativeViews.has(view) && view !== 'agents' && ui.status?.ready) {
+  if (!ui.applying && !ui.setupProgress && nativeViews.has(view) && view !== 'agents' && (view === 'usage' || ui.status?.ready)) {
     openNative(view, '', false, query.get('tab') || '', '', '', query);
   } else {
     ui.frame = null;
@@ -1930,4 +1932,6 @@ window.addEventListener?.('acu:show-main', event => {
     refresh(false, true);
   }
 });
+const runtimeBridge = window.chrome?.webview || window.webkit?.messageHandlers?.external;
+runtimeBridge?.postMessage('wails:runtime:ready');
 refresh();

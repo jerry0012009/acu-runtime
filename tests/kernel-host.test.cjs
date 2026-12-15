@@ -5,13 +5,14 @@ const test = require('node:test');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../web/kernel-host.js'), 'utf8');
 
-function setup(tab = 'agents', payload = {}) {
+function setup(tab = 'agents', payload = {}, surface = '') {
   const messages = [], calls = [], visibility = [];
   const origin = 'http://127.0.0.1:4317';
   const parent = { postMessage: (...args) => messages.push(args) };
   let handler;
   const window = { parent, fetch: async (...args) => { calls.push(args); return new Response(JSON.stringify(payload), {headers:{'content-type':'application/json'}}); }, addEventListener: (_, callback) => { handler = callback; }, magpieWindowVisibility: visible => visibility.push(visible), dispatchEvent() {} };
-  vm.runInNewContext(source, { window, document: { body: { dataset: { ptab: tab } } }, location: { href: origin + '/kernel/?mode=panel', origin }, URL, URLSearchParams, Response, Event });
+  const search = '?mode=panel' + (surface ? '&acu-surface=' + surface : '');
+  vm.runInNewContext(source, { window, document: { body: { dataset: { ptab: tab } } }, location: { href: origin + '/kernel/' + search, search, origin }, URL, URLSearchParams, Response, Event });
   return { window, parent, origin, messages, calls, visibility, message: data => handler(data) };
 }
 
@@ -24,6 +25,15 @@ test('window controls stay in Runtime and do not affect the existing core GUI', 
   await state.window.fetch('/api/window/tint', { method: 'POST' });
   assert.equal(state.calls.length, 0);
   assert.equal(state.messages.length, 1);
+});
+
+test('the tray opens the account and the overview retains its native local drilldown', async () => {
+  const tray = setup('stats', {}, 'tray');
+  await tray.window.fetch('/api/window/main');
+  assert.equal(tray.messages[0][0].query, 'view=usage&tab=account');
+  const overview = setup('stats', {}, 'overview');
+  await overview.window.fetch('/api/window/main?view=usage&tab=requests&provider=fixture');
+  assert.equal(overview.messages[0][0].query, 'view=usage&tab=requests&provider=fixture');
 });
 
 test('native login choices use concise ACU labels without changing values or shared lists', async () => {

@@ -6,15 +6,32 @@ const workspace = process.env.ACU_TEST_WORKSPACE || path.resolve(__dirname, '../
 const { chromium } = process.env.PLAYWRIGHT_MODULE ? require(process.env.PLAYWRIGHT_MODULE) : createRequire(path.join(workspace, '.build/package.json'))('playwright');
 fs.mkdirSync(path.join(workspace, '.build'), { recursive: true });
 const web = path.resolve(__dirname, '../web');
+const trayKernel = `<!doctype html><head><script src="/ui/kernel-host.js"></script>
+  <link rel="stylesheet" href="/ui/theme.css"><link rel="stylesheet" href="/ui/kernel-embed.css">
+  <script src="/ui/kernel-bridge.js" defer></script></head>
+  <body class="panel" data-ptab="agents"><nav id="ptabs"><button data-ptab="stats"><span>用量</span></button></nav>
+  <main id="view-agents"><section id="panelUsage"><div class="pu-bar">
+    <div class="segs"><button class="opt">今天</button></div><button class="sess-pick">供应商筛选</button>
+    <span class="grow"></span><button class="pu-again" aria-label="刷新本机统计">⟳</button>
+    <button data-feature="usage">内核用量入口</button></div><p>原有本机统计图表</p></section></main>
+  <script>
+    const usage = query => fetch('/kernel/api/usage/requests?' + query);
+    document.querySelector('[data-ptab="stats"]').onclick = () => { document.body.dataset.ptab = 'stats'; };
+    document.querySelector('.opt').onclick = () => usage('period=today');
+    document.querySelector('.sess-pick').onclick = () => usage('provider=fixture');
+    document.querySelector('.pu-again').onclick = () => usage('period=today&provider=fixture');
+  </script></body>`;
 async function main() {
   const browser = await chromium.launch({ headless: true });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 960 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 } });
+  const page = await context.newPage();
   await page.clock.install();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let account = { loggedIn: true, identity: 'fixture-login', username: '隔离测试账号', site: 'https://console.acucompute.com', selected: 9 };
   let redeemCalls = 0, balanceQuota = 10000000, storeCalls = 0;
   let failAccount = false, failPrices = false, localLoads = 0, coldPrices = false, emptyPrices = false, delayPrices = false, comparisonMode = 'official';
+  let trayBillingGate, releaseTrayBilling, emptyBilling = '';
   let releaseProbes;
   const probeGate = new Promise(resolve => { releaseProbes = resolve; });
   let probeMode = 'delayed';
@@ -25,11 +42,19 @@ async function main() {
   prices[1].comparison_reference = { input_cny_per_million: 13.48, output_cny_per_million: 67.4, fx_cny_per_usd: 6.74, source_type: 'public', observed_at: '2026-11-16' };
   prices.find(model=>model.model_name==='premium').capability_benchmark = { benchmark:'Artificial Analysis Intelligence Index v5.0.1', score:61.8, observed_at:'2026-11-16', source_url:'javascript:alert(1)', variants:[{name:'Premium <test>',score:61.8}] };
   prices.find(model=>model.model_name==='cheap').capability_benchmark = { score:null };
-  await page.route('http://billing.test/**', async route => {
+  await page.context().route('http://billing.test/**', async route => {
     const url = new URL(route.request().url());
     calls.push(url.pathname + url.search);
-    const json = body => route.fulfill({ json: url.pathname === '/runtime/billing/account' ? { ...body, balanceQuota, topupLink: 'https://store.example.test/acu', redemptionEnabled: true } : body });
+    const json = body => route.fulfill({ json: url.pathname === '/runtime/billing/account' && !emptyBilling ? { ...body, balanceQuota, topupLink: 'https://store.example.test/acu', redemptionEnabled: true } : body });
     if (url.pathname === '/runtime/status') return json({ ready: true, desktop: true, account, agents: [], connection: { known: true, choices: [] } });
+    if (url.pathname === '/runtime/desktop/action') {
+      const action = route.request().postDataJSON();
+      if (action.action === 'main') {
+        assert.equal(action.query, 'view=usage&tab=account');
+        await page.evaluate(query => window.dispatchEvent(new CustomEvent('acu:show-main', { detail: query })), action.query);
+      }
+      return json({ ok: true });
+    }
     if (url.pathname === '/runtime/billing/store') {
       assert.equal(route.request().method(), 'POST');
       storeCalls++;
@@ -42,7 +67,11 @@ async function main() {
       return json({ addedQuota: 500000 });
     }
     if (url.pathname === '/runtime/billing/account') {
+      assert.equal(route.request().headers()['x-acu-token'], 'fixture-token');
+      if (route.request().headers().referer?.endsWith('/panel') && trayBillingGate) await trayBillingGate;
       if (failAccount) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"隔离网络失败"}' });
+      if (emptyBilling === 'unknown') return json({ loggedIn: true, days: 7, page: 1, warnings: { overview: '账户统计暂不可用' } });
+      if (emptyBilling === 'zero') return json({ loggedIn: true, days: 7, page: 1, cnyPerQuota: .00001348, balanceQuota: 0, overview: { chargeCny: '0', count: 0 } });
       if (comparisonMode !== 'official') return json({loggedIn:true,days:Number(url.searchParams.get('days')),page:Number(url.searchParams.get('page')),balanceQuota:10000000,cnyPerQuota:.00001348,updatedAt:1794490000,overview:{chargeCny:'3',count:1,models:[{model:'sol',count:1,chargeCny:'3'}],comparison:comparisonMode==='missing'?{referenceCny:'0',chargeCny:'0',savedCny:'0',savedPercent:null,count:0,basis:'unavailable'}:{referenceCny:'2',chargeCny:'3',savedCny:'-1',savedPercent:'-50',count:1,basis:'platform'}},logs:[],total:0,warnings:{}});
       return json({ loggedIn: true, site: account.site, username: account.username, balanceQuota: 10000000, cnyPerQuota: 0.00001348, days:Number(url.searchParams.get('days')),page:Number(url.searchParams.get('page')), updatedAt: Math.floor(Date.now()/1000), overview:{chargeCny:'26.101194',count:1791,comparison:{referenceCny:'130',chargeCny:'25',savedCny:'105',savedPercent:'80.77',count:1772,basis:'official'},models:[{model:'GPT-6.1 Sol',count:900,chargeCny:'14.20'},{model:'Fable 5.2',count:500,chargeCny:'7.50'},{model:'DeepSeek V4.1 Flash',count:300,chargeCny:'3.10'},{model:'gpt-image-2.6',count:40,chargeCny:'1.10'},{model:'model-with-a-very-long-name-to-check-mobile-layout',count:40,chargeCny:'.15'},{model:'other',count:11,chargeCny:'.051194'}]}, summary: { user_charge_cny: '26.101194', exact_charge_count: 1772, legacy_charge_count: 19 }, logs: [{ model_name: 'fixture-sol', token_name: '开发 Key', created_at: 1794490000, prompt_tokens: 1000, completion_tokens: 300, chargeCny: '0.00000000123', priceVersion: 'old-price-v1' }, { model_name: 'legacy', token_name: '其他 Key', quota: 1000 }], total: 21, warnings: {} });
     }
@@ -56,24 +85,93 @@ async function main() {
       return json({ generatedAt: Math.floor(Date.now() / 1000), models: { 'fixture-sol': { buckets: 'ngrgnngr', latencyMs: 2000, protocol: 'responses' } }, stale: probeMode === 'stale' });
     }
     if (url.pathname === '/runtime/account/logout') { account = {}; return json({ ok: true }); }
-    if (url.pathname === '/kernel/') { localLoads++; return route.fulfill({ contentType: 'text/html', body: '<h1>原有本机用量统计</h1><input aria-label="原有筛选" value="今天">' }); }
-    const file = url.pathname === '/' ? path.join(web, 'index.html') : path.join(web, url.pathname.replace('/ui/', ''));
+    if (url.pathname === '/kernel/') {
+      if (url.searchParams.get('acu-surface') === 'tray') return route.fulfill({ contentType: 'text/html', body: trayKernel });
+      localLoads++;
+      return route.fulfill({ contentType: 'text/html', body: '<h1>原有本机用量统计</h1><input aria-label="原有筛选" value="今天">' });
+    }
+    const file = url.pathname === '/' ? path.join(web, 'index.html') : url.pathname === '/panel' ? path.join(web, 'panel.html') : path.join(web, url.pathname.replace('/ui/', ''));
     if (!fs.existsSync(file)) return json({});
     return route.fulfill({ contentType: file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(file,'utf8').replace('__ACU_TOKEN__','fixture-token') + (file === path.join(web, 'app.js') ? '\nglobalThis.testBillingRender = () => render();' : '') });
   });
   try {
     await page.goto('http://billing.test/');
     await page.getByRole('button', { name: '用量与费用', exact: true }).click();
+    const accountTab = page.getByRole('button', { name: 'ACU 账户', exact: true });
+    const localTab = page.getByRole('button', { name: '本机用量', exact: true });
+    assert.equal(await accountTab.getAttribute('aria-current'), 'page');
+    await page.getByText('¥134.80', { exact: true }).waitFor();
+    await localTab.click();
     await page.frameLocator('iframe').getByRole('heading', { name: '原有本机用量统计' }).waitFor();
     await page.getByText('¥134.8', { exact: true }).waitFor();
     const before = localLoads;
     await page.waitForResponse(response => response.url().endsWith('/runtime/status'));
     assert.equal(localLoads, before, 'status polling must preserve local iframe');
-    await page.getByRole('button', { name: 'ACU 账户', exact: true }).click();
+    await page.getByRole('button', { name: '工作台', exact: true }).click();
+    await page.getByRole('button', { name: '用量与费用', exact: true }).click();
+    assert.equal(await accountTab.getAttribute('aria-current'), 'page');
     await page.getByText('¥134.80', { exact: true }).waitFor();
     assert.equal(await page.getByText('未设额度上限', { exact: true }).count(),0);
     await page.getByText('¥105.00',{exact:true}).waitFor();
     await page.getByText('−80.8%',{exact:true}).waitFor();
+
+    const tray = await page.context().newPage();
+    const trayErrors = [];
+    tray.on('pageerror', error => trayErrors.push(error.message));
+    await tray.setViewportSize({ width: 460, height: 560 });
+    await tray.clock.install();
+    trayBillingGate = new Promise(resolve => { releaseTrayBilling = resolve; });
+    await tray.goto('http://billing.test/panel');
+    const frame = tray.frameLocator('#panel');
+    await frame.getByRole('button', { name: '用量', exact: true }).click();
+    await frame.getByText('正在读取 ACU 账户账单…', { exact: true }).waitFor();
+    assert.equal(await frame.locator('.billing-account-metrics').count(), 0);
+    releaseTrayBilling();
+    await frame.getByText('¥134.80', { exact: true }).waitFor();
+    const metricText = scope => scope.locator('.billing-account-metrics strong, .billing-account-metrics small, .billing-saving-percent').allTextContents();
+    const initialMetrics = await metricText(frame);
+    assert.deepEqual(initialMetrics, await metricText(page));
+    assert.deepEqual(initialMetrics, ['¥134.80', '当前可用', '¥26.10', '1,791 笔消费', '¥105.00', '−80.8%']);
+    await frame.getByText('查看对照', { exact: true }).click();
+    assert.deepEqual(await frame.locator('.billing-comparison[open] dd').allTextContents(), ['¥130.00', '¥25.00', '1,772 / 1,791']);
+    const cloudReads = () => calls.filter(call => call.startsWith('/runtime/billing/account')).length;
+    const cloudBefore = cloudReads();
+    for (const [control, query] of [['今天', 'period=today'], ['供应商筛选', 'provider=fixture'], ['刷新本机统计', 'period=today&provider=fixture']]) {
+      await Promise.all([
+        tray.waitForRequest(request => request.url().endsWith('/kernel/api/usage/requests?' + query)),
+        frame.getByRole('button', { name: control, exact: true }).click(),
+      ]);
+    }
+    assert.equal(cloudReads(), cloudBefore, 'local date, provider and refresh leave seven-day billing alone');
+    assert.deepEqual(await metricText(frame), initialMetrics);
+    assert(await frame.getByText('原有本机统计图表', { exact: true }).isVisible());
+    await localTab.click();
+    await frame.getByRole('button', { name: '打开用量', exact: true }).click();
+    await page.getByText('¥134.80', { exact: true }).waitFor();
+    assert.equal(await accountTab.getAttribute('aria-current'), 'page');
+    const originalAccount = account;
+    account = {};
+    await tray.clock.fastForward(5000);
+    await frame.getByText('登录 ACU 后查看账户余额与消费', { exact: true }).waitFor();
+    assert.equal(await frame.locator('.billing-account-metrics').count(), 0);
+    emptyBilling = 'unknown';
+    account = { ...originalAccount, identity: 'isolated-empty-billing' };
+    await tray.clock.fastForward(5000);
+    await frame.getByText('部分账户账单暂不可用', { exact: true }).waitFor();
+    assert.deepEqual(await metricText(frame), ['—', '当前可用', '—', '—', '—', '暂无可比账单']);
+    assert.equal(await frame.getByText('查看对照', { exact: true }).count(), 0);
+    emptyBilling = 'zero';
+    account = { ...originalAccount, identity: 'isolated-zero-billing' };
+    await tray.clock.fastForward(5000);
+    await frame.getByText('0 笔消费', { exact: true }).waitFor();
+    assert.deepEqual(await metricText(frame), ['¥0.00', '当前可用', '¥0.00', '0 笔消费', '—', '暂无可比账单']);
+    await tray.close();
+    assert.deepEqual(trayErrors, []);
+    emptyBilling = '';
+    account = originalAccount;
+    await page.getByText('¥134.80', { exact: true }).waitFor();
+    await page.getByText('¥105.00', { exact: true }).waitFor();
+
     assert.equal(await page.locator('.billing-model-ranking li').count(),5);
     await page.locator('[data-billing-models]').click();
     assert.equal(await page.locator('.billing-model-ranking li').count(),6);

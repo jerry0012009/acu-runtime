@@ -35,9 +35,9 @@
       const query = new URLSearchParams(address.search);
       if (action === 'main' && !query.has('view')) {
         const tab = document.body?.dataset.ptab;
-        const surface = new URLSearchParams(location.search).get('acu-surface');
+        const surface = new URLSearchParams(window.acuKernelQuery).get('acu-surface');
         query.set('view', tab === 'stats' ? 'usage' : tab === 'routing' ? 'routing' : surface === 'overview' ? 'agents' : 'overview');
-        if (tab === 'stats') query.set('tab', 'requests');
+        if (tab === 'stats') query.set('tab', surface === 'tray' ? 'account' : 'requests');
       }
       window.parent.postMessage({ type: 'acu:window', action, query: query.toString(), height: Number(query.get('h')) }, location.origin);
     }
