@@ -47,6 +47,15 @@ function Get-DesktopControls {
     }
     return $best
 }
+function Show-DesktopState($Controls) {
+    # Only short UI captions on this disposable profile. Never dump a UI tree,
+    # URLs, paths, account fields, chat contents or the Runtime session.
+    $captions = @($Controls | Where-Object {
+        $_.Current.ControlType -in @([Windows.Automation.ControlType]::Button, [Windows.Automation.ControlType]::Text) -and
+        !$_.Current.IsOffscreen -and $_.Current.Name -cmatch '^[A-Za-z][A-Za-z ,!?()\x27+-]{0,62}$' -and $_.Current.Name -notmatch '[a-z]{24}'
+    } | ForEach-Object { $_.Current.Name } | Sort-Object -Unique | Select-Object -First 24)
+    Write-Host "Desktop captions before send=$($captions -join ' | ')"
+}
 $origin = $null
 $token = $null
 $fixture = $null
@@ -95,17 +104,27 @@ try {
     if (!$agent.connected -or $agent.needsRepair -or $null -eq $agent.loginMode -or $agent.loginMode -ne '') { throw 'Expected healthy default mode' }
     Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
     $deadline = (Get-Date).AddSeconds(90)
+    $visited = @{}
     do {
         Start-Sleep -Seconds 3
         $controls = @(Get-DesktopControls)
-        $newChat = $controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.Name -match '^(New chat|新聊天)(\s+Ctrl\+N)?$' } | Select-Object -First 1
+        $buttons = @($controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen })
+        $newChat = $buttons | Where-Object { $_.Current.Name -match '^(New chat|新聊天)(\s*Ctrl\+N)?$' } | Select-Object -First 1
+        if ($newChat) { break }
+        $forward = @($buttons | Where-Object { $_.Current.Name -ceq 'Continue' })
+        $screen = ($controls | ForEach-Object { $_.Current.Name }) -join ' '
+        if ($forward.Count -eq 1 -and $visited.Count -lt 4 -and !$visited.ContainsKey($screen) -and
+            $screen -notmatch 'sign in|log in|login|accept|agree|terms|grant|authorize|permission|password|email|api key|subscribe|purchase|trust this') {
+            Show-DesktopState $controls
+            $visited[$screen] = $true
+            $forward[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        }
     } until ($newChat -or (Get-Date) -gt $deadline)
+    Show-DesktopState $controls
     $login = @($controls | Where-Object { $_.Current.Name -match '^(Sign in|Continue with ChatGPT|Log in|登录)$' })
     $buttons = @($controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button })
     Write-Output "Official window=$([bool]$window) controls=$($controls.Count) buttons=$($buttons.Count) login prompts=$($login.Count)"
     if (!$window) { throw 'Official desktop window handle unavailable' }
-    $known = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '^(New chat|New thread|New conversation|Get started|Continue|Skip|Next|New project|Settings|ACU|magpie|Open folder|Add project|New task|Start a chat|Start a new chat|New ChatGPT chat)(\s*Ctrl\+\w)?$' } | Sort-Object -Unique)
-    Write-Output "Recognized desktop controls=$($known -join ', ')"
     $bounds = $window.Current.BoundingRectangle
     $label = $controls | Where-Object {
         $_.Current.Name -match '^(Settings,? )?ACU$' -and !$_.Current.IsOffscreen -and
@@ -114,9 +133,13 @@ try {
     Write-Output "New chat available=$([bool]$newChat) lower-left ACU=$([bool]$label)"
     if (!$newChat) { throw 'Official desktop did not expose New chat' }
     $newChat.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Start-Sleep -Seconds 3
-    $focus = [Windows.Automation.AutomationElement]::FocusedElement
-    if ($focus.Current.ProcessId -ne $window.Current.ProcessId -or $focus.Current.ControlType -notin @([Windows.Automation.ControlType]::Edit, [Windows.Automation.ControlType]::Document)) { throw 'Desktop composer not focused' }
+    $deadline = (Get-Date).AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 500
+        $focus = [Windows.Automation.AutomationElement]::FocusedElement
+        $composer = $focus.Current.ProcessId -eq $window.Current.ProcessId -and $focus.Current.ControlType -in @([Windows.Automation.ControlType]::Edit, [Windows.Automation.ControlType]::Document)
+    } until ($composer -or (Get-Date) -gt $deadline)
+    if (!$composer) { throw 'Desktop composer not focused' }
     [Windows.Forms.SendKeys]::SendWait('ACUwindowprobe{ENTER}')
     $deadline = (Get-Date).AddSeconds(60)
     do {
