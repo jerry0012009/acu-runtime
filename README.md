@@ -1,4 +1,4 @@
-Release **0.1.126** reconciles unsuccessful Codex CLI exits against explicitly requested fields before deciding success or rollback. Success still requires restored gateway, native Codex validation and unchanged auth; arbitrary catalog failures remain failures. Completed rollback uses a terminal message, not "restoring". Retains **0.1.125** latest flagships, GPT-6/6.1 compatibility, superseded-model migration and **0.1.122** GPT-6.2 price references. Official Magpie **v0.1.4350** remains unmodified.
+Release **0.1.126** reconciles unsuccessful Codex CLI exits against explicitly requested fields before deciding success or rollback. Success still requires restored gateway, native Codex validation and unchanged auth; arbitrary catalog failures remain failures. Completed rollback uses a terminal message, not "restoring". Retains **0.1.125** latest flagships, GPT-6/6.1 compatibility, superseded-model migration and **0.1.122** GPT-6.2 price references. The bundled ACU内核 **v0.1.4350** remains unmodified.
 
 Retains 0.1.89's sequential TapNow setup, automatic address/directory copying, native clipboard fallback and receipt-confirmed completion. Same-version setup goes directly to connection. Shared workbenches and GPT-6.1 Sol remain included. See [ACCEPTANCE-0188.md](ACCEPTANCE-0188.md) and the [worktree closeout](INTEGRATION-0190.md).
 
@@ -117,11 +117,11 @@ node scripts/test-native-login.cjs
 
 ## 图片与搜索一键配置
 
-「推荐配置」默认勾选「同时配置图片与搜索工具」。Runtime 仅调用 Magpie 的 `/api/settings`、`/api/library/servers/save`，由内核处理 Codex、Claude Code、Hermes、WorkBuddy 的配置格式、备份与分配；不另建 MCP 服务或路由器。主界面和设置中的「图片与搜索」可更换识图 / 生图模型；模型设置由 Magpie 共享。工具目录保留完整的工具开关、模型来源与路由调整能力。
+「推荐配置」默认勾选「同时配置图片与搜索工具」。Runtime 仅调用ACU内核的 `/api/settings`、`/api/library/servers/save`，由内核处理 Codex、Claude Code、Hermes、WorkBuddy 的配置格式、备份与分配；不另建 MCP 服务或路由器。主界面和设置中的「图片与搜索」可更换识图 / 生图模型；模型设置由ACU内核共享。工具目录保留完整的工具开关、模型来源与路由调整能力。
 
 首次识图优先推荐当前 ACU Key 提供的 `gpt-6.1-sol`，生图推荐 `gpt-image-2.5-sunburst-2026-09-08`（或其 Sunburst 别名）。已有选择及 `off` 保留。没有推荐候选时提示用户手选，不随意改用其他生图模型。配置状态不代表收费推理已验证成功；Agent 自己决定工具调用，不保证原生能力与 MCP 的固定优先级。
 
-识图、生图和搜索复用 Magpie 原生 MCP，应用内使用 `acu-vision`、`acu-image`、`acu-search` 名称。工具定义由原生目录安装，不再额外准备 uv、Python 或 DuckDuckGo MCP。模型候选与自动选择由内核提供，不维护型号专属的能力名单，也不以 Runtime 本地 profile 缺失禁用视觉输入。
+识图、生图和搜索复用ACU内核原生 MCP，应用内使用 `acu-vision`、`acu-image`、`acu-search` 名称。工具定义由原生目录安装，不再额外准备 uv、Python 或 DuckDuckGo MCP。模型候选与自动选择由内核提供，不维护型号专属的能力名单，也不以 Runtime 本地 profile 缺失禁用视觉输入。
 未配置搜索来源时使用内核免 Key 搜索；已有来源和显式停用保留。旧版 Runtime 管理的搜索工具在原生工具成功接管后解除重复分配，原记录保留。自定义 MCP、禁用工具和高级选项不自动删除。
 
 新增工具需重新打开 Agent，WorkBuddy 首次仍需信任。PDF 文件读取继续由 Agent 文件工具处理，扫描件需 OCR / 转换，HTTP 图片结果应及时保存；这些边界不因添加 MCP 自动消失。
@@ -146,19 +146,19 @@ node scripts/test-native-login.cjs
 
 ### 0.1.42 验收修正
 
-一键配置优先复用 Magpie 内置的免 Key You.com 搜索（其免费额度和可达性由服务方决定），无需额外 Python/MCP 依赖。已有搜索来源及显式停用保留；现有 DuckDuckGo MCP 不删除，仍可在内核中调整。搜索可以使用应用原生服务或内核来源，不强制经过 ACU 上游。
+一键配置优先复用ACU内核内置的免 Key You.com 搜索（其免费额度和可达性由服务方决定），无需额外 Python/MCP 依赖。已有搜索来源及显式停用保留；现有 DuckDuckGo MCP 不删除，仍可在内核中调整。搜索可以使用应用原生服务或内核来源，不强制经过 ACU 上游。
 
-ACU 的 `acu-auto` 目录尚未报告上下文时，通过 Magpie 官方 `provider set <id> context.acu-auto=922000` 补齐；其他模型沿用内核目录报告的各自窗口，显式用户覆盖保留。已确认修复后本机 Hermes 能启动并完成真实 ACU 请求；这不等于已发送 92 万 token 做压力验证。
+ACU 的 `acu-auto` 目录尚未报告上下文时，通过 ACU内核原生 `provider set <id> context.acu-auto=922000` 补齐；其他模型沿用内核目录报告的各自窗口，显式用户覆盖保留。已确认修复后本机 Hermes 能启动并完成真实 ACU 请求；这不等于已发送 92 万 token 做压力验证。
 
 WorkBuddy 桌面端 GPT-6.1 Sol 已实际调用官方 `workbuddy-pdf` 提取正文、转换页面并识图核对。组件发现偶有退出码 127，同一桌面新任务可成功，后续任务也出现过复发；不将单次成功视为组件稳定性已修复。Runtime 不另外安装 PDF 解析器，也不修改用户的应用权限。禁止本地命令的任务指令会限制其正常文件处理，正常只读解析可以使用现有工具。
 
 
-推荐工具同时通过 Magpie 技能库分发 `acu-image-tools`：普通生图请求优先发现并调用已配置的图片 MCP，未指定模型时沿用共享生图设置，不静默替换成消耗应用积分的原生 ImageGen。仅为调用指引，不能强制客户端工具选择；用户明确指定原生服务时尊重选择。工具可用性、首次信任与客户端技能加载仍需实际验收。已有同名用户技能和用户修改不覆盖。
+推荐工具同时通过ACU内核技能库分发 `acu-image-tools`：普通生图请求优先发现并调用已配置的图片 MCP，未指定模型时沿用共享生图设置，不静默替换成消耗应用积分的原生 ImageGen。仅为调用指引，不能强制客户端工具选择；用户明确指定原生服务时尊重选择。工具可用性、首次信任与客户端技能加载仍需实际验收。已有同名用户技能和用户修改不覆盖。
 
 
 ### 0.1.43 组件发现与后台探测
 
-Windows 没有注册 WSL 发行版时，通过 Magpie 官方 `settings set noWSLAgents on` 停止无用途的 WSL 探测；不调用 wsl.exe 判断安装状态。已有发行版及无法确认的环境保留设置。后续安装 WSL 的用户可在内核高级设置重新开启探测。
+Windows 没有注册 WSL 发行版时，通过 ACU内核原生 `settings set noWSLAgents on` 停止无用途的 WSL 探测；不调用 wsl.exe 判断安装状态。已有发行版及无法确认的环境保留设置。后续安装 WSL 的用户可在内核高级设置重新开启探测。
 
 WorkBuddy 已安装官方 `external-packages/pdf-cli/workbuddy-pdf.exe` 时，一键配置及已接入用户的 Runtime 启动会补齐其官方启动器支持的 `env.WORKBUDDY_PDF`。不覆盖用户已有值（含显式空值），不修改内置技能或沙箱/审批，不安装其他 PDF 工具；组件尚未安装时保留原行为。现有 WorkBuddy 应用需重新打开或新建任务以加载配置。文本提取与扫描件页面渲染通过官方启动器验证，扫描件 OCR/识图仍使用应用现有能力。
 
@@ -169,18 +169,18 @@ WorkBuddy 已安装官方 `external-packages/pdf-cli/workbuddy-pdf.exe` 时，�
 
 ChatGPT 使用 OpenAI 官方完整 MSIX（Windows x64/ARM64）或 DMG（macOS），直接下载 persistent.oaistatic.com，不再跳转 Microsoft Store 网页安装器。Windows 验证 Store 签名、固定发布者、OpenAI.Codex 身份和架构后交给 Add-AppxPackage；含系统服务，可能需要当前用户确认管理员权限。Mac 验证 Developer ID、公证与架构，安装到 ~/Applications，已有应用不覆盖。完整包约 1 GB，下载完成后保留在用户缓存 ACURuntime/agent-packages；也支持在 Runtime 可执行文件旁的 agent-packages 中预放原版官方包，每次使用仍验证签名。正式普通安装包尚未内含第三方客户端。
 
-没有 ChatGPT 账号时，Magpie 0.1.3909 根据客户端登录状态自动使用本地 API provider，ACU 复用此逻辑，不写入或伪造 auth.json、不清除已有登录。隔离测试确认 config.toml 指向 magpie，未要求 OpenAI 认证，未生成 auth.json；已有登录由内核保留。该模式提供本地 Agent 与所配置模型，云端账号功能仍需官方登录。没有账号的完整桌面交互仍需新用户设备验收。下载地址在本机关闭代理后 HEAD 可直达，但不能据此保证所有国内运营商可用。
+没有 ChatGPT 账号时，ACU内核 0.1.3909 根据客户端登录状态自动使用本地 API provider，ACU 复用此逻辑，不写入或伪造 auth.json、不清除已有登录。隔离测试确认 config.toml 指向 magpie，未要求 OpenAI 认证，未生成 auth.json；已有登录由内核保留。该模式提供本地 Agent 与所配置模型，云端账号功能仍需官方登录。没有账号的完整桌面交互仍需新用户设备验收。下载地址在本机关闭代理后 HEAD 可直达，但不能据此保证所有国内运营商可用。
 
 安装流程后台状态支持页面重载恢复、避免重复并发安装。正常测试不安装第三方应用；发行 CI 在一次性 Windows/Mac runner 上显式执行 ACU_AGENT_INSTALL_SMOKE=1 的官方包安装检查。
 
 
 ### 0.1.52 首页更新与启动通知
 
-桌面窗口启动后自动检查一次 Runtime 正式版；发现新版时显示确认弹窗，取消后首页仍保留入口。用户确认后才下载并校验 SHA-256。Windows 默认安装和 macOS 可写应用目录支持一起替换 Runtime 与配套内核并重启，已有 Key 和 Agent 配置保留。Mac 使用对应架构的 ZIP、完整应用验证及独立替换助手，启动验证失败恢复旧应用；DMG/隔离临时目录和不可写目录不强行覆盖。0.1.112 及更早的 Mac 客户端需先手动安装 0.1.114 一次，之后可应用内更新。配套内核固定为发行版验证版本，不盲目追踪上游 latest，不覆盖自定义独立 Magpie。
+桌面窗口启动后自动检查一次 Runtime 正式版；发现新版时显示确认弹窗，取消后首页仍保留入口。用户确认后才下载并校验 SHA-256。Windows 默认安装和 macOS 可写应用目录支持一起替换 Runtime 与配套内核并重启，已有 Key 和 Agent 配置保留。Mac 使用对应架构的 ZIP、完整应用验证及独立替换助手，启动验证失败恢复旧应用；DMG/隔离临时目录和不可写目录不强行覆盖。0.1.112 及更早的 Mac 客户端需先手动安装 0.1.114 一次，之后可应用内更新。配套内核固定为发行版验证版本，不盲目追踪上游 latest，不覆盖自定义独立ACU内核。
 
-首页低强调更新栏提供检查更新和全部更新。Agent 卡片仅在 Magpie `/api/agents/cli` 明确报告 `update=true` 时显示更新按钮，调用原生 `/api/agents/cli/{id}`，按原来的安装方式更新。Codex CLI 明确标注为 CLI，不能冒充 ChatGPT 桌面版本；WorkBuddy 桌面目前无此原生 CLI 更新接口，继续使用应用内更新。全部更新逐个处理可更新项，保留逐项结果；全成功后才更新 Runtime，失败时不自动退出掩盖错误。
+首页低强调更新栏提供检查更新和全部更新。Agent 卡片仅在ACU内核 `/api/agents/cli` 明确报告 `update=true` 时显示更新按钮，调用原生 `/api/agents/cli/{id}`，按原来的安装方式更新。Codex CLI 明确标注为 CLI，不能冒充 ChatGPT 桌面版本；WorkBuddy 桌面目前无此原生 CLI 更新接口，继续使用应用内更新。全部更新逐个处理可更新项，保留逐项结果；全成功后才更新 Runtime，失败时不自动退出掩盖错误。
 
-Windows 首页及设置另有“更新 ChatGPT 桌面端”，用户确认后重新下载官方 latest 完整包，验证签名并使用系统部署，不降级已有更新版本。客户端自带更新保持开启。该入口不宣称提前检测到桌面新版；它与 Magpie 的条件 CLI 更新按钮分开表达。
+Windows 首页及设置另有“更新 ChatGPT 桌面端”，用户确认后重新下载官方 latest 完整包，验证签名并使用系统部署，不降级已有更新版本。客户端自带更新保持开启。该入口不宣称提前检测到桌面新版；它与ACU内核的条件 CLI 更新按钮分开表达。
 
 
 ### 安装包大小与按需下载

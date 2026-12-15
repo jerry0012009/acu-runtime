@@ -38,6 +38,9 @@ const workReview = globalThis.createACUWorkReview?.({ app, ui, request, navigati
 const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, recommendedModels: tapnowRecommendedModels, escapeHTML, icon, toast, token });
 
 
+// Display text only. Option values, refs and other identifiers never pass through this.
+const kernelText = text => String(text ?? '').replace(/\bmagpie\b/gi, 'ACU内核');
+
 async function request(path, options = {}) {
   const { allowProfileStateError, timeout, ...fetchOptions } = options;
   if (timeout && !fetchOptions.signal && typeof globalThis.AbortSignal?.timeout === 'function') fetchOptions.signal = AbortSignal.timeout(timeout);
@@ -45,7 +48,7 @@ async function request(path, options = {}) {
   const result = await response.json();
   const savedProfileState = allowProfileStateError && path === '/runtime/preferences/profile' && ['error','queued','generating'].includes(result.status) && (result.profile === null || Array.isArray(result.profile?.rays));
   const isStatus = path === '/runtime/status' || path === '/runtime/kernel/start';
-  if (!response.ok || (result.error && !savedProfileState && !isStatus)) { const error = new Error(result.error || `请求失败（${response.status}）`); error.status = response.status; throw error; }
+  if (!response.ok || (result.error && !savedProfileState && !isStatus)) { const error = new Error(kernelText(result.error || `请求失败（${response.status}）`)); error.status = response.status; throw error; }
   return result;
 }
 
@@ -54,7 +57,7 @@ async function requestKernel(path, options = {}) {
   const payload = typeof response.text === 'function' ? await response.text() : JSON.stringify(await response.json());
   let result = {};
   try { result = payload ? JSON.parse(payload) : {}; } catch { /* the proxy may return plain text for a transport error */ }
-  if (!response.ok || result.error) throw new Error(result.error || `内核请求失败（${response.status}）`);
+  if (!response.ok || result.error) throw new Error(kernelText(result.error || `内核请求失败（${response.status}）`));
   return result;
 }
 
@@ -484,8 +487,8 @@ function agentPickerOption(option, agent, current) {
   const routing = isRoutingGroup(option);
   const source = routing ? undefined : acuModelSource(ref);
   const suffix = routing ? '当前高级配置' : source ? source.name || 'ACU' : !option.ref ? `${agent.name} 原生` : option.group;
-  const label = (option.label || option.value || '默认').replace(/\bmagpie\b/gi, 'ACU');
-  const labelSuffix = suffix ? ` · ${suffix.replace(/\bmagpie\b/gi, 'ACU')}` : '';
+  const label = kernelText(option.label || option.value || '默认');
+  const labelSuffix = suffix ? ` · ${kernelText(suffix)}` : '';
   const text = label.endsWith(labelSuffix) || source && nativeACUPriceTail.test(label) ? label : label + labelSuffix;
   return pickerPriceOption(option.value, text, option.value === current, ui.workbenchPrices, source ? ref.slice(source.id.length + 1) : '');
 }
