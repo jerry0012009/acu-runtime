@@ -506,6 +506,53 @@ test('a failed or unconfirmed login switch stays in the dialog with the error an
   }
 });
 
+test('choosing the default ChatGPT mode (explicit empty value) is confirmed only when the ready status reads "" back', async () => {
+  const state = { ready: true, agents: [{ ...codex(), connected: true, loginMode: 'gateway', loginOptions: loginOptions() }] };
+  const instance = await setup(state, async (route, options) => {
+    if (route !== '/api/set') return;
+    const input = JSON.parse(options.body);
+    state.agents[0].loginMode = input.value;
+    return { body: { agents: [{ id: 'codex', wired: true, fields: [{ key: 'login', value: input.value }] }] } };
+  });
+  instance.run('openLoginMode("codex")');
+  instance.run('chooseLoginMode("")');
+  assert(!/data-confirm-login disabled/.test(instance.elements.overlay.innerHTML));
+  await instance.run('confirmLoginMode()');
+  assert.deepEqual(JSON.parse(posts(instance)[0].body), { agent: 'codex', field: 'login', value: '' });
+  assert.equal(instance.run('ui.status.agents[0].loginMode'), '');
+  assert(instance.elements.toast.textContent.includes('已切换为「ChatGPT」'));
+});
+
+test('a ready status without the login field never confirms a switch, even when /api/set echoed the chosen value', async () => {
+  const state = { ready: true, agents: [{ ...codex(), connected: true, loginMode: 'gateway', loginOptions: loginOptions() }] };
+  const instance = await setup(state, async (route, options) => {
+    if (route !== '/api/set') return;
+    const input = JSON.parse(options.body);
+    // The kernel echoes the chosen empty value, but the next ready status carries no login field.
+    delete state.agents[0].loginMode;
+    return { body: { agents: [{ id: 'codex', wired: true, fields: [{ key: 'login', value: input.value }] }] } };
+  });
+  instance.run('openLoginMode("codex")');
+  instance.run('chooseLoginMode("")');
+  await instance.run('confirmLoginMode()');
+  assert.equal(instance.run('ui.status.ready'), true);
+  assert.equal(instance.run('"loginMode" in ui.status.agents[0]'), false);
+  const toast = instance.elements.toast.textContent;
+  assert.equal(toast, '已提交，但就绪状态中没有回读到登录方式，无法确认已切换，请重新检测。');
+  assert(!toast.includes('登录方式已切换为'));
+});
+
+test('a missing login field marks no mode as current and offers no confirmation until one is chosen', async () => {
+  const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, loginOptions: loginOptions() }] });
+  instance.run('openLoginMode("codex")');
+  const html = instance.elements.overlay.innerHTML;
+  assert(!html.includes('login-tag">当前'));
+  assert.equal((html.match(/aria-checked="true"/g) || []).length, 0);
+  assert(/data-confirm-login disabled/.test(html));
+  await instance.run('confirmLoginMode()');
+  assert.equal(posts(instance).length, 0);
+});
+
 test('re-selecting the current login mode never writes', async () => {
   const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, loginMode: 'api', loginOptions: loginOptions() }] });
   instance.run('openLoginMode("codex")');

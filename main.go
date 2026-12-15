@@ -56,8 +56,10 @@ type agentView struct {
 	Roles           []agentRole        `json:"roles,omitempty"`
 	Catalog         *agentCatalog      `json:"catalog,omitempty"`
 	CatalogError    string             `json:"catalogError,omitempty"`
-	LoginMode       string             `json:"loginMode,omitempty"`
-	LoginOptions    []loginModeOption  `json:"loginOptions,omitempty"`
+	// LoginMode is a pointer so an explicit empty value (the kernel's default
+	// ChatGPT mode) is serialized as "" while a missing field stays absent.
+	LoginMode    *string           `json:"loginMode,omitempty"`
+	LoginOptions []loginModeOption `json:"loginOptions,omitempty"`
 }
 
 // loginModeOption is one of the kernel's own Codex login modes. Value is the
@@ -523,6 +525,16 @@ func (host *server) status(response http.ResponseWriter, request *http.Request) 
 			if json.Unmarshal(state["agents"], &current) == nil && current != nil {
 				ready = true
 				lastErr = ""
+				// The login value is read again with presence, because the struct above
+				// cannot tell a missing value from an explicit "".
+				var loginProbe []struct {
+					ID     string `json:"id"`
+					Fields []struct {
+						Key   string  `json:"key"`
+						Value *string `json:"value"`
+					} `json:"fields"`
+				}
+				_ = json.Unmarshal(state["agents"], &loginProbe)
 				for index := range agents {
 					for _, native := range current {
 						if native.ID == agents[index].ID {
@@ -549,7 +561,17 @@ func (host *server) status(response http.ResponseWriter, request *http.Request) 
 							connectable := native.Models != nil && native.Models.Listed > 0
 							for _, field := range native.Fields {
 								if field.Key == "login" {
-									agents[index].LoginMode = field.Value
+									for _, probe := range loginProbe {
+										if probe.ID != native.ID {
+											continue
+										}
+										for _, item := range probe.Fields {
+											if item.Key == "login" && item.Value != nil {
+												value := *item.Value
+												agents[index].LoginMode = &value
+											}
+										}
+									}
 									for _, option := range field.Options {
 										agents[index].LoginOptions = append(agents[index].LoginOptions, loginModeOption{Value: option.Value, Label: option.Label})
 									}

@@ -1431,7 +1431,7 @@ function openLoginMode(agentId, fromAlert = false) {
   if (ui.applying || ui.accountBusy || !ui.status?.ready) return;
   const agent = (ui.status.agents || []).find(item => item.id === agentId);
   if (agentId !== 'codex' || !agent?.loginOptions?.length) return;
-  ui.loginMode = { agentId, selected: agent.loginMode ?? '', fromAlert, saving: false, error: '' };
+  ui.loginMode = { agentId, selected: typeof agent.loginMode === 'string' ? agent.loginMode : null, fromAlert, saving: false, error: '' };
   renderLoginMode();
 }
 
@@ -1439,7 +1439,8 @@ function renderLoginMode() {
   const current = ui.loginMode;
   if (!current) return;
   const agent = (ui.status?.agents || []).find(item => item.id === current.agentId);
-  const active = agent?.loginMode ?? '';
+  // Only a value actually read back counts as current; a missing field marks nothing.
+  const active = typeof agent?.loginMode === 'string' ? agent.loginMode : null;
   const options = (agent?.loginOptions || []).map(option => {
     const text = loginModeText[option.value];
     const chosen = option.value === current.selected;
@@ -1448,7 +1449,7 @@ function renderLoginMode() {
   }).join('');
   const hint = current.fromAlert ? '<p class="disconnect-summary">ACU内核报告了接入异常。可以尝试换一种登录方式，由你选择并确认，不会自动更改。</p>' : '<p class="disconnect-summary">选择 Codex 的登录方式，确认后由 ACU内核写入并生效。其他设置不受影响。</p>';
   const error = current.error ? `<div class="disconnect-error" role="alert">${escapeHTML(current.error)}</div>` : '';
-  overlay.innerHTML = `<div class="scrim"><section class="modal disconnect-modal login-modal" role="dialog" aria-modal="true" aria-labelledby="login-title"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">Codex</div><h2 id="login-title">登录方式</h2>${hint}${error}<div class="login-options" role="radiogroup" aria-label="Codex 登录方式">${options}</div><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-login ${current.saving || current.selected === active ? 'disabled' : ''}>${current.saving ? '正在切换…' : '确认切换'}</button></div></section></div>`;
+  overlay.innerHTML = `<div class="scrim"><section class="modal disconnect-modal login-modal" role="dialog" aria-modal="true" aria-labelledby="login-title"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">Codex</div><h2 id="login-title">登录方式</h2>${hint}${error}<div class="login-options" role="radiogroup" aria-label="Codex 登录方式">${options}</div><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-login ${current.saving || current.selected === null || current.selected === active ? 'disabled' : ''}>${current.saving ? '正在切换…' : '确认切换'}</button></div></section></div>`;
   document.body.classList.add('overlay-open');
 }
 
@@ -1467,7 +1468,7 @@ async function confirmLoginMode() {
   const agent = (ui.status?.agents || []).find(item => item.id === current.agentId);
   const value = current.selected;
   const option = (agent?.loginOptions || []).find(item => item.value === value);
-  if (!option || value === (agent.loginMode ?? '')) return;
+  if (value === null || !option || value === agent.loginMode) return;
   current.saving = true;
   current.error = '';
   renderLoginMode();
@@ -1481,8 +1482,12 @@ async function confirmLoginMode() {
   }
   if (ui.loginMode === current) closeOverlay();
   await refresh();
-  const echoed = ui.status?.agents?.find(item => item.id === current.agentId)?.loginMode ?? '';
-  toast(echoed === value ? `${names[current.agentId]} 登录方式已切换为「${loginModeLabel(option)}」；如有重启提示，请重新打开 Codex。` : `已提交，但回读到的登录方式与所选不一致，请重新检测。`);
+  // Success is confirmed only by the ready status actually reading the chosen value back.
+  // A missing field is not an empty value: it confirms nothing.
+  const readBack = ui.status?.ready ? ui.status.agents?.find(item => item.id === current.agentId)?.loginMode : undefined;
+  if (typeof readBack !== 'string') toast('已提交，但就绪状态中没有回读到登录方式，无法确认已切换，请重新检测。');
+  else if (readBack !== value) toast('已提交，但回读到的登录方式与所选不一致，请重新检测。');
+  else toast(`${names[current.agentId]} 登录方式已切换为「${loginModeLabel(option)}」；如有重启提示，请重新打开 Codex。`);
 }
 
 async function openDisconnectDialog(agentId) {
