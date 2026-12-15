@@ -1,7 +1,10 @@
 """Loopback-only Responses fixture for a disposable Windows desktop."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import sys
 import time
+
+marker, answer = sys.argv[1:]
 
 
 class Chat(BaseHTTPRequestHandler):
@@ -22,7 +25,7 @@ class Chat(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if data['model'] != 'gpt-6.3-astra' or 'ACUwindowprobe' not in json.dumps(data['input']):
+        if data['model'] != 'gpt-6.3-astra' or marker not in json.dumps(data['input']):
             self.send_error(400)
             return
         print('received desktop marker on fixture model', flush=True)
@@ -40,7 +43,7 @@ class Chat(BaseHTTPRequestHandler):
         message = dict(id='msg_desktop', type='message', role='assistant', status='in_progress', content=[])
         emit('response.created', response=reply)
         emit('response.output_item.added', output_index=0, item=message)
-        text = 'WindowReplyVerified'
+        text = answer
         emit('response.output_text.delta', item_id=message['id'], output_index=0, content_index=0, delta=text)
         message.update(status='completed', content=[dict(type='output_text', text=text, annotations=[])])
         emit('response.output_item.done', output_index=0, item=message)

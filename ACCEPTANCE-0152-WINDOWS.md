@@ -34,6 +34,8 @@ The original external-lock test reinstalled identical files and could miss a fai
 
 [Windows job 152859138157](https://github.com/jerry0012009/acu-runtime/actions/runs/49633057344/job/152859138157) on `50945667ef035799a6dfa909fb6fbcfc78a70134` repeated the rollback and upgrade checks successfully. The desktop remained at “Which best describes your work?” without reaching New chat. The retest selects Engineering on that specific disposable first-run screen before Continue.
 
+[Windows job 152865895086](https://github.com/jerry0012009/acu-runtime/actions/runs/49634936083/job/152865895086) selected Engineering and advanced to a tour. [Job 152870772869](https://github.com/jerry0012009/acu-runtime/actions/runs/49636301172/job/152870772869) invoked Skip twice and stopped at the “Skip setup?” dialog with “Go to ChatGPT” and “Keep setting up”. No turn was sent. The retest identifies this dialog before the tour beneath it, acts once per known screen, and uses independent per-run request and reply markers.
+
 ## Rollback limits
 
 Setup retries only confirmed executable conflicts after a grace period. A headless helper may need forced exit and its active operation may be interrupted. Persistent relaunch, third-party locks and permissions can still prevent installation. Backups cover file replacement, digest verification, launch and early process exit, not later service health. Failed rollback retains `.acu-update-backup-*` files. Reverting the PR changes the bundled version and installer for future builds only. An existing local label can be reset via the native Account name setting.

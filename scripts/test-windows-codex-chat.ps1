@@ -38,9 +38,11 @@ function Get-DesktopControls {
         try {
             if ($candidate.Current.ProcessId -notin $ids -or $candidate.Current.IsOffscreen) { continue }
             $found = @($candidate.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
-            if ($found.Count -le $best.Count) { continue }
+            $dialog = $found.Current.Name -contains 'Skip setup?' -or $found.Current.Name -contains 'Close dialog'
+            if (!$dialog -and $found.Count -le $best.Count) { continue }
             $script:window = $candidate
             $best = $found
+            if ($dialog) { break }
         } catch [Windows.Automation.ElementNotAvailableException] {
             continue
         }
@@ -55,6 +57,19 @@ function Show-DesktopState($Controls) {
         !$_.Current.IsOffscreen -and $_.Current.Name -cmatch '^[A-Za-z][A-Za-z ,!?()\x27+-]{0,62}$' -and $_.Current.Name -notmatch '[a-z]{24}'
     } | ForEach-Object { $_.Current.Name } | Sort-Object -Unique | Select-Object -First 24)
     Write-Host "Desktop captions before send=$($captions -join ' | ')"
+    foreach ($item in $Controls) {
+        if (!$item.Current.IsOffscreen -and $item.Current.Name -match '^(New chat|Start a new chat|New conversation|New thread|ChatGPT|Settings|ACU|magpie|新聊天)(\s|$|,)' ) {
+            $name = $Matches[1]
+            Write-Host "Desktop candidate=$name type=$($item.Current.ControlType.ProgrammaticName) enabled=$($item.Current.IsEnabled)"
+        }
+    }
+}
+
+function Invoke-OnboardingStep($Button, [string]$Step) {
+    if ($visited.ContainsKey($Step)) { return }
+    $Button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $visited[$Step] = $true
+    Write-Host "Invoked desktop onboarding step=$Step"
 }
 function Select-FixtureRole($Role) {
     # Chromium may expose the caption as a child of a radio or list item.
@@ -83,7 +98,9 @@ $fixture = $null
 $runtime = $null
 try {
     $out = Join-Path $env:RUNNER_TEMP 'acu-local-fixture.txt'
-    $fixture = Start-Process python.exe -ArgumentList '-u scripts/windows-chat-fixture.py' -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
+    $marker = 'ACUwindowprobe' + [guid]::NewGuid().ToString('N')
+    $answer = 'WindowReplyVerified' + [guid]::NewGuid().ToString('N')
+    $fixture = Start-Process python.exe -ArgumentList @('-u', 'scripts/windows-chat-fixture.py', $marker, $answer) -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
     $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $runtimeRoot 'ACU Runtime.exe'))
     $start.UseShellExecute = $false
     $start.WorkingDirectory = $runtimeRoot
@@ -124,26 +141,46 @@ try {
     Write-Output "Desktop $($package.Version) connected=$($agent.connected) drift=$($agent.driftKind)"
     if (!$agent.connected -or $agent.needsRepair -or $null -eq $agent.loginMode -or $agent.loginMode -ne '') { throw 'Expected healthy default mode' }
     Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
-    $deadline = (Get-Date).AddSeconds(90)
+    $deadline = (Get-Date).AddSeconds(120)
     $visited = @{}
     $roleSelected = $false
+    $newChat = $null
+    $lastPage = ''
     do {
-        Start-Sleep -Seconds 3
-        $controls = @(Get-DesktopControls)
+        Start-Sleep -Milliseconds 1200
+        $controls = @(Get-DesktopControls | Where-Object { !$_.Current.IsOffscreen })
+        if (!$controls.Count) { continue }
         $buttons = @($controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen })
-        $newChat = $buttons | Where-Object { $_.Current.Name -match '^(New chat|新聊天)(\s*Ctrl\+N)?$' } | Select-Object -First 1
-        if ($newChat) { break }
-        $forward = @($buttons | Where-Object { $_.Current.Name -ceq 'Continue' })
-        $screen = ($controls | ForEach-Object { $_.Current.Name }) -join ' '
-        if ($screen.Contains('Leave a note on my Desktop') -and $screen -notmatch 'sign in|log in|login|accept|agree|terms|grant|authorize|permission|password|email|api key|subscribe|purchase|trust this') {
-            $skip = $buttons | Where-Object { $_.Current.Name -ceq 'Skip' } | Select-Object -First 1
-            if ($skip) {
-                $skip.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                Write-Output 'Skipped official desktop product tour'
-                continue
-            }
+        $names = @($controls | ForEach-Object { $_.Current.Name })
+        if ($names -match '^(Sign in|Continue with ChatGPT|Log in|Login|I agree|Accept|Grant access|Authorize|Allow access|Approve|Subscribe|Purchase|Buy|Pay now|登录|授权|同意|付款)\b' -or
+            $names -match 'terms of (use|service)|enter your (password|email|api key)|confirm payment') {
+            throw 'Desktop requires login, consent, authorization or payment. Stopping before interaction.'
         }
-        if ($screen.Contains('Which best describes your work?')) {
+        # Modal UI can coexist in the tree with the buttons behind it. Never
+        # act on a background control while the foreground dialog is pending.
+        $page = if ($names -contains 'Skip setup?' -or $names -contains 'Go to ChatGPT') { 'skip-confirmation' }
+            elseif ($names -contains 'Close dialog') { 'unknown-dialog' }
+            elseif ($names -contains 'Leave a note on my Desktop') { 'tour' }
+            elseif ($names -contains 'Which best describes your work?') { 'work' }
+            else { 'desktop' }
+        if ($page -ne $lastPage) {
+            Write-Host "Observed desktop page=$page"
+            $lastPage = $page
+        }
+        if ($page -eq 'skip-confirmation') {
+            $go = @($buttons | Where-Object { $_.Current.Name -ceq 'Go to ChatGPT' })
+            if ($visited.ContainsKey('skip-tour') -and $names -contains 'Skip setup?' -and $names -contains 'Keep setting up' -and $go.Count -eq 1) {
+                Invoke-OnboardingStep $go[0] 'go-to-chatgpt'
+            }
+            continue
+        }
+        if ($page -eq 'unknown-dialog') { continue }
+        if ($page -eq 'tour') {
+            $skip = @($buttons | Where-Object { $_.Current.Name -ceq 'Skip' })
+            if ($skip.Count -eq 1) { Invoke-OnboardingStep $skip[0] 'skip-tour' }
+            continue
+        }
+        if ($page -eq 'work') {
             if (!$roleSelected) {
                 $role = $controls | Where-Object { $_.Current.Name -ceq 'Engineering' -and !$_.Current.IsOffscreen } | Select-Object -First 1
                 if (!$role) { continue }
@@ -152,19 +189,12 @@ try {
                 Write-Output 'Selected Engineering on disposable desktop onboarding'
                 continue
             }
-            if ($forward.Count -eq 1 -and !$visited.ContainsKey('role')) {
-                $visited['role'] = $true
-                $forward[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-                Write-Output 'Advanced past desktop work selection'
-            }
+            $forward = @($buttons | Where-Object { $_.Current.Name -ceq 'Continue' })
+            if ($forward.Count -eq 1) { Invoke-OnboardingStep $forward[0] 'continue-work' }
             continue
         }
-        if ($forward.Count -eq 1 -and $visited.Count -lt 4 -and !$visited.ContainsKey($screen) -and
-            $screen -notmatch 'sign in|log in|login|accept|agree|terms|grant|authorize|permission|password|email|api key|subscribe|purchase|trust this') {
-            Show-DesktopState $controls
-            $visited[$screen] = $true
-            $forward[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        }
+        if ($visited.ContainsKey('skip-tour') -and !$visited.ContainsKey('go-to-chatgpt')) { continue }
+        $newChat = $buttons | Where-Object { $_.Current.Name -match '^(New chat|Start a new chat|新聊天)(\s*\(?Ctrl\s*\+\s*N\)?)?$' } | Select-Object -First 1
     } until ($newChat -or (Get-Date) -gt $deadline)
     Show-DesktopState $controls
     $login = @($controls | Where-Object { $_.Current.Name -match '^(Sign in|Continue with ChatGPT|Log in|登录)$' })
@@ -186,11 +216,14 @@ try {
         $composer = $focus.Current.ProcessId -eq $window.Current.ProcessId -and $focus.Current.ControlType -in @([Windows.Automation.ControlType]::Edit, [Windows.Automation.ControlType]::Document)
     } until ($composer -or (Get-Date) -gt $deadline)
     if (!$composer) { throw 'Desktop composer not focused' }
-    [Windows.Forms.SendKeys]::SendWait('ACUwindowprobe{ENTER}')
+    [Windows.Forms.SendKeys]::SendWait($marker)
+    Start-Sleep -Milliseconds 500
+    if ([Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $window.Current.ProcessId) { throw 'Official desktop lost focus' }
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Seconds 2
-        $reply = Get-DesktopControls | Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -eq 'WindowReplyVerified' }
+        $reply = Get-DesktopControls | Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -ceq $answer }
     } until ($reply -or (Get-Date) -gt $deadline)
     $seen = Select-String -Path $out -SimpleMatch 'received desktop marker on fixture model' -Quiet
     Write-Output "Local fixture received marker=$seen desktop reply visible=$([bool]$reply)"
