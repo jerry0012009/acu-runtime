@@ -135,6 +135,14 @@ try {
         if ($newChat) { break }
         $forward = @($buttons | Where-Object { $_.Current.Name -ceq 'Continue' })
         $screen = ($controls | ForEach-Object { $_.Current.Name }) -join ' '
+        if ($screen.Contains('Leave a note on my Desktop') -and $screen -notmatch 'sign in|log in|login|accept|agree|terms|grant|authorize|permission|password|email|api key|subscribe|purchase|trust this') {
+            $skip = $buttons | Where-Object { $_.Current.Name -ceq 'Skip' } | Select-Object -First 1
+            if ($skip) {
+                $skip.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Write-Output 'Skipped official desktop product tour'
+                continue
+            }
+        }
         if ($screen.Contains('Which best describes your work?')) {
             if (!$roleSelected) {
                 $role = $controls | Where-Object { $_.Current.Name -ceq 'Engineering' -and !$_.Current.IsOffscreen } | Select-Object -First 1
