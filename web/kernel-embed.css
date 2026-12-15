@@ -101,6 +101,7 @@ body.acu-embedded.acu-panel[data-ptab="stats"] .acu-usage-note { display: block;
   gap: 6px;
 }
 .acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar:has(> .sess-pick + .sess-pick) { grid-template-columns: auto repeat(2, minmax(0, 1fr)) auto; }
+.acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar .opt { padding-inline: 6px; }
 .acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar .sess-pick { justify-self: start; max-width: 100%; }
 .acu-panel[data-acu-surface="tray"] #panelUsage .pu-bar > :is(.grow, [data-feature="usage"]) { display: none; }
 :root[data-acu-theme] body.acu-panel { --bg: var(--acu-bg); --card: var(--acu-surface); --card-2: var(--acu-surface-alt); --pill: var(--acu-surface-alt); --pill-hover: var(--acu-line); --muted: var(--acu-muted); --line: var(--acu-line); --line-2: var(--acu-line); }
