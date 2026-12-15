@@ -24,6 +24,12 @@ Reproduced on Linux amd64 with the 6548 CLI, isolated HOME, `MAGPIE_TEST_SANDBOX
 
 The Windows retest puts only the signed package's own reader directory on the Runtime child's PATH for initial discovery. It requires a matching local provider address and enabled model on both API responses, native detection, one exact picker ref, and unchanged default mode and model after setup. This tests a cold desktop launch under the configured provider. The discovery hypothesis for the earlier Windows job and the actual desktop reply still need Windows evidence. The test does not send any request to a paid upstream.
 
+## PR 56 second run and review 154
+
+[Windows job 152845866121](https://github.com/jerry0012009/acu-runtime/actions/runs/49629356833/job/152845866121) on `95b3eed807b0d28857849b82d59385201109d012` reached the official desktop 26.1212.4238.0 with one enabled fixture model on save and refresh, one detected Codex row, one exact picker option, connected default mode and no drift. A zero main-window handle from a Chromium process caused `FromHandle` to throw before finding New chat. The retest enumerates top-level UI Automation windows by the signed package's process IDs.
+
+The original external-lock test reinstalled identical files and could miss a failed rollback. The retest also locks the published kernel during a 0.1.178 update, verifies both candidate binaries differ, observes the new Runtime on disk before the failed kernel replacement, checks a nonzero Windows lock diagnostic and each old file hash, then releases the handle. It requires the restored Runtime to start in a fresh process, reach ready with the old kernel, preserve user files and leave the other installation alive. The same runner then exercises the successful multi-instance handoff and original same-version lock test.
+
 ## Rollback limits
 
 Setup retries only confirmed executable conflicts after a grace period. A headless helper may need forced exit and its active operation may be interrupted. Persistent relaunch, third-party locks and permissions can still prevent installation. Backups cover file replacement, digest verification, launch and early process exit, not later service health. Failed rollback retains `.acu-update-backup-*` files. Reverting the PR changes the bundled version and installer for future builds only. An existing local label can be reset via the native Account name setting.

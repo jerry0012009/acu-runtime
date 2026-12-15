@@ -15,13 +15,6 @@ $reader = @('app/resources/codex.exe', 'resources/codex.exe') | ForEach-Object {
     Join-Path $package.InstallLocation $_
 } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 if (!$reader) { throw 'Installed desktop has no discoverable Codex reader' }
-$start = [Diagnostics.ProcessStartInfo]::new((Join-Path $runtimeRoot 'ACU Runtime.exe'))
-$start.UseShellExecute = $false
-$start.WorkingDirectory = $runtimeRoot
-$start.Environment['PATH'] = "$(Split-Path -Parent $reader);$env:PATH"
-$runtime = [Diagnostics.Process]::Start($start)
-$out = Join-Path $env:RUNNER_TEMP 'acu-local-fixture.txt'
-$fixture = Start-Process python.exe -ArgumentList '-u scripts/windows-chat-fixture.py' -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
 
 function Send-RuntimeRequest([string]$Path, [hashtable]$Body) {
     $result = Invoke-RestMethod -Uri "$origin$Path" -Headers @{'X-ACU-Token'=$token;Origin=$origin} -Method Post -ContentType 'application/json' -Body ($Body | ConvertTo-Json -Compress) -TimeoutSec 60
@@ -36,12 +29,36 @@ function Assert-FixtureProvider($Provider, [string]$Stage) {
 }
 function Get-DesktopControls {
     $script:window = $null
-    foreach ($process in @(Get-Process -Name ChatGPT -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $desktop -and $_.MainWindowHandle })) {
-        $script:window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
-        return $script:window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+    # Chromium has many processes without a main window. Select a real UIA
+    # window belonging to the signed package, preferring the populated one.
+    $ids = @(Get-Process -Name ChatGPT -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $desktop } | Select-Object -ExpandProperty Id)
+    $root = [Windows.Automation.AutomationElement]::RootElement
+    $best = @()
+    foreach ($candidate in $root.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if ($candidate.Current.ProcessId -notin $ids -or $candidate.Current.IsOffscreen) { continue }
+            $found = @($candidate.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
+            if ($found.Count -le $best.Count) { continue }
+            $script:window = $candidate
+            $best = $found
+        } catch [Windows.Automation.ElementNotAvailableException] {
+            continue
+        }
     }
+    return $best
 }
+$origin = $null
+$token = $null
+$fixture = $null
+$runtime = $null
 try {
+    $out = Join-Path $env:RUNNER_TEMP 'acu-local-fixture.txt'
+    $fixture = Start-Process python.exe -ArgumentList '-u scripts/windows-chat-fixture.py' -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
+    $start = [Diagnostics.ProcessStartInfo]::new((Join-Path $runtimeRoot 'ACU Runtime.exe'))
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $runtimeRoot
+    $start.Environment['PATH'] = "$(Split-Path -Parent $reader);$env:PATH"
+    $runtime = [Diagnostics.Process]::Start($start)
     $deadline = (Get-Date).AddSeconds(90)
     do {
         Start-Sleep -Seconds 1
@@ -86,6 +103,9 @@ try {
     $login = @($controls | Where-Object { $_.Current.Name -match '^(Sign in|Continue with ChatGPT|Log in|登录)$' })
     $buttons = @($controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button })
     Write-Output "Official window=$([bool]$window) controls=$($controls.Count) buttons=$($buttons.Count) login prompts=$($login.Count)"
+    if (!$window) { throw 'Official desktop window handle unavailable' }
+    $known = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '^(New chat|New thread|New conversation|Get started|Continue|Skip|Next|New project|Settings|ACU|magpie|Open folder|Add project|New task|Start a chat|Start a new chat|New ChatGPT chat)(\s*Ctrl\+\w)?$' } | Sort-Object -Unique)
+    Write-Output "Recognized desktop controls=$($known -join ', ')"
     $bounds = $window.Current.BoundingRectangle
     $label = $controls | Where-Object {
         $_.Current.Name -match '^(Settings,? )?ACU$' -and !$_.Current.IsOffscreen -and
@@ -107,6 +127,6 @@ try {
     Write-Output "Local fixture received marker=$seen desktop reply visible=$([bool]$reply)"
     if (!$reply -or !$seen -or !$label -or (Test-Path "$env:USERPROFILE/.codex/auth.json")) { throw 'Desktop fixture acceptance incomplete' }
 } finally {
-    if (!$fixture.HasExited) { $fixture.Kill() }
+    if ($fixture -and !$fixture.HasExited) { $fixture.Kill() }
     if ($origin -and $token) { Send-RuntimeRequest '/runtime/desktop/quit' @{} | Out-Null }
 }

@@ -32,6 +32,62 @@ function Start-ImageHelper([string]$Path) {
     $start.RedirectStandardError = $true
     return [Diagnostics.Process]::Start($start)
 }
+function Start-UpgradeHandoff($OldRuntime) {
+    $html = (Invoke-WebRequest -Uri $OldRuntime.origin -TimeoutSec 5).Content
+    $token = [regex]::Match($html, 'name="acu-token" content="([^"]+)"').Groups[1].Value
+    if (!$token) { throw 'Previous desktop did not serve session UI' }
+    $arguments = @($launchArgs.ArgumentList) + @('--wait-pid', $OldRuntime.process.Id, '--target', ('"' + $target + '"'))
+    $installer = Start-Process -FilePath $installerPath -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardError $installerError
+    Invoke-RestMethod -Uri ($OldRuntime.origin + '/runtime/desktop/quit') -Method Post -Headers @{'X-ACU-Token'=$token;Origin=$OldRuntime.origin} -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
+    return $installer
+}
+function Assert-UserFiles {
+    foreach ($file in $configHashes.Keys) {
+        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $configHashes[$file]) { throw 'Runtime upgrade changed an existing Codex configuration or identity' }
+    }
+    if ($ExerciseLocks -and !$configHashes.ContainsKey($authFile) -and (Test-Path -LiteralPath $authFile)) { throw 'Upgrade created an identity file' }
+}
+function Test-LockedUpgrade($OldRuntime) {
+    $appFile = Join-Path $target 'ACU Runtime.exe'
+    $payload = Split-Path -Parent $installerPath
+    $nextApp = (Get-FileHash -LiteralPath (Join-Path $payload 'ACU Runtime.exe')).Hash
+    $nextKernel = (Get-FileHash -LiteralPath (Join-Path $payload 'kernel/acu-kernel.exe')).Hash
+    $original = @{}
+    foreach ($file in @($appFile, $image, (Join-Path $target 'THIRD-PARTY-NOTICES.txt'))) {
+        $original[$file] = (Get-FileHash -LiteralPath $file).Hash
+    }
+    if ($original[$appFile] -eq $nextApp -or $original[$image] -eq $nextKernel) { throw 'Cross-version rollback requires two distinct executable pairs' }
+    $lock = [IO.File]::Open($image, 'Open', 'Read', 'ReadWrite')
+    try {
+        $failed = Start-UpgradeHandoff $OldRuntime
+        $sawNewApp = $false
+        $deadline = (Get-Date).AddSeconds(65)
+        while (!$failed.WaitForExit(250)) {
+            if ((Get-Date) -gt $deadline) { throw 'Locked cross-version upgrade timed out' }
+            # Stop opening the file once observed, leaving rollback unobstructed.
+            if (!$sawNewApp -and (Get-FileHash -LiteralPath $appFile).Hash -eq $nextApp) { $sawNewApp = $true }
+        }
+        $diagnostic = Get-Content -LiteralPath $installerError -Encoding utf8 -Raw
+        if (!$sawNewApp) { throw 'Failed to observe the new Runtime before rollback' }
+        if ($failed.ExitCode -ne 1 -or $diagnostic -notmatch 'acu-kernel\.exe' -or $diagnostic -notmatch 'Windows 错误 (5|32)）' -or $diagnostic -match '无法完整恢复') {
+            throw 'Expected a locked-kernel failure with successful rollback'
+        }
+        if (!$OldRuntime.process.HasExited -or $unrelated.HasExited) { throw 'Unexpected process state after failed handoff' }
+        foreach ($file in $original.Keys) {
+            if ((Get-FileHash -LiteralPath $file).Hash -ne $original[$file]) { throw "Rollback failed for $(Split-Path -Leaf $file)" }
+        }
+        Assert-UserFiles
+        Write-Host 'Cross-version lock: observed candidate Runtime, kernel replacement failed, original Runtime, kernel, notices and user files restored'
+    } finally { $lock.Dispose() }
+    $restarted = Start-Process -FilePath $appFile -WorkingDirectory $target -PassThru
+    $ready = Wait-InstalledRuntime $PreviousVersion
+    $serving = Invoke-RestMethod 'http://127.0.0.1:3425/' -TimeoutSec 5
+    if ($ready.process.Id -ne $restarted.Id -or $serving.version -ne '0.1.6343' -or $unrelated.HasExited) { throw 'Previous installation failed to recover' }
+    Assert-UserFiles
+    Write-Host "Restarted restored $PreviousVersion with kernel $($serving.version), ready=true, independent MCP alive"
+    return $ready
+}
+try {
 if ($PreviousInstaller) {
     $previous = Start-Process -FilePath (Resolve-Path -LiteralPath $PreviousInstaller).Path -ArgumentList @('--target', ('"' + $target + '"')) -WindowStyle Hidden -PassThru
     if (!$previous.WaitForExit(60000) -or $previous.ExitCode -ne 0) { throw 'Previous release installation failed' }
@@ -41,26 +97,26 @@ if ($PreviousInstaller) {
         $other = Join-Path $env:RUNNER_TEMP 'acu-kernel.exe'
         Copy-Item -LiteralPath $image -Destination $other
         $unrelated = Start-ImageHelper $other
-        $helpers = @(1..3 | ForEach-Object { Start-ImageHelper $image })
-        Start-Sleep -Seconds 2
-        if ($unrelated.HasExited -or @($helpers | Where-Object HasExited).Count) { throw 'Expected four live stdio helpers' }
         if ((Invoke-RestMethod 'http://127.0.0.1:3425/').version -ne '0.1.6343') { throw 'Unexpected previous kernel' }
-        Write-Output 'Previous desktop ready with three bundled MCPs and one independent MCP'
     }
     $codexConfig = Join-Path $env:USERPROFILE '.codex/config.toml'
     if (!(Test-Path -LiteralPath $codexConfig)) {
         New-Item -ItemType Directory -Force (Split-Path $codexConfig -Parent) | Out-Null
         '[mcp_servers.upgrade_preservation_fixture]`ncommand = "preserved-by-runtime-upgrade"' -replace '`n', "`n" | Set-Content -LiteralPath $codexConfig -Encoding utf8NoBOM
     }
-    foreach ($file in @((Join-Path $env:USERPROFILE '.codex/config.toml'), (Join-Path $env:USERPROFILE '.codex/auth.json'))) {
+    $authFile = Join-Path $env:USERPROFILE '.codex/auth.json'
+    foreach ($file in @($codexConfig, $authFile)) {
         if (Test-Path -LiteralPath $file) { $configHashes[$file] = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash }
     }
-    $html = (Invoke-WebRequest -Uri $old.origin -TimeoutSec 5).Content
-    $token = [regex]::Match($html, 'name="acu-token" content="([^"]+)"').Groups[1].Value
+    if ($ExerciseLocks) {
+        $old = Test-LockedUpgrade $old
+        $helpers = @(1..3 | ForEach-Object { Start-ImageHelper $image })
+        Start-Sleep -Seconds 2
+        if ($unrelated.HasExited -or @($helpers | Where-Object HasExited).Count) { throw 'Expected four live stdio helpers' }
+        Write-Output 'Previous desktop ready with three bundled MCPs and one independent MCP'
+    }
     # Exercise the same exact-process handoff used by the in-app updater.
-    $launchArgs.ArgumentList = @($launchArgs.ArgumentList) + @('--wait-pid', $old.process.Id, '--target', ('"' + $target + '"'))
-    $setup = Start-Process -FilePath $installerPath @launchArgs -WindowStyle Hidden -PassThru -RedirectStandardError $installerError
-    Invoke-RestMethod -Uri ($old.origin + '/runtime/desktop/quit') -Method Post -Headers @{'X-ACU-Token'=$token;Origin=$old.origin} -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
+    $setup = Start-UpgradeHandoff $old
 } else {
     # No --target: exercise the same installation and shortcut path as double-click.
     $setup = Start-Process -FilePath $installerPath @launchArgs -WindowStyle Hidden -PassThru -RedirectStandardError $installerError
@@ -68,7 +124,6 @@ if ($PreviousInstaller) {
 $expected = $Version
 if (!$expected) { $expected = [regex]::Match((Get-Content update.go -Raw), 'const appVersion = "([^"]+)"').Groups[1].Value }
 $origin = $null
-try {
     if (!$setup.WaitForExit(90000)) {
         $setup.Kill()
         throw 'Runtime Setup did not exit within 90 seconds'
@@ -101,9 +156,7 @@ try {
         if (!$origin) { Start-Sleep -Milliseconds 500 }
     } until ($origin -or (Get-Date) -gt $deadline)
     if (!$origin) { throw 'Installed native Runtime failed to reach ready state' }
-    foreach ($file in $configHashes.Keys) {
-        if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $configHashes[$file]) { throw 'Runtime upgrade changed an existing Codex configuration or identity' }
-    }
+    Assert-UserFiles
     $kernel = Invoke-RestMethod 'http://127.0.0.1:3425/' -TimeoutSec 5
     $kernelExpected = [regex]::Match((Get-Content kernel_install.go -Raw), 'const kernelVersion = "v([^"]+)"').Groups[1].Value
     if ($LegacyInstaller -and $Version -eq '0.1.137') { $kernelExpected = '0.1.4667' }
