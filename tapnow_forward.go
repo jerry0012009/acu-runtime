@@ -118,7 +118,11 @@ func (host *server) tapnowForward(w http.ResponseWriter, r *http.Request, msg ta
 			}
 		}
 		body, err := io.ReadAll(io.LimitReader(res.Body, 900<<10+1))
-		if err != nil || len(body) > 900<<10 || bytes.Contains(body, []byte(config.APIKey)) {
+		if len(body) > 900<<10 {
+			host.json(w, http.StatusRequestEntityTooLarge, tapnowNativeReply{Error: tapnowReplyTooLarge})
+			return
+		}
+		if err != nil || bytes.Contains(body, []byte(config.APIKey)) {
 			fail()
 			return
 		}
@@ -128,7 +132,20 @@ func (host *server) tapnowForward(w http.ResponseWriter, r *http.Request, msg ta
 		fail()
 		return
 	}
-	host.json(w, 200, tapnowNativeReply{OK: true, Result: result})
+	// The native frame includes the envelope, headers and JSON string escapes.
+	// Send the exact bytes measured here, including at the frame limit.
+	encoded, err := json.Marshal(tapnowNativeReply{OK: true, Result: result})
+	if err != nil {
+		fail()
+		return
+	}
+	if len(encoded) > tapnowReplyLimit {
+		host.json(w, http.StatusRequestEntityTooLarge, tapnowNativeReply{Error: tapnowReplyTooLarge})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(encoded)
 }
 
 // Preserve the independent video's existing native protocol. Only the pinned
@@ -137,6 +154,9 @@ func (host *server) tapnowVideo(ctx context.Context, msg tapnowNativeMessage, co
 	invalid := errors.New("video unavailable")
 	if len(msg.Call.VideoURL) > 8192 || (!strings.HasPrefix(msg.Call.VideoURL, "https://files.tapnow.media/") && !strings.HasPrefix(msg.Call.VideoURL, "https://files.tapnow.top/")) {
 		return nil, invalid
+	}
+	if err := host.prepareVideoTools(ctx); err != nil {
+		return nil, err
 	}
 	target, err := videoMCPPath()
 	p, e := videoMCPRelease(runtime.GOOS, runtime.GOARCH)

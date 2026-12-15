@@ -21,6 +21,8 @@ import (
 )
 
 const tapnowNativeName = "com.acucompute.tapnow"
+const tapnowReplyLimit = 1000 << 10
+const tapnowReplyTooLarge = "Runtime 回复过大，请减少素材或缩短请求后重试"
 
 // Stable unpacked-extension identities from the ZIP manifest public keys.
 // These identify callers; they do not authenticate unsigned extension code.
@@ -503,7 +505,7 @@ func writeNativeFrame(out io.Writer, value any) error {
 	if err != nil {
 		return err
 	}
-	if len(body) > 1000<<10 {
+	if len(body) > tapnowReplyLimit {
 		return errors.New("native reply too large")
 	}
 	if err = binary.Write(out, binary.LittleEndian, uint32(len(body))); err != nil {
@@ -578,7 +580,7 @@ func runTapnowNative(origin string, in io.Reader, out io.Writer) error {
 	}
 	defer res.Body.Close()
 	var reply tapnowNativeReply
-	if json.NewDecoder(io.LimitReader(res.Body, 1000<<10)).Decode(&reply) != nil {
+	if json.NewDecoder(io.LimitReader(res.Body, tapnowReplyLimit)).Decode(&reply) != nil {
 		return fail("invalid native reply")
 	}
 	return writeNativeFrame(out, reply)

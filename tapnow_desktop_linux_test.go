@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -72,6 +73,16 @@ func TestTapnowDesktop(t *testing.T) {
 			return cloudFixture(fmt.Sprintf(`{"data":{"key":%q}}`, key)), nil
 		case "/v1/private-acu/tapnow-capabilities":
 			return cloudFixture(`{"version":1,"team":null,"canWrite":false}`), nil
+		case "/v1/private-acu/creative-assist":
+			var input struct{ Prompt string }
+			if json.NewDecoder(r.Body).Decode(&input) == nil && input.Prompt == "isolated-slow-memory" {
+				select {
+				case <-time.After(75 * time.Second):
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+			}
+			return cloudFixture(`{"data":[]}`), nil
 		case "/v1/responses":
 			if r.Header.Get("Authorization") != "Bearer "+key {
 				t.Error("wrong upstream account")
@@ -84,7 +95,9 @@ func TestTapnowDesktop(t *testing.T) {
 	host.account.view = accountView{LoggedIn: true, Username: fmt.Sprintf("Isolated-%d", id), Site: "https://acu.best", Selected: id, Keys: []accountKey{{ID: id, Available: true, Name: "Fixture"}}}
 	host.account.userID, host.account.bearer, host.account.expires = id, "fixture", time.Now().Add(time.Hour).Unix()
 	host.desktop = true
-	host.videoToolPath = func(context.Context) (string, error) { return "fixture", nil }
+	if os.Getenv("ACU_TAPNOW_VIDEO_SMOKE") != "1" {
+		host.videoToolPath = func(context.Context) (string, error) { return "fixture", nil }
+	}
 	host.tapnow.openStore = func(context.Context, string) error { return nil }
 	host.quitRequests = make(chan struct{}, 1)
 	host.loginRequests = make(chan loginTicket, 1)
