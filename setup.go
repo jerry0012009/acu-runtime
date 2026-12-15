@@ -175,7 +175,7 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 		case input.Model != "":
 			main = pickACU(before.Fields, "model", input.Provider, input.Model)
 			if main == "" {
-				host.json(response, 400, map[string]string{"error": "Magpie 当前没有所选来源的模型选项，未替换成其他来源"})
+				host.json(response, 400, map[string]string{"error": "ACU内核当前没有所选来源的模型选项，未替换成其他来源"})
 				return
 			}
 			if before.Wired && before.Drift == nil && before.hasValue("model", main) {
@@ -206,7 +206,7 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	}
 	actual := setupAgentFrom(result, input.Agent)
 	if !actual.confirms(main) {
-		host.json(response, 409, map[string]string{"error": "Magpie 尚未确认所选接入配置，未撤回已保存的设置"})
+		host.json(response, 409, map[string]string{"error": "ACU内核尚未确认所选接入配置，未撤回已保存的设置"})
 		return
 	}
 	if input.Agent == "codex" && actual.Drift != nil && actual.Drift.Kind == "proxied" {

@@ -38,6 +38,9 @@ const workReview = globalThis.createACUWorkReview?.({ app, ui, request, navigati
 const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, recommendedModels: tapnowRecommendedModels, escapeHTML, icon, toast, token });
 
 
+// Display text only. Option values, refs and other identifiers never pass through this.
+const kernelText = text => String(text ?? '').replace(/\bmagpie\b/gi, 'ACU内核');
+
 async function request(path, options = {}) {
   const { allowProfileStateError, timeout, ...fetchOptions } = options;
   if (timeout && !fetchOptions.signal && typeof globalThis.AbortSignal?.timeout === 'function') fetchOptions.signal = AbortSignal.timeout(timeout);
@@ -45,7 +48,7 @@ async function request(path, options = {}) {
   const result = await response.json();
   const savedProfileState = allowProfileStateError && path === '/runtime/preferences/profile' && ['error','queued','generating'].includes(result.status) && (result.profile === null || Array.isArray(result.profile?.rays));
   const isStatus = path === '/runtime/status' || path === '/runtime/kernel/start';
-  if (!response.ok || (result.error && !savedProfileState && !isStatus)) { const error = new Error(result.error || `请求失败（${response.status}）`); error.status = response.status; throw error; }
+  if (!response.ok || (result.error && !savedProfileState && !isStatus)) { const error = new Error(kernelText(result.error || `请求失败（${response.status}）`)); error.status = response.status; throw error; }
   return result;
 }
 
@@ -54,7 +57,7 @@ async function requestKernel(path, options = {}) {
   const payload = typeof response.text === 'function' ? await response.text() : JSON.stringify(await response.json());
   let result = {};
   try { result = payload ? JSON.parse(payload) : {}; } catch { /* the proxy may return plain text for a transport error */ }
-  if (!response.ok || result.error) throw new Error(result.error || `内核请求失败（${response.status}）`);
+  if (!response.ok || result.error) throw new Error(kernelText(result.error || `内核请求失败（${response.status}）`));
   return result;
 }
 
@@ -230,7 +233,7 @@ function kernelBanner() {
   const status = ui.status;
   if (status?.ready) {
     if (!status.kernelUpdate) return '';
-    return `<section class="kernel-banner" role="status"><strong>${status.kernelUpdate === 'manual' ? '当前 Magpie 可继续使用' : 'Magpie 正在后台更新'}</strong>${status.kernelUpdate === 'manual' ? '<button class="button secondary" data-native-view="settings">打开 Magpie 更新设置</button>' : ''}</section>`;
+    return `<section class="kernel-banner" role="status"><strong>${status.kernelUpdate === 'manual' ? '当前 ACU内核可继续使用' : 'ACU内核正在后台更新'}</strong>${status.kernelUpdate === 'manual' ? '<button class="button secondary" data-native-view="settings">打开 ACU内核更新设置</button>' : ''}</section>`;
   }
   if (status?.routePhase) return ui.setupProgress ? '' : `<section class="kernel-banner" role="status"><strong>${escapeHTML(status.routePhase)}</strong></section>`;
   const preparing = status ? status.starting : !ui.error;
@@ -484,8 +487,8 @@ function agentPickerOption(option, agent, current) {
   const routing = isRoutingGroup(option);
   const source = routing ? undefined : acuModelSource(ref);
   const suffix = routing ? '当前高级配置' : source ? source.name || 'ACU' : !option.ref ? `${agent.name} 原生` : option.group;
-  const label = (option.label || option.value || '默认').replace(/\bmagpie\b/gi, 'ACU');
-  const labelSuffix = suffix ? ` · ${suffix.replace(/\bmagpie\b/gi, 'ACU')}` : '';
+  const label = kernelText(option.label || option.value || '默认');
+  const labelSuffix = suffix ? ` · ${kernelText(suffix)}` : '';
   const text = label.endsWith(labelSuffix) || source && nativeACUPriceTail.test(label) ? label : label + labelSuffix;
   return pickerPriceOption(option.value, text, option.value === current, ui.workbenchPrices, source ? ref.slice(source.id.length + 1) : '');
 }
@@ -782,7 +785,7 @@ function openModelInventory(id) {
   }
   agent = inventoryAgent(id);
   ui.inventory = id;
-  const warning = agent.needsRepair ? 'Magpie 报告接入异常' : !agent.connected ? '接入后可添加以下模型' : '';
+  const warning = agent.needsRepair ? 'ACU内核报告接入异常' : !agent.connected ? '接入后可添加以下模型' : '';
   const catalog = agent.catalog;
   const facts = modelFacts(agent);
   const models = (catalog?.models || []).filter(model => inventoryChoice(agent, model));
@@ -793,7 +796,7 @@ function openModelInventory(id) {
   const onlySwitch = catalog ? `<div class="inventory-switch-row"><button type="button" class="model-visibility ${catalog.only ? 'is-on' : ''}" data-inventory-flag="only" data-agent-id="${escapeHTML(agent.id)}" role="switch" aria-checked="${!!catalog.only}" ${ui.inventorySaving ? 'disabled' : ''}><span aria-hidden="true"></span></button><span><strong>只显示我勾选的模型</strong><small>${catalog.only ? '新模型默认隐藏，勾选后才会出现' : '新模型默认显示'}</small></span></div>` : '';
   const tabs = catalog ? `<div class="inventory-toolbar"><div class="inventory-tabs" role="tablist" aria-label="模型视图"><button type="button" class="${tab === 'all' ? 'is-active' : ''}" data-inventory-tab="all" role="tab" aria-selected="${tab === 'all'}">全部</button><button type="button" class="${tab === 'shown' ? 'is-active' : ''}" data-inventory-tab="shown" role="tab" aria-selected="${tab === 'shown'}">已显示</button><button type="button" class="${tab === 'order' ? 'is-active' : ''}" data-inventory-tab="order" role="tab" aria-selected="${tab === 'order'}">排序</button></div><span class="inventory-count">${shown} / ${displayModels.length} 个模型已显示</span></div>` : '';
   const bulkLabel = action => ui.inventoryBulk === action ? (action === 'hide' ? '再次点击隐藏未使用' : '再次点击显示全部') : (action === 'hide' ? '隐藏未使用' : '显示全部');
-  const workBuddyRepair = id === 'workbuddy' && agent.connected && ui.status.desktop ? `<div class="inventory-repair"><button type="button" class="text-button" data-workbuddy-reenable ${ui.inventorySaving || inventoryDirty() ? 'disabled' : ''} title="仅清除本机 Magpie 模型的禁用标记">重新启用自定义模型</button>${ui.workBuddyRepairMessage ? `<p role="status">${escapeHTML(ui.workBuddyRepairMessage)}</p>` : ''}</div>` : '';
+  const workBuddyRepair = id === 'workbuddy' && agent.connected && ui.status.desktop ? `<div class="inventory-repair"><button type="button" class="text-button" data-workbuddy-reenable ${ui.inventorySaving || inventoryDirty() ? 'disabled' : ''} title="仅清除本机 ACU内核模型的禁用标记">重新启用自定义模型</button>${ui.workBuddyRepairMessage ? `<p role="status">${escapeHTML(ui.workBuddyRepairMessage)}</p>` : ''}</div>` : '';
   overlay.innerHTML = `<div class="scrim"><section class="modal inventory-modal" role="dialog" aria-modal="true" aria-labelledby="inventory-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="inventory-title">${escapeHTML(agent.name)} · 模型</h2><p class="inventory-intro">在这里管理 Agent 模型列表；切换只影响显示，不改变模型路由。</p>${warning ? `<p class="inventory-warning">${warning}</p>` : ''}${ownSwitch}${onlySwitch}<input id="inventory-search" type="search" aria-label="搜索模型" placeholder="搜索模型" value="${escapeHTML(ui.inventoryQuery || '')}">${tabs}</div><div class="recommendation-body">${modelFlow(agent, false, { tab })}${!agent.catalog ? `<p class="model-empty" role="status">${escapeHTML(agent.catalogError || '正在读取模型…')}</p>` : ''}<p class="model-empty" data-flow-empty hidden>没有找到匹配的模型</p>${id === 'codex' && agent.loginMode === 'api' ? '<details class="inventory-note"><summary>原生模型说明</summary><p>Codex 原生模型由当前登录方式提供；API 接入时，具体可用模型以当前账号返回的列表为准。</p></details>' : ''}</div><div class="recommendation-footer"><div class="inventory-bulk-actions"><button type="button" class="text-button" data-inventory-bulk="hide" data-agent-id="${escapeHTML(agent.id)}" ${ui.inventorySaving ? 'disabled' : ''}>${bulkLabel('hide')}</button><span>·</span><button type="button" class="text-button" data-inventory-bulk="show" data-agent-id="${escapeHTML(agent.id)}" ${ui.inventorySaving ? 'disabled' : ''}>${bulkLabel('show')}</button></div><div class="modal-actions"><button class="button secondary" data-close>返回</button></div></div></section></div>`;
   document.body.classList.add('overlay-open');
   const footer = overlay.querySelector('.inventory-modal .modal-actions');
@@ -817,7 +820,7 @@ function agentCard(agent) {
   const acuRoute = routed && (ui.status?.connection?.choices || []).some(choice => selectedModel?.ref?.startsWith(choice.id + '/'));
   const state = !ready ? '上次检测' : !agent.detected ? '未检测到' : agent.needsRepair ? '配置有变化' : !agent.connected ? '原生配置' : inApp ? '模型列表已配置' : acuRoute ? '已接入 ACU' : routed ? '本机路由已配置' : selectedModel ? '原来源已选' : '已接入';
   const disabled = !ready || !agent.detected || ui.applying || ui.accountBusy;
-  const route = !agent.detected ? '安装并打开一次应用后，重新检测。' : agent.needsRepair ? 'Magpie 报告接入异常。' : !agent.connected ? '未接入 ACU · 保留应用当前设置' : inApp ? '已准备模型 · 在应用内选择通道' : acuRoute ? '所选默认模型 → ACU' : routed ? '所选默认模型 → 本机网关' : selectedModel ? '当前模型使用原生通道' : '已保存接入配置 · 在应用内选择';
+  const route = !agent.detected ? '安装并打开一次应用后，重新检测。' : agent.needsRepair ? 'ACU内核报告接入异常。' : !agent.connected ? '未接入 ACU · 保留应用当前设置' : inApp ? '已准备模型 · 在应用内选择通道' : acuRoute ? '所选默认模型 → ACU' : routed ? '所选默认模型 → 本机网关' : selectedModel ? '当前模型使用原生通道' : '已保存接入配置 · 在应用内选择';
   const routeButton = !agent.detected ? `<button class="route-toggle route-toggle-disabled" disabled title="等待检测此 Agent">${icon('link')}<span><strong>等待检测</strong><small>打开 Agent 后重新检测</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : agent.connected ? `<button class="route-toggle route-toggle-on" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="true" title="点击关闭${inApp ? '附加模型列表' : '本地接入'}" ${disabled ? 'disabled' : ''}><span class="route-toggle-icon">${icon('check')}</span><span><strong>${inApp ? '附加模型已开启' : 'ACU 接入已开启'}</strong><small>点击关闭${inApp ? '并预览移除项' : '并还原原配置'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : `<button class="route-toggle route-toggle-off" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="false" title="点击开启 ACU 接入" ${disabled || !activeChoice() ? 'disabled' : ''}><span class="route-toggle-icon">${icon('link')}</span><span><strong>ACU 接入未开启</strong><small>${!activeChoice() ? '先连接 ACU' : '点击查看推荐配置并开启'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>`;
   const restartNotice = ready && agent.id === 'workbuddy' && agent.restartRequired ? `<div class="agent-restart-notice"><span>重启后生效</span><button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重启</button></div>` : '';
   const headerState = ready && agent.id === 'workbuddy' && agent.connected ? `<div class="agent-header-actions"><span class="agent-state ${!agent.needsRepair ? 'route-on' : ''}">已连接</span>${restartNotice}</div>` : `<span class="agent-state ${ready && agent.connected && !agent.needsRepair ? 'route-on' : ''}">${state}</span>`;
@@ -942,7 +945,7 @@ async function setAgentModel(id, value, field = 'model') {
   try {
     const result = await request('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: id, field, value }) });
     const updated = result.agents?.find(current => current.id === id);
-    if (!updated?.fields?.some(current => current.key === field && current.value === value)) throw new Error('Magpie 尚未确认所选模型');
+    if (!updated?.fields?.some(current => current.key === field && current.value === value)) throw new Error('ACU内核尚未确认所选模型');
     toast(`${names[id]} ${field === 'model' ? '默认模型' : '子任务模型'}已保存；如有重启提示，请重新打开 Agent。`);
   } catch (error) { toast(error.message); }
   finally { ui.applying = false; await refresh(); }
@@ -1533,7 +1536,7 @@ function renderSetup() {
     const capabilityRows = rows.map(([label, route, change]) => `<tr><th>${escapeHTML(label)}</th><td>${escapeHTML(route)}</td><td>${escapeHTML(change)}</td></tr>`).join('');
     const inApp = setup.agentId === 'workbuddy';
     const keep = agent.connected && !setup.explicitModel;
-    const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${agent.connected ? `<option value="" ${keep ? 'selected' : ''}>保留当前模型</option>` : ''}${!recommendation.availableModels.length && !agent.connected ? '<option>使用 Magpie 原生接入</option>' : setupModelOptions(choice, recommendation.availableModels, keep ? '' : setup.model)}</select>${keep ? '' : `<p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`}`;
+    const modelControl = inApp ? '<strong>在 WorkBuddy 任务内选择</strong>' : `<label class="field-label" for="setup-model">默认模型</label><select id="setup-model" ${!recommendation.availableModels.length ? 'disabled' : ''}>${agent.connected ? `<option value="" ${keep ? 'selected' : ''}>保留当前模型</option>` : ''}${!recommendation.availableModels.length && !agent.connected ? '<option>使用 ACU内核原生接入</option>' : setupModelOptions(choice, recommendation.availableModels, keep ? '' : setup.model)}</select>${keep ? '' : `<p>${escapeHTML(agent.name)} → ${escapeHTML(setup.model || '待选择')} → ACU</p>`}`;
     overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">推荐配置</div><h2 id="setup-title">${escapeHTML(agent.name)} 接入 ACU</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked || '已选 Key')}</p></div><div class="recommendation-body"><p class="recommendation-summary">${escapeHTML(recommendation.summary)}</p><div class="recommendation-route">${modelControl}</div><p class="recommendation-impact">${escapeHTML(recommendation.change)}</p><details class="recommendation-models"><summary>查看原有与 ACU 模型 · ${recommendation.availableModels.length} 个可选</summary><dl class="recommendation-list"><div><dt>原有模型</dt><dd>${currentModels}</dd></div><div><dt>ACU 模型</dt><dd>${addedModels}</dd></div><div><dt>保持不变</dt><dd>${escapeHTML(recommendation.retained)}</dd></div></dl></details><div class="recommendation-block"><h3>图片、视频与搜索</h3>${setupToolsControl(setup)}${setup.loading ? '<p class="capability-caption">正在读取现有配置…</p>' : ''}<table class="capability-table"><thead><tr><th>能力</th><th>处理方式 / 来源</th><th>配置状态</th></tr></thead><tbody>${capabilityRows}</tbody></table></div></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup >${inApp ? '同意并添加模型' : '同意并接入'} ${icon('arrow')}</button></div></div></section></div>`;
   } else {
     overlay.innerHTML = `<div class="scrim"><section class="modal setup-modal recommendation-modal" role="dialog" aria-modal="true" aria-labelledby="setup-title"><div class="recommendation-header"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><h2 id="setup-title">一键配置</h2><p class="setup-key-label">${escapeHTML(choice.name || 'ACU')} · ${escapeHTML(choice.masked)}</p></div><div class="recommendation-body"><p class="recommendation-summary">为所选应用接入 ACU，配好图片、视频与搜索工具。</p><div class="setup-app-options">${agents.map(agent => `<label class="setup-app-option"><input type="checkbox" data-setup-agent="${agent.id}" ${setup.agents.has(agent.id) ? 'checked' : ''}><span>${escapeHTML(agent.name)}</span><small>${agent.connected ? '保留现有模型' : '首次接入'}</small></label>`).join('')}</div><details class="setup-adjustments"><summary>调整推荐模型与配置范围</summary><label class="field-label" for="setup-model">首次接入的主模型</label><select id="setup-model">${setupModels(choice).map(model => setupModelOption(choice, model, setup.model)).join('')}</select><label class="setup-app-option"><input id="setup-replace" type="checkbox" ${setup.replace ? 'checked' : ''}><span>同时替换已接入应用的主模型</span></label>${setupToolsControl(setup)}</details></div><div class="recommendation-footer"><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-setup ${!setup.agents.size ? 'disabled' : ''}>确认配置 ${setup.agents.size ? `(${setup.agents.size})` : ''}</button></div></div></section></div>`;

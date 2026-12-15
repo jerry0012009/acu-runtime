@@ -114,3 +114,32 @@ test('install and MCP deep links reuse native controls after the kernel cleans i
     assert.equal(clicked,1);
   }
 });
+
+test('embedded kernel page shows ACU内核 in visible text, title and aria-label but keeps commands', () => {
+  const attrs = (map) => ({ getAttribute: name => map[name] ?? null, setAttribute: (name, value) => { map[name] = value; } });
+  const plain = { nodeType: 3, nodeValue: 'Magpie 正在运行', parentElement: { closest: () => null } };
+  const command = { nodeType: 3, nodeValue: 'magpie provider set acu', parentElement: { closest: () => ({}) } };
+  const button = { nodeType: 1, ...attrs({ title: 'Open Magpie settings', 'aria-label': 'Magpie 更新', placeholder: 'magpie' }) };
+  const link = { nodeType: 1, ...attrs({ title: 'https://github.com/yetone/magpie' }) };
+  const body = { nodeType: 1, dataset: {}, classList: { add() {} }, ...attrs({}), querySelectorAll: () => [button, link] };
+  let queue = [plain, command];
+  vm.runInNewContext(source, {
+    URLSearchParams, Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 }, NodeFilter: { SHOW_TEXT: 4 },
+    location: { search: '?acu-view=agents' },
+    document: {
+      body: Object.assign(body, { classList: { add() {} } }),
+      getElementById: () => ({ hidden: false }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createTreeWalker: () => { let index = -1; return { nextNode() { index += 1; this.currentNode = queue[index]; return Boolean(this.currentNode); }, currentNode: null }; },
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setInterval: () => 1, clearInterval() {},
+  });
+  assert.equal(plain.nodeValue, 'ACU内核 正在运行');
+  assert.equal(command.nodeValue, 'magpie provider set acu');
+  assert.equal(button.getAttribute('title'), 'Open ACU内核 settings');
+  assert.equal(button.getAttribute('aria-label'), 'ACU内核 更新');
+  assert.equal(button.getAttribute('placeholder'), 'ACU内核');
+  assert.equal(link.getAttribute('title'), 'https://github.com/yetone/magpie');
+});
