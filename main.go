@@ -57,6 +57,14 @@ type agentView struct {
 	Catalog         *agentCatalog      `json:"catalog,omitempty"`
 	CatalogError    string             `json:"catalogError,omitempty"`
 	LoginMode       string             `json:"loginMode,omitempty"`
+	LoginOptions    []loginModeOption  `json:"loginOptions,omitempty"`
+}
+
+// loginModeOption is one of the kernel's own Codex login modes. Value is the
+// kernel identifier and must reach /api/set unchanged; Label is display text.
+type loginModeOption struct {
+	Value string `json:"value"`
+	Label string `json:"label,omitempty"`
 }
 
 type agentModelOption struct {
@@ -542,6 +550,9 @@ func (host *server) status(response http.ResponseWriter, request *http.Request) 
 							for _, field := range native.Fields {
 								if field.Key == "login" {
 									agents[index].LoginMode = field.Value
+									for _, option := range field.Options {
+										agents[index].LoginOptions = append(agents[index].LoginOptions, loginModeOption{Value: option.Value, Label: option.Label})
+									}
 								}
 								switch field.Key {
 								case "model", "small", "opus", "sonnet", "haiku", "fable", "subagent", "subagent_model", "memories":

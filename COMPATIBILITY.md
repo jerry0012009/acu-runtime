@@ -23,8 +23,17 @@ Agents configured, existing MCP and catalog preserved, repeat setup without dupl
 Codex using the API provider. Five official-kernel Go tests also passed. The packaged Windows and
 macOS kernels are covered by the candidate workflow, not by this local check.
 
-This is a kernel pin update plus display-name changes. It does not claim a fix for any new-chat
-missing-model or connection alert.
+Codex login modes (kernel 0.1.6525, `login` field on the Codex Agent): `""` ChatGPT,
+`chatgpt` Always ChatGPT, `api` kernel API, `gateway` Always kernel ("始终 ACU内核"). Runtime
+shows these on the Codex card and writes the kernel value unchanged through `/api/set`, then
+reads it back. Checked in an isolated HOME with the real Runtime and the 0.1.6525 kernel:
+switching to `gateway` was echoed by `/api/set` and by `/api/state`. The connection-alert path was
+checked with the Runtime status projection overridden to `needsRepair=true`; the real kernel did
+not report drift for the two config edits tried, so the real alert trigger is not covered.
+
+This is a kernel pin update, display-name changes and a login-mode entry. Choosing a login mode is
+a user action that may help a given site; it is not a general fix for any new-chat missing-model or
+connection alert.
 
 ## Runtime 0.1.179 / Magpie 0.1.6466
 

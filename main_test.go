@@ -81,6 +81,29 @@ func TestOnboardingStatusProjectsConnectAndRestartFacts(t *testing.T) {
 	}
 }
 
+func TestStatusProjectsCodexLoginModesWithKernelValues(t *testing.T) {
+	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"fields":[{"key":"login","value":"gateway","options":[{"value":"","label":"ChatGPT"},{"value":"chatgpt","label":"Always ChatGPT"},{"value":"api","label":"magpie API"},{"value":"gateway","label":"Always magpie"}]}]}]}`)
+	}))
+	out := httptest.NewRecorder()
+	host.status(out, httptest.NewRequest("GET", "/runtime/status", nil))
+	var response struct {
+		Agents []agentView `json:"agents"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	codex := response.Agents[0]
+	var values []string
+	for _, option := range codex.LoginOptions {
+		values = append(values, option.Value)
+	}
+	if codex.LoginMode != "gateway" || strings.Join(values, ",") != ",chatgpt,api,gateway" {
+		t.Fatalf("kernel login values must pass through unchanged: %+v", codex)
+	}
+}
+
 func TestBypassedAgentReportsRestartNotConfigurationCorruption(t *testing.T) {
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"drift":{"kind":"bypassed","detail":"private request path"},"fields":[]}]}`)
