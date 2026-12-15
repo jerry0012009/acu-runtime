@@ -695,3 +695,11 @@ select[data-agent-model] {
   .billing-price-controls label{flex:1}
   .billing-prices .billing-price-controls input{flex-basis:100%;width:100%}
 }
+.login-modal { max-width: 560px; }
+.login-options { display: grid; gap: 8px; margin: 14px 0 18px; }
+.login-option { display: grid; gap: 4px; text-align: left; padding: 11px 13px; border: 1px solid var(--acu-line); border-radius: 8px; background: var(--acu-surface); color: var(--acu-text); cursor: pointer; }
+.login-option:hover:not(:disabled) { border-color: var(--acu-hover-line); }
+.login-option[aria-checked="true"] { border-color: var(--acu-accent); background: var(--acu-accent-soft); }
+.login-option small { font-size: 11px; line-height: 1.6; color: var(--acu-text-secondary); }
+.login-tag { margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 500; color: var(--acu-accent-text); background: var(--acu-accent-soft); }
+.login-hint .text-button { margin-left: 6px; }

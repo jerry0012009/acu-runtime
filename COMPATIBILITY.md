@@ -1,3 +1,40 @@
+## Runtime 0.1.180 / Magpie 0.1.6525
+
+Runtime 0.1.179 bundled Magpie v0.1.6466. The new pin is the official
+[yetone/magpie v0.1.6525 stable release](https://github.com/yetone/magpie/releases/tag/v0.1.6525)
+(published 2026-12-15T06:31:30Z; not a draft or pre-release; tag commit
+`fa983f16e20a1e26fc7f3f6a4ad79ac23c7c05a4`). It was the latest stable release when pinned.
+
+The Ed25519 signature in `SHA256SUMS.sig` verifies with the public key embedded in
+[Magpie's release verifier](https://github.com/yetone/magpie/blob/v0.1.6525/internal/update/signed.go)
+over `"magpie release 0.1.6525\n"` followed by the exact `SHA256SUMS` bytes (no `v` prefix).
+All five CLI binaries downloaded from the release matched `SHA256SUMS`.
+
+| Platform | Official CLI | SHA-256 |
+| --- | --- | --- |
+| Windows x64 | `magpie-cli-windows-amd64.exe` | `05f78729fef3d15ddc34a9389b749733746e9c1f11e316245fd62f6d6f86b91a` |
+| Windows ARM64 fallback | `magpie-cli-windows-arm64.exe` | `8c40f4f0d6e7a28b1adfb036d8d1a1e20ac3f8516384a30f33bbba888c466641` |
+| macOS Intel | `magpie-cli-darwin-amd64` | `c9f0673babf0db4e16052e328e190c99586ff541ad827003a98a8554750a99e9` |
+| macOS Apple Silicon | `magpie-cli-darwin-arm64` | `fb376484e8f0805f0016ba3f8457bee88cccfc63dca6f429b1d21a7930600589` |
+
+Local check with the Linux x64 kernel (`magpie-cli-linux-amd64`, same signed list):
+`scripts/test-kernel-compatibility.py` reported runtime 0.1.180 / kernel 0.1.6525 with all four
+Agents configured, existing MCP and catalog preserved, repeat setup without duplicates, and fresh
+Codex using the API provider. Five official-kernel Go tests also passed. The packaged Windows and
+macOS kernels are covered by the candidate workflow, not by this local check.
+
+Codex login modes (kernel 0.1.6525, `login` field on the Codex Agent): `""` ChatGPT,
+`chatgpt` Always ChatGPT, `api` kernel API, `gateway` Always kernel ("始终 ACU内核"). Runtime
+shows these on the Codex card and writes the kernel value unchanged through `/api/set`, then
+reads it back. Checked in an isolated HOME with the real Runtime and the 0.1.6525 kernel:
+switching to `gateway` was echoed by `/api/set` and by `/api/state`. The connection-alert path was
+checked with the Runtime status projection overridden to `needsRepair=true`; the real kernel did
+not report drift for the two config edits tried, so the real alert trigger is not covered.
+
+This is a kernel pin update, display-name changes and a login-mode entry. Choosing a login mode is
+a user action that may help a given site; it is not a general fix for any new-chat missing-model or
+connection alert.
+
 ## Runtime 0.1.179 / Magpie 0.1.6466
 
 Runtime 0.1.178 bundled Magpie v0.1.6343. The new pin is the official

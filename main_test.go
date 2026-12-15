@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +79,67 @@ func TestOnboardingStatusProjectsConnectAndRestartFacts(t *testing.T) {
 		if strings.Contains(response.Body.String(), private) {
 			t.Fatalf("private native state leaked: %s", private)
 		}
+	}
+}
+
+func TestStatusProjectsCodexLoginModesWithKernelValues(t *testing.T) {
+	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"fields":[{"key":"login","value":"gateway","options":[{"value":"","label":"ChatGPT"},{"value":"chatgpt","label":"Always ChatGPT"},{"value":"api","label":"magpie API"},{"value":"gateway","label":"Always magpie"}]}]}]}`)
+	}))
+	out := httptest.NewRecorder()
+	host.status(out, httptest.NewRequest("GET", "/runtime/status", nil))
+	var response struct {
+		Agents []agentView `json:"agents"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	codex := response.Agents[0]
+	var values []string
+	for _, option := range codex.LoginOptions {
+		values = append(values, option.Value)
+	}
+	if codex.LoginMode == nil || *codex.LoginMode != "gateway" || strings.Join(values, ",") != ",chatgpt,api,gateway" {
+		t.Fatalf("kernel login values must pass through unchanged: %+v", codex)
+	}
+}
+
+func TestStatusSeparatesExplicitEmptyLoginModeFromMissingField(t *testing.T) {
+	options := `"options":[{"value":"","label":"ChatGPT"},{"value":"gateway","label":"Always magpie"}]`
+	cases := map[string]struct {
+		field    string
+		present  bool
+		expected string
+	}{
+		"explicit empty value":      {`{"key":"login","value":"",` + options + `}`, true, ""},
+		"explicit non-empty value":  {`{"key":"login","value":"gateway",` + options + `}`, true, "gateway"},
+		"login field without value": {`{"key":"login",` + options + `}`, false, ""},
+		"no login field at all":     {`{"key":"model","value":"x"}`, false, ""},
+		"null login value":          {`{"key":"login","value":null,` + options + `}`, false, ""},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `{"agents":[{"id":"codex","wired":true,"fields":[`+test.field+`]}]}`)
+			}))
+			out := httptest.NewRecorder()
+			host.status(out, httptest.NewRequest("GET", "/runtime/status", nil))
+			var raw struct {
+				Agents []map[string]json.RawMessage `json:"agents"`
+			}
+			if err := json.Unmarshal(out.Body.Bytes(), &raw); err != nil {
+				t.Fatal(err)
+			}
+			value, present := raw.Agents[0]["loginMode"]
+			if present != test.present {
+				t.Fatalf("loginMode presence on the wire = %v, want %v: %s", present, test.present, out.Body.String())
+			}
+			if present && string(value) != strconv.Quote(test.expected) {
+				t.Fatalf("loginMode = %s, want %q", value, test.expected)
+			}
+		})
 	}
 }
 

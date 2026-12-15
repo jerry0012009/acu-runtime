@@ -432,6 +432,134 @@ test('Codex picker shows ACU内核 for a kernel-named option and keeps its value
   assert(!html.includes('Magpie 默认'));
 });
 
+const loginOptions = () => [{ value: '', label: 'ChatGPT' }, { value: 'chatgpt', label: 'Always ChatGPT' }, { value: 'api', label: 'magpie API' }, { value: 'gateway', label: 'Always magpie' }];
+
+test('Codex card offers 登录方式 beside 高级配置 and lists the four kernel modes with the current one marked', async () => {
+  const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, loginMode: 'api', loginOptions: loginOptions() }] });
+  const card = instance.elements.app.innerHTML;
+  assert(card.includes('data-action="login-mode"'));
+  assert(card.indexOf('高级配置') < card.indexOf('登录方式'));
+  assert(!card.includes('可以尝试切换登录方式'));
+  instance.run('openLoginMode("codex")');
+  const html = instance.elements.overlay.innerHTML;
+  for (const value of ['', 'chatgpt', 'api', 'gateway']) assert(html.includes(`data-login-choice="${value}"`), value);
+  for (const label of ['ChatGPT', '始终 ChatGPT', 'ACU内核 API', '始终 ACU内核']) assert(html.includes(label), label);
+  assert(!/magpie/i.test(html.replace(/data-login-choice="[^"]*"/g, '')));
+  assert.equal((html.match(/aria-checked="true"/g) || []).length, 1);
+  assert(/aria-checked="true" data-login-choice="api"/.test(html));
+  assert(html.includes('<span class="login-tag">当前</span>'));
+  assert(/data-confirm-login disabled/.test(html));
+});
+
+test('Codex login entry is absent for other Agents and when the kernel reports no modes', async () => {
+  const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true }, { id: 'claude', name: 'Claude Code', detected: true, connected: true, loginOptions: loginOptions() }] });
+  assert(!instance.elements.app.innerHTML.includes('登录方式'));
+  instance.run('openLoginMode("claude")');
+  assert.equal(instance.elements.overlay.innerHTML, '');
+});
+
+test('接入异常 alert offers the same entry, suggests 始终 ACU内核 and changes nothing by itself', async () => {
+  const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, needsRepair: true, loginMode: '', loginOptions: loginOptions() }] });
+  assert(instance.elements.app.innerHTML.includes('可以尝试切换登录方式'));
+  instance.run('openLoginMode("codex", true)');
+  const html = instance.elements.overlay.innerHTML;
+  assert(html.includes('ACU内核报告了接入异常'));
+  assert(/data-login-choice="gateway"[^>]*>.*?可尝试/.test(html));
+  assert(html.includes('aria-checked="true" data-login-choice=""'));
+  assert.equal(posts(instance).length, 0);
+});
+
+test('confirming 始终 ACU内核 sends the kernel value once, verifies the echo and reads the mode back', async () => {
+  const state = { ready: true, agents: [{ ...codex(), connected: true, needsRepair: true, loginMode: '', loginOptions: loginOptions() }] };
+  const instance = await setup(state, async (route, options) => {
+    if (route !== '/api/set') return;
+    const input = JSON.parse(options.body);
+    state.agents[0].loginMode = input.value;
+    state.agents[0].needsRepair = false;
+    return { body: { agents: [{ id: 'codex', wired: true, fields: [{ key: 'login', value: input.value }] }] } };
+  });
+  instance.run('openLoginMode("codex", true)');
+  instance.run('chooseLoginMode("gateway")');
+  assert.equal(posts(instance).length, 0);
+  await instance.run('confirmLoginMode()');
+  assert.deepEqual(posts(instance).map(call => call.route), ['/api/set']);
+  assert.deepEqual(JSON.parse(posts(instance)[0].body), { agent: 'codex', field: 'login', value: 'gateway' });
+  assert.equal(instance.run('ui.status.agents[0].loginMode'), 'gateway');
+  assert.equal(instance.elements.overlay.innerHTML, '');
+  assert(instance.elements.toast.textContent.includes('始终 ACU内核'));
+  assert(!instance.elements.app.innerHTML.includes('可以尝试切换登录方式'));
+});
+
+test('a failed or unconfirmed login switch stays in the dialog with the error and keeps the old mode', async () => {
+  for (const reply of [{ ok: false, status: 409, body: { error: 'Magpie 未就绪' } }, { body: { agents: [{ id: 'codex', fields: [{ key: 'login', value: '' }] }] } }]) {
+    const state = { ready: true, agents: [{ ...codex(), connected: true, loginMode: '', loginOptions: loginOptions() }] };
+    const instance = await setup(state, route => route === '/api/set' ? reply : undefined);
+    instance.run('openLoginMode("codex")');
+    instance.run('chooseLoginMode("gateway")');
+    await instance.run('confirmLoginMode()');
+    const html = instance.elements.overlay.innerHTML;
+    assert(html.includes('切换未完成'));
+    assert(html.includes('ACU内核 未就绪') || html.includes('ACU内核尚未确认所选登录方式'));
+    assert(!/magpie/i.test(html.replace(/data-login-choice="[^"]*"/g, '')));
+    assert.equal(instance.run('ui.status.agents[0].loginMode'), '');
+    assert.equal(instance.run('ui.loginMode.saving'), false);
+  }
+});
+
+test('choosing the default ChatGPT mode (explicit empty value) is confirmed only when the ready status reads "" back', async () => {
+  const state = { ready: true, agents: [{ ...codex(), connected: true, loginMode: 'gateway', loginOptions: loginOptions() }] };
+  const instance = await setup(state, async (route, options) => {
+    if (route !== '/api/set') return;
+    const input = JSON.parse(options.body);
+    state.agents[0].loginMode = input.value;
+    return { body: { agents: [{ id: 'codex', wired: true, fields: [{ key: 'login', value: input.value }] }] } };
+  });
+  instance.run('openLoginMode("codex")');
+  instance.run('chooseLoginMode("")');
+  assert(!/data-confirm-login disabled/.test(instance.elements.overlay.innerHTML));
+  await instance.run('confirmLoginMode()');
+  assert.deepEqual(JSON.parse(posts(instance)[0].body), { agent: 'codex', field: 'login', value: '' });
+  assert.equal(instance.run('ui.status.agents[0].loginMode'), '');
+  assert(instance.elements.toast.textContent.includes('已切换为「ChatGPT」'));
+});
+
+test('a ready status without the login field never confirms a switch, even when /api/set echoed the chosen value', async () => {
+  const state = { ready: true, agents: [{ ...codex(), connected: true, loginMode: 'gateway', loginOptions: loginOptions() }] };
+  const instance = await setup(state, async (route, options) => {
+    if (route !== '/api/set') return;
+    const input = JSON.parse(options.body);
+    // The kernel echoes the chosen empty value, but the next ready status carries no login field.
+    delete state.agents[0].loginMode;
+    return { body: { agents: [{ id: 'codex', wired: true, fields: [{ key: 'login', value: input.value }] }] } };
+  });
+  instance.run('openLoginMode("codex")');
+  instance.run('chooseLoginMode("")');
+  await instance.run('confirmLoginMode()');
+  assert.equal(instance.run('ui.status.ready'), true);
+  assert.equal(instance.run('"loginMode" in ui.status.agents[0]'), false);
+  const toast = instance.elements.toast.textContent;
+  assert.equal(toast, '已提交，但就绪状态中没有回读到登录方式，无法确认已切换，请重新检测。');
+  assert(!toast.includes('登录方式已切换为'));
+});
+
+test('a missing login field marks no mode as current and offers no confirmation until one is chosen', async () => {
+  const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, loginOptions: loginOptions() }] });
+  instance.run('openLoginMode("codex")');
+  const html = instance.elements.overlay.innerHTML;
+  assert(!html.includes('login-tag">当前'));
+  assert.equal((html.match(/aria-checked="true"/g) || []).length, 0);
+  assert(/data-confirm-login disabled/.test(html));
+  await instance.run('confirmLoginMode()');
+  assert.equal(posts(instance).length, 0);
+});
+
+test('re-selecting the current login mode never writes', async () => {
+  const instance = await setup({ ready: true, agents: [{ ...codex(), connected: true, loginMode: 'api', loginOptions: loginOptions() }] });
+  instance.run('openLoginMode("codex")');
+  await instance.run('confirmLoginMode()');
+  assert.equal(posts(instance).length, 0);
+});
+
 test('connection management always uses acucompute.com and keeps key replacement inline', async () => {
   const instance = await setup({ ready: true, desktop: true, account: { loggedIn: true, username: 'example' }, connection: connected() });
   instance.run('ui.connectionOpen=true; render()');

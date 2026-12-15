@@ -822,11 +822,14 @@ function agentCard(agent) {
   const disabled = !ready || !agent.detected || ui.applying || ui.accountBusy;
   const route = !agent.detected ? '安装并打开一次应用后，重新检测。' : agent.needsRepair ? 'ACU内核报告接入异常。' : !agent.connected ? '未接入 ACU · 保留应用当前设置' : inApp ? '已准备模型 · 在应用内选择通道' : acuRoute ? '所选默认模型 → ACU' : routed ? '所选默认模型 → 本机网关' : selectedModel ? '当前模型使用原生通道' : '已保存接入配置 · 在应用内选择';
   const routeButton = !agent.detected ? `<button class="route-toggle route-toggle-disabled" disabled title="等待检测此 Agent">${icon('link')}<span><strong>等待检测</strong><small>打开 Agent 后重新检测</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : agent.connected ? `<button class="route-toggle route-toggle-on" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="true" title="点击关闭${inApp ? '附加模型列表' : '本地接入'}" ${disabled ? 'disabled' : ''}><span class="route-toggle-icon">${icon('check')}</span><span><strong>${inApp ? '附加模型已开启' : 'ACU 接入已开启'}</strong><small>点击关闭${inApp ? '并预览移除项' : '并还原原配置'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>` : `<button class="route-toggle route-toggle-off" data-action="agent-toggle" data-agent-id="${agent.id}" aria-pressed="false" title="点击开启 ACU 接入" ${disabled || !activeChoice() ? 'disabled' : ''}><span class="route-toggle-icon">${icon('link')}</span><span><strong>ACU 接入未开启</strong><small>${!activeChoice() ? '先连接 ACU' : '点击查看推荐配置并开启'}</small></span><span class="route-switch" aria-hidden="true"><span></span></span></button>`;
+  const hasLoginModes = agent.id === 'codex' && agent.loginOptions?.length > 0;
+  const loginButton = hasLoginModes ? `<button class="button secondary advanced-link" data-action="login-mode" data-agent-id="${agent.id}" ${disabled ? 'disabled' : ''}>登录方式</button>` : '';
+  const loginHint = ready && hasLoginModes && agent.needsRepair ? `<p class="agent-route login-hint">可以尝试切换登录方式。<button type="button" class="text-button" data-action="login-mode" data-agent-id="${agent.id}" data-login-from="alert" ${disabled ? 'disabled' : ''}>切换登录方式</button></p>` : '';
   const restartNotice = ready && agent.id === 'workbuddy' && agent.restartRequired ? `<div class="agent-restart-notice"><span>重启后生效</span><button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重启</button></div>` : '';
   const headerState = ready && agent.id === 'workbuddy' && agent.connected ? `<div class="agent-header-actions"><span class="agent-state ${!agent.needsRepair ? 'route-on' : ''}">已连接</span>${restartNotice}</div>` : `<span class="agent-state ${ready && agent.connected && !agent.needsRepair ? 'route-on' : ''}">${state}</span>`;
   return `<article class="agent-card compact-card routing-card ${agent.connected ? 'is-configured' : ''}" data-agent="${agent.id}"><div class="agent-card-top"><div class="agent-identity"><span class="agent-monogram ${agent.id}" aria-hidden="true">${({ codex: 'C', claude: '✳', workbuddy: 'W', hermes: 'H' })[agent.id] || 'A'}</span><h3>${escapeHTML(agent.name)}</h3></div>${headerState}</div>${routeButton}
     ${ready && (!agent.detected || agent.needsRepair) ? `<p class="agent-route">${route}</p>` : ''}
-    ${agentModelSummary(agent, agent.connected ? `<button class="button secondary advanced-link" data-action="agent" data-agent-id="${agent.id}" ${disabled ? 'disabled' : ''}>高级配置</button>` : '')}<div class="agent-routing-actions">${agentUpdateControl(agent.id)}${ready && agent.restartRequired && agent.id !== 'workbuddy' ? `<button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重新打开 ${escapeHTML(agent.name)}</button>` : ''}</div></article>`;
+    ${loginHint}${agentModelSummary(agent, agent.connected ? `<button class="button secondary advanced-link" data-action="agent" data-agent-id="${agent.id}" ${disabled ? 'disabled' : ''}>高级配置</button>${loginButton}` : '')}<div class="agent-routing-actions">${agentUpdateControl(agent.id)}${ready && agent.restartRequired && agent.id !== 'workbuddy' ? `<button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重新打开 ${escapeHTML(agent.name)}</button>` : ''}</div></article>`;
 }
 
 function agentVersionLabel(id) { return id === 'chatgpt' ? 'ChatGPT 桌面端' : id === 'workbuddy-desktop' ? 'WorkBuddy 桌面端' : `${names[id] || id}${id === 'codex' ? ' CLI' : ''}`; }
@@ -1209,6 +1212,7 @@ function closeOverlay() {
   ui.inventoryQuery = '';
   ui.setup = null;
   ui.disconnect = null;
+  ui.loginMode = null;
   overlay.innerHTML = '';
   document.body.classList.remove('overlay-open');
 }
@@ -1411,6 +1415,79 @@ function renderDisconnect() {
   const error = current.error ? `<div class="disconnect-error" role="alert">${escapeHTML(current.error)}<button class="text-button" data-retry-disconnect>重试</button></div>` : '';
   overlay.innerHTML = `<div class="scrim"><section class="modal disconnect-modal" role="dialog" aria-modal="true" aria-labelledby="disconnect-title"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">${agent?.id === 'workbuddy' ? '模型列表' : '路由开关'}</div><h2 id="disconnect-title">${escapeHTML(agent?.name || names[current.agentId] || 'Agent')} ${disconnectLabel(current.agentId)}</h2><p class="disconnect-summary">${agent?.id === 'workbuddy' ? '移除本地接入管理的附加模型（含 ACU 与其他来源）；实际移除项以下方预览为准。WorkBuddy 内建模型仍在原应用管理。' : '关闭此 Agent 的 ACU 接入，并按内核预览还原接入前配置。ACU、其他 Agent 和 API Key 不受影响。'}</p>${error}<div class="disconnect-preview"><div class="preview-heading"><strong>将要还原的配置</strong>${current.loading ? '<span>读取中…</span>' : `<span>${previewLines.length} 项</span>`}</div><ul>${current.loading ? '<li class="preview-empty">正在读取内核还原预览…</li>' : preview}</ul>${more}</div><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary danger-button" data-confirm-disconnect ${ui.applying ? 'disabled' : ''}>${disconnectLabel(current.agentId)} ${icon('arrow')}</button></div></section></div>`;
   document.body.classList.add('overlay-open');
+}
+
+// Display text for the kernel's Codex login modes. The kernel value is the
+// identifier and always goes to /api/set unchanged; only the label and note are ours.
+const loginModeText = {
+  '': { label: 'ChatGPT', note: 'ACU内核的模型加入 Codex 自带模型；保持 ChatGPT 登录，账号额度用尽时由 ACU内核继续发送。' },
+  chatgpt: { label: '始终 ChatGPT', note: '保持 ChatGPT，额度用尽时也不切换到 ACU内核；Codex 应用可能暂停发送，直到账号恢复，Codex CLI 仍经 ACU内核。' },
+  api: { label: 'ACU内核 API', note: '由 ACU内核作为 Codex 的接入来源，只含 ACU内核的模型；账号有额度时 Codex 应用保留 ChatGPT 账号及其对话、项目和 Chrome 控制。' },
+  gateway: { label: '始终 ACU内核', note: '由 ACU内核长期作为 Codex 的接入来源，只含其模型，额度上限或重置时不再切换；Codex 应用也经 ACU内核登录，没有其 ChatGPT 对话、项目和 Chrome 控制。' },
+};
+const loginModeLabel = option => loginModeText[option.value]?.label || kernelText(option.label || option.value || '默认');
+
+function openLoginMode(agentId, fromAlert = false) {
+  if (ui.applying || ui.accountBusy || !ui.status?.ready) return;
+  const agent = (ui.status.agents || []).find(item => item.id === agentId);
+  if (agentId !== 'codex' || !agent?.loginOptions?.length) return;
+  ui.loginMode = { agentId, selected: typeof agent.loginMode === 'string' ? agent.loginMode : null, fromAlert, saving: false, error: '' };
+  renderLoginMode();
+}
+
+function renderLoginMode() {
+  const current = ui.loginMode;
+  if (!current) return;
+  const agent = (ui.status?.agents || []).find(item => item.id === current.agentId);
+  // Only a value actually read back counts as current; a missing field marks nothing.
+  const active = typeof agent?.loginMode === 'string' ? agent.loginMode : null;
+  const options = (agent?.loginOptions || []).map(option => {
+    const text = loginModeText[option.value];
+    const chosen = option.value === current.selected;
+    const tags = `${option.value === active ? '<span class="login-tag">当前</span>' : ''}${current.fromAlert && option.value === 'gateway' && option.value !== active ? '<span class="login-tag">可尝试</span>' : ''}`;
+    return `<button type="button" class="login-option" role="radio" aria-checked="${chosen}" data-login-choice="${escapeHTML(option.value)}" ${current.saving ? 'disabled' : ''}><strong>${escapeHTML(loginModeLabel(option))}${tags}</strong>${text ? `<small>${escapeHTML(text.note)}</small>` : ''}</button>`;
+  }).join('');
+  const hint = current.fromAlert ? '<p class="disconnect-summary">ACU内核报告了接入异常。可以尝试换一种登录方式，由你选择并确认，不会自动更改。</p>' : '<p class="disconnect-summary">选择 Codex 的登录方式，确认后由 ACU内核写入并生效。其他设置不受影响。</p>';
+  const error = current.error ? `<div class="disconnect-error" role="alert">${escapeHTML(current.error)}</div>` : '';
+  overlay.innerHTML = `<div class="scrim"><section class="modal disconnect-modal login-modal" role="dialog" aria-modal="true" aria-labelledby="login-title"><button class="icon-button modal-close" data-close aria-label="关闭">${icon('close')}</button><div class="recommendation-kicker">Codex</div><h2 id="login-title">登录方式</h2>${hint}${error}<div class="login-options" role="radiogroup" aria-label="Codex 登录方式">${options}</div><div class="modal-actions"><button class="button secondary" data-close>取消</button><button class="button primary" data-confirm-login ${current.saving || current.selected === null || current.selected === active ? 'disabled' : ''}>${current.saving ? '正在切换…' : '确认切换'}</button></div></section></div>`;
+  document.body.classList.add('overlay-open');
+}
+
+function chooseLoginMode(value) {
+  const current = ui.loginMode;
+  if (!current || current.saving) return;
+  current.selected = value;
+  current.error = '';
+  renderLoginMode();
+  overlay.querySelector?.('[data-login-choice][aria-checked="true"]')?.focus?.();
+}
+
+async function confirmLoginMode() {
+  const current = ui.loginMode;
+  if (!current || current.saving) return;
+  const agent = (ui.status?.agents || []).find(item => item.id === current.agentId);
+  const value = current.selected;
+  const option = (agent?.loginOptions || []).find(item => item.value === value);
+  if (value === null || !option || value === agent.loginMode) return;
+  current.saving = true;
+  current.error = '';
+  renderLoginMode();
+  try {
+    const result = await request('/api/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: current.agentId, field: 'login', value }) });
+    const updated = result.agents?.find(item => item.id === current.agentId);
+    if (!updated?.fields?.some(field => field.key === 'login' && field.value === value)) throw new Error('ACU内核尚未确认所选登录方式');
+  } catch (error) {
+    if (ui.loginMode === current) { current.saving = false; current.error = `切换未完成：${error.message}`; renderLoginMode(); }
+    return;
+  }
+  if (ui.loginMode === current) closeOverlay();
+  await refresh();
+  // Success is confirmed only by the ready status actually reading the chosen value back.
+  // A missing field is not an empty value: it confirms nothing.
+  const readBack = ui.status?.ready ? ui.status.agents?.find(item => item.id === current.agentId)?.loginMode : undefined;
+  if (typeof readBack !== 'string') toast('已提交，但就绪状态中没有回读到登录方式，无法确认已切换，请重新检测。');
+  else if (readBack !== value) toast('已提交，但回读到的登录方式与所选不一致，请重新检测。');
+  else toast(`${names[current.agentId]} 登录方式已切换为「${loginModeLabel(option)}」；如有重启提示，请重新打开 Codex。`);
 }
 
 async function openDisconnectDialog(agentId) {
@@ -1795,6 +1872,7 @@ app.addEventListener('click', event => {
     'use-account-key': () => configureConnection({ id: Number(ui.keySelection ?? ui.status?.account?.selected) }),
     agent: () => openNative('agents', control.dataset.agentId),
     'model-inventory': () => openModelInventory(control.dataset.agentId),
+    'login-mode': () => openLoginMode(control.dataset.agentId, control.dataset.loginFrom === 'alert'),
     'agent-disconnect': () => openDisconnectDialog(control.dataset.agentId),
     'agent-toggle': () => { const id = control.dataset.agentId; const agent = ui.status?.agents?.find(item => item.id === id); if (agent?.connected) openDisconnectDialog(id); else configureAgent(id); },
     'native-models': () => openNative('agents'), 'native-providers': () => openNative('providers'),
@@ -1876,6 +1954,9 @@ overlay.addEventListener('click', event => {
   if (event.target.closest('[data-confirm-setup]')) { confirmSetup(); return; }
   if (event.target.closest('[data-confirm-disconnect]')) { confirmDisconnect(); return; }
   if (event.target.closest('[data-retry-disconnect]')) { openDisconnectDialog(ui.disconnect?.agentId); return; }
+  const loginChoice = event.target.closest('[data-login-choice]');
+  if (loginChoice) { chooseLoginMode(loginChoice.dataset.loginChoice); return; }
+  if (event.target.closest('[data-confirm-login]')) { confirmLoginMode(); return; }
   if (event.target.matches('.scrim') || event.target.closest('[data-close]')) closeOverlay();
 });
 overlay.addEventListener('input', event => {
