@@ -115,7 +115,8 @@ async function run() {
     if (accountControls) {
       const accountOutput = path.join(root, 'output/runtime-account-controls');
       fs.mkdirSync(accountOutput, {recursive:true});
-      await page.locator('[data-page="overview"]').click();
+      await page.getByRole('navigation', { name: '主导航', exact: true })
+        .getByRole('button', { name: '工作台', exact: true }).click();
       const openSwitch = async () => {
         await page.locator('#home-connection .account-name').click();
         const opened = context.waitForEvent('page');
