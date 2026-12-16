@@ -711,7 +711,10 @@ test('completed connection keeps management secondary', async () => {
   const instance = await setup({ ready: true, desktop: true, account: { loggedIn: true, username: 'example' }, agents: [codex()] });
   const html = instance.elements.app.innerHTML;
   assert(html.includes('连接配置已完成'));
-  assert(html.includes('class="account-name">example'));
+  assert.match(html, /<button [^>]*account-name" data-action="manage-connection"[^>]*aria-expanded="false"[^>]*>example/);
+  instance.listeners.app.click({ target: { closest: selector => selector === '[data-action]' ? { dataset: { action: 'manage-connection' } } : null } });
+  assert.match(instance.elements.app.innerHTML, /data-action="account-switch"[^>]*>切换登录/);
+  assert.equal(posts(instance).length, 0);
   assert(html.includes('class="text-button connection-manage"'));
   assert(!html.includes('button primary" data-action="manage-connection"'));
 });

@@ -266,7 +266,7 @@ func jsonNumber(value int64) string {
 func TestLoginRequestRequiresDesktopSessionAndCancellationWorks(t *testing.T) {
 	host, _ := testServer(t, http.NotFoundHandler())
 	host.desktop, host.loginRequests = true, make(chan loginTicket, 1)
-	request := httptest.NewRequest("POST", "http://"+host.host+"/runtime/account/login", strings.NewReader(`{"site":"acucompute.com","register":true}`))
+	request := httptest.NewRequest("POST", "http://"+host.host+"/runtime/account/login", strings.NewReader(`{"site":"acucompute.com","register":false,"switchAccount":true}`))
 	request.Header.Set("X-ACU-Token", host.token)
 	response := httptest.NewRecorder()
 	host.ServeHTTP(response, request)
@@ -274,7 +274,7 @@ func TestLoginRequestRequiresDesktopSessionAndCancellationWorks(t *testing.T) {
 		t.Fatal(response.Body)
 	}
 	ticket := <-host.loginRequests
-	if !ticket.Register || ticket.Site != "https://console.acucompute.com" || !host.account.pending(ticket.State) {
+	if ticket.Register || !ticket.Switch || ticket.Site != "https://console.acucompute.com" || !host.account.pending(ticket.State) {
 		t.Fatalf("wrong native login ticket: %+v", ticket)
 	}
 	request = httptest.NewRequest("POST", "http://"+host.host+"/runtime/account/cancel", nil)

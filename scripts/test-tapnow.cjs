@@ -10,7 +10,7 @@ fs.mkdirSync(output, { recursive: true });
 const status = { ready: true, desktop: true, agents: [
   { id:'codex', name:'Codex', detected:true, connected:false, modelOptions:[{value:'acu/acu-auto',ref:'acu/acu-auto',label:'acu-auto'}] },
   { id:'workbuddy', name:'WorkBuddy', detected:false },
-], connection:{ known:true, configured:true, provider:'acu', choices:[{id:'acu',name:'ACU',masked:'sk-***fixture',models:['acu-auto','gpt-6.1-sol']}] }, account:{} };
+], connection:{ known:true, configured:true, provider:'acu', choices:[{id:'acu',name:'ACU',masked:'sk-***fixture',models:['acu-auto','gpt-6.1-sol']}] }, account:{loggedIn:true,username:'demo-user',keys:[]} };
 let installCount = 0, phase = 'unknown', prepared = '', latest = '0.1.32', reloadRequired = false, confirmed = false, checks = 0, legacyModel = 'gpt-6.1-sol';
 const calls=[];
 const tapnowState = () => ({editions:['companion','backup'].map(edition => ({edition,installAvailable:true,connection:edition==='companion'?(confirmed?'configured':phase):'unknown',reloadRequired,prepared:edition==='companion'?prepared:undefined,latest,update:edition==='companion'&&!!prepared&&prepared!==latest,path:'/isolated/ACURuntime/用户 插件目录/'+edition,version:confirmed?prepared:undefined,provider:edition==='companion'?'acu':undefined,model:edition==='companion'?legacyModel:undefined,confirmedAt:confirmed?'2026-11-14T18:00:00Z':undefined}))});
@@ -35,7 +35,7 @@ async function main() {
       calls.push(url.pathname);
       let result={};
       if(url.pathname==='/runtime/status') result=status;
-      else if(url.pathname==='/runtime/tapnow/configure') {assert.equal(route.request().postDataJSON().model,'gpt-6.1-sol');installCount++;reloadRequired=prepared!==latest;prepared=latest;phase='waiting';confirmed=false;result=tapnowState();}
+      else if(url.pathname==='/runtime/tapnow/configure') {assert.equal(route.request().postDataJSON().model,'gpt-6.1-sol');installCount++;reloadRequired=prepared!==latest;prepared=latest;phase=confirmed && reloadRequired?'reload':'waiting';confirmed=false;result=tapnowState();}
       else if(url.pathname==='/runtime/tapnow/connect') {
         const body=route.request().postDataJSON();
         assert.equal(body.provider,'acu');
@@ -58,6 +58,19 @@ async function main() {
     }
     await page.goto(origin);
     await page.locator('[data-agent="codex"]').waitFor();
+    const username = page.getByRole('button',{name:'demo-user',exact:true});
+    await username.click();
+    assert.equal(await username.getAttribute('aria-expanded'),'true');
+    assert(!calls.includes('/runtime/account/login'));
+    const [login] = await Promise.all([
+      page.waitForRequest(req=>req.url().endsWith('/runtime/account/login')),
+      page.getByRole('button',{name:'切换登录',exact:true}).click(),
+    ]);
+    assert.equal(login.method(),'POST');
+    assert.equal(login.postDataJSON().register,false);
+    assert.equal(login.postDataJSON().switchAccount,true);
+    await page.locator('#connection-manager[hidden]').waitFor({state:'attached'});
+    assert.deepEqual(calls.filter(url=>url.startsWith('/runtime/account/')||url==='/runtime/connection'),['/runtime/account/login']);
     const other=page.locator('[data-agent-section="other"]');
     assert.equal(await other.getAttribute('open'),null);
     assert.equal(installCount,0);
@@ -76,7 +89,10 @@ async function main() {
     await screenshotStep('step1-chrome');
     assert.equal(await page.locator('[data-tapnow-address]').inputValue(),'chrome://extensions/');
     assert.equal(await page.getByRole('button',{name:'打开 Chrome 扩展页',exact:true}).count(),0);
-    await page.locator('[data-tapnow="browser"][data-edition="companion"]').click();
+    await Promise.all([
+      page.waitForResponse(response=>response.url().endsWith('/runtime/tapnow/browser')),
+      page.locator('[data-tapnow="browser"][data-edition="companion"]').click(),
+    ]);
     assert(calls.includes('/runtime/tapnow/browser'));
     assert.equal(await page.evaluate(()=>window.fixtureCopied),'chrome://extensions/');
     await page.evaluate(()=>{
@@ -149,8 +165,23 @@ async function main() {
     latest='0.1.35';
     await page.locator('[data-tapnow="check"]').click();
     await page.getByRole('button',{name:'更新插件',exact:true}).click();
-    await page.getByRole('heading',{name:'打开 Chrome 扩展页',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'2. 重新加载插件',exact:true}).waitFor();
     assert.equal(installCount,4,'a newer package still supports updating');
+    await screenshotStep('reload');
+    const start = calls.length;
+    await page.evaluate(()=>window.fixtureCopied='');
+    const clickAndWait = (name,action) => Promise.all([
+      page.waitForResponse(response=>response.url().endsWith(`/runtime/tapnow/${action}`)),
+      page.getByRole('button',{name,exact:true}).click(),
+    ]);
+    await clickAndWait('复制地址并打开 Chrome','browser');
+    assert.equal(await page.evaluate(()=>window.fixtureCopied),'chrome://extensions/');
+    await clickAndWait('已重新加载，打开 TapNow','canvas');
+    assert.deepEqual(calls.slice(start).filter(url=>url.startsWith('/runtime/tapnow/')),['/runtime/tapnow/browser','/runtime/tapnow/canvas']);
+    assert.equal(await page.locator('.tapnow-companion [data-tapnow="configure"]').count(),0);
+    confirmed=true;
+    await page.getByText('设置完成',{exact:true}).waitFor();
+    assert.equal(await page.locator('.tapnow-install-guide').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS: collapsed opt-in, single-click authorization without extra checkbox, receipt state; 8 viewport/theme screenshots');
   } finally {await browser.close();}

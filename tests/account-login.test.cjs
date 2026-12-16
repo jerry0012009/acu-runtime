@@ -21,7 +21,7 @@ function setup(platform = 'windows', origin = 'https://acu.best', readyState = '
   if (platform === 'windows') window.chrome = { webview: bridge };
   if (platform === 'mac') window.webkit = { messageHandlers: { external: bridge } };
   const ticket = { site: 'https://acu.best', state: 'isolated-one-use-nonce', expiresAt: 2000000000, ...options.ticket };
-  const location = { origin, pathname: '/sign-in' };
+  const location = { origin, pathname: '/sign-in', replace(address) { this.redirect = address; } };
   const context = vm.createContext({
     window,
     location,
@@ -69,6 +69,35 @@ for (const platform of ['windows', 'mac']) {
     assert.equal(instance.body.child.children.length, 2);
   });
 }
+
+test('switch account never auto-reuses the active website session', async () => {
+  const instance = setup('windows', 'https://acu.best', 'complete', { ticket: { switchAccount: true } });
+  const [text, button] = instance.body.child.children;
+  assert.equal(button.textContent, '退出当前账号并切换');
+  assert.equal(text.textContent, '当前网页登录可能还是原账号。确认退出后即可登录新账号。');
+  instance.intervals[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(instance.requests, []);
+  assert.equal(instance.messages[0].type, 'acu-account-ready');
+  await button.onclick();
+  assert.equal(instance.requests.length, 1);
+  assert.equal(instance.requests[0].address, '/api/user/auth/logout');
+  assert.equal(instance.requests[0].options.method, 'POST');
+  assert.equal(instance.requests[0].options.credentials, 'include');
+  assert.equal(instance.location.redirect, 'https://acu.best/sign-in');
+  assert(!instance.messages.some(message => message.type === 'acu-account-login'));
+});
+
+test('switch account resumes new-account login only after the old cookie was cleared', async () => {
+  const storage = new Map([['acu-runtime-session-isolated-one-use-nonce-switch-complete', '1']]);
+  const instance = setup('windows', 'https://acu.best', 'complete', { storage, ticket: { switchAccount: true } });
+  const [, button] = instance.body.child.children;
+  assert.equal(button.textContent, '新账号已登录？立即连接');
+  instance.respond = () => ({ ok: true, status: 200, json: async () => ({ success: true, data: { access_token: 'new-account-session', access_expires_at: 2000000000, session: { sid: 'new-account' } } }) });
+  await button.onclick();
+  assert.equal(instance.requests[0].address, '/api/user/auth/refresh');
+  assert.equal(instance.messages.at(-1).type, 'acu-account-login');
+});
 
 test('login helper is never injected on an unrelated website', () => {
   assert.equal(setup('windows', 'https://evil.test').body.child, undefined);

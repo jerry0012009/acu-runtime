@@ -28,7 +28,14 @@ test('bound model, available update and Chrome reload are distinct from setup', 
   e.prepared = e.latest; e.update = false; e.connection = 'reload';
   const reload = f.component.html();
   assert.match(reload, /请在 Chrome 重新加载/);
-  assert.doesNotMatch(reload, /设置完成|重新连接|data-tapnow="configure"/);
+  assert.match(reload, /打开 Chrome 扩展页/);
+  assert.match(reload, /data-tapnow="browser" data-edition="companion">复制地址并打开 Chrome/);
+  assert.match(reload, /TapNow Companion.*重新加载.*圆形箭头.*开发者模式/);
+  assert.match(reload, /data-tapnow="canvas" data-edition="companion">已重新加载，打开 TapNow/);
+  assert.doesNotMatch(reload, /设置完成|重新连接|data-tapnow="configure"|更新插件/);
+  e.update = true; e.latest = '0.1.40';
+  assert.match(f.component.html(), /更新插件/);
+  e.update = false;
   e.connection = 'configured';
   f.listeners.change({target:{id:'tapnow-model',value:'gpt-6.3-astra'}});
   assert.match(f.component.html(), /应用设置/);
