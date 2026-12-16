@@ -58,7 +58,7 @@ func TestNativeLoginSmoke(t *testing.T) {
 	var mu sync.Mutex
 	var provider map[string]any
 	providerWrites, renewals := 0, 0
-	logoutRequests := 0
+	switchLogoutRequests, logoutRequests := 0, 0
 	expiredWhileLoggedIn := false
 	host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		mu.Lock()
@@ -147,6 +147,18 @@ func TestNativeLoginSmoke(t *testing.T) {
 			}
 			return cloudFixture(`{"success":true,"data":{"id":42,"username":"Native fixture"}}`), nil
 		case "/api/user/auth/logout":
+			mu.Lock()
+			defer mu.Unlock()
+			if request.Header.Get("X-Auth-Session") == "fixture-server-session" {
+				if !accountControls || request.Header.Get("Authorization") != "Bearer fixture-renewed-access" || request.Header.Get("Origin") != "https://acu.best" || request.Header.Get("Cookie") != "" {
+					t.Error("switch must authenticate the expected session without relying on WebView cookies")
+				}
+				switchLogoutRequests++
+				if switchLogoutRequests == 1 {
+					return cloudFixture(`{"success":true,"message":""}`), nil
+				}
+				return cloudFixture(`{"success":true,"data":{"revoked_sid":"fixture-server-session","cookie_cleared":false}}`), nil
+			}
 			if !accountControls || request.Header.Get("Authorization") != "Bearer fixture-switched-access" || request.Header.Get("X-Auth-Session") != "fixture-switched-session" || request.Header.Get("Origin") != "https://acu.best" {
 				t.Error("wrong native account logout request")
 			}
@@ -221,8 +233,8 @@ func TestNativeLoginSmoke(t *testing.T) {
 		t.Fatal("native login never saved the default Key")
 	}
 	if accountControls {
-		if logoutRequests != 2 || renewals == 0 || !expiredWhileLoggedIn || providerWrites < 2 {
-			t.Fatalf("native account controls did not finish: logout=%d renewals=%d provider writes=%d", logoutRequests, renewals, providerWrites)
+		if switchLogoutRequests != 2 || logoutRequests != 2 || renewals == 0 || !expiredWhileLoggedIn || providerWrites < 2 {
+			t.Fatalf("native account controls did not finish: switch=%d logout=%d renewals=%d provider writes=%d", switchLogoutRequests, logoutRequests, renewals, providerWrites)
 		}
 		return
 	}

@@ -34,7 +34,7 @@ async function run() {
   let browser;
   let page;
   let refreshes = 0;
-  let fixtureUser = 1, switchLogouts = 0;
+  let fixtureUser = 1, browserLogouts = 0;
   const accountControls = process.env.ACU_NATIVE_ACCOUNT_CONTROLS === '1';
   try {
     await until(async () => {
@@ -49,10 +49,10 @@ async function run() {
       const path = new URL(request.url()).pathname;
       if (path === '/api/user/auth/logout') {
         assert(accountControls);
-        assert.equal(request.headers()['x-auth-session'], 'fixture-server-session');
-        if (++switchLogouts === 1) return route.fulfill({status:503,json:{success:false}});
-        fixtureUser = 0;
-        return route.fulfill({json:{success:true}});
+        browserLogouts++;
+        // The old cookie-only request received success even without a session
+        // cookie. This response does not revoke the fixture's active session.
+        return route.fulfill({json:{success:true,message:''}});
       }
       if (path === '/api/user/auth/refresh') {
         if (accountControls && fixtureUser === 0) return route.fulfill({status:401,json:{success:false,code:'AUTH_SESSION_REVOKED'}});
@@ -127,8 +127,10 @@ async function run() {
       await page.locator('#connection-manager').screenshot({path:path.join(accountOutput,'0.1.188-windows-manage-connection.png')});
       await page.locator('#connection-manager [data-action="manage-connection"]').click();
       const failedSwitch = await openSwitch();
+      assert(!(await context.cookies('https://acu.best')).some(cookie => cookie.name === 'new_api_refresh'));
       await failedSwitch.getByRole('button',{name:'退出当前账号并切换',exact:true}).click();
-      await failedSwitch.getByText('退出未完成，请重试。',{exact:true}).waitFor();
+      await failedSwitch.getByText(/^退出未完成：/).waitFor();
+      assert.equal((await call('/runtime/status')).account.username,'Native fixture');
       await page.locator('#home-connection [data-action="account-cancel"]').click();
       await until(() => failedSwitch.isClosed());
       assert.equal((await call('/runtime/status')).account.username,'Native fixture');
@@ -137,6 +139,8 @@ async function run() {
       await switching.getByRole('button',{name:'退出当前账号并切换',exact:true}).click();
       await switching.getByText('当前账号已退出，请登录要切换的账号。',{exact:true}).waitFor();
       await until(async () => { const account = (await call('/runtime/status')).account; return account.pending && !account.loggedIn; });
+      await until(() => login.isClosed());
+      assert.equal(browserLogouts,0,'switch must rely on authenticated native revocation rather than the cookie-only response');
       fixtureUser = 2;
       await switching.locator('#fixture-login').click();
       await until(async () => (await call('/runtime/status')).account.username === 'Second fixture');

@@ -121,7 +121,12 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 					return
 				}
 				if incoming.Type == "acu-account-switch-logout" {
-					_ = host.acknowledgeAccountSwitchLogout(source.Name(), origin.Origin, top, message)
+					result := map[string]any{"ok": true}
+					if err := host.revokeAccountForSwitch(ctx, source.Name(), origin.Origin, top, message); err != nil {
+						result = map[string]any{"ok": false, "error": err.Error()}
+					}
+					encoded, _ := json.Marshal(result)
+					source.ExecJS(`window.dispatchEvent(new CustomEvent('acu-runtime-switch-logout-result',{detail:` + string(encoded) + `}))`)
 					return
 				}
 				if incoming.Type == "acu-account-restore-error" {
@@ -328,7 +333,7 @@ func accountWindowOptions(ticket loginTicket) application.WebviewWindowOptions {
 		path = "/"
 	}
 	address, _ := json.Marshal(ticket.Site + path)
-	encoded, _ := json.Marshal(map[string]any{"site": ticket.Site, "state": ticket.State, "expiresAt": ticket.Expires.Unix(), "restore": ticket.Restore, "switchAccount": ticket.Switch, "sessionId": ticket.SessionID, "switchSessionId": ticket.SwitchSessionID})
+	encoded, _ := json.Marshal(map[string]any{"site": ticket.Site, "state": ticket.State, "expiresAt": ticket.Expires.Unix(), "restore": ticket.Restore, "switchAccount": ticket.Switch, "sessionId": ticket.SessionID})
 	script, _ := assets.ReadFile("web/account-login.js")
 	bootstrap := `<!doctype html><meta charset="utf-8"><title>正在打开 ACU 登录</title><body>正在打开 ACU 登录…<script>const bridge=window.chrome?.webview||window.webkit?.messageHandlers?.external;if(bridge){bridge.postMessage('wails:runtime:ready')}location.replace(` + string(address) + `)</script>`
 	title := "登录 ACU · 完成后自动返回"

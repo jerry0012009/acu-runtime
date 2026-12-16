@@ -24,6 +24,7 @@ type loginTicket struct {
 	Register        bool      `json:"register"`
 	Switch          bool      `json:"switchAccount,omitempty"`
 	SwitchSessionID string    `json:"-"`
+	SwitchRevoked   bool      `json:"-"`
 	Restore         bool      `json:"restore,omitempty"`
 	SessionID       string    `json:"sessionId,omitempty"`
 	Expires         time.Time `json:"-"`
@@ -404,28 +405,6 @@ func (host *server) acknowledgeAccountWindow(windowName, sender, top, message st
 	return nil
 }
 
-func (host *server) acknowledgeAccountSwitchLogout(windowName, sender, top, message string) error {
-	ticket, err := host.accountWindowTicket(windowName, sender, top)
-	if err != nil {
-		return err
-	}
-	var input struct {
-		State string `json:"state"`
-	}
-	if !ticket.Switch || ticket.SwitchSessionID == "" || json.Unmarshal([]byte(message), &input) != nil || subtle.ConstantTimeCompare([]byte(input.State), []byte(ticket.State)) != 1 {
-		return errors.New("切换登录已失效")
-	}
-	host.account.keyOperation.Lock()
-	defer host.account.keyOperation.Unlock()
-	host.account.mu.Lock()
-	matches := host.account.sessionID == ticket.SwitchSessionID && host.account.view.Site == ticket.Site
-	host.account.mu.Unlock()
-	if matches {
-		host.forgetAccountLocked(true)
-	}
-	return nil
-}
-
 func (host *server) completeAccountLogin(ctx context.Context, windowName, sender, top, message string) error {
 	ticket, err := host.accountWindowTicket(windowName, sender, top)
 	if err != nil {
@@ -440,6 +419,9 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 	}
 	if len(message) > 32768 || json.Unmarshal([]byte(message), &input) != nil || input.Type != "acu-account-login" || subtle.ConstantTimeCompare([]byte(input.State), []byte(ticket.State)) != 1 || input.AccessToken == "" || len(input.AccessToken) > 16384 || input.Expires <= time.Now().Unix() {
 		return errors.New("登录信息不完整或已失效，请重新登录")
+	}
+	if ticket.Switch && (!ticket.SwitchRevoked || input.SessionID == "" || input.SessionID == ticket.SwitchSessionID) {
+		return errors.New("请先确认退出原会话，再登录要切换的账号")
 	}
 	var user struct {
 		ID       int    `json:"id"`

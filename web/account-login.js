@@ -89,25 +89,28 @@
         retry();
       }
     });
-    const switchAccount = async () => {
+    const switchAccount = () => {
       if (button.disabled || stopped) return;
       button.disabled = true;
       text.textContent = '正在退出当前 ACU 账号…';
-      try {
-        const headers = { Accept: 'application/json' };
-        if (ticket.switchSessionId) headers['X-Auth-Session'] = ticket.switchSessionId;
-        const response = await fetch('/api/user/auth/logout', { method: 'POST', credentials: 'include', headers, signal: AbortSignal.timeout(15000) });
-        const result = await response.json();
-        if (!response.ok || !result.success) throw new Error('退出未完成，请重试。');
-        try { sessionStorage.removeItem(storageKey); } catch {}
-        try { sessionStorage.setItem(switchCompleteKey, '1'); } catch {}
-        if (ticket.switchSessionId) send({ type: 'acu-account-switch-logout' });
-        location.replace(`${ticket.site}/sign-in`);
-      } catch (error) {
-        text.textContent = error instanceof TypeError ? '无法连接 ACU，请重试。' : error.message;
+      replyTimer = setTimeout(() => {
+        text.textContent = 'Runtime 尚未确认退出，请重试。';
         button.disabled = false;
-      }
+      }, 50000);
+      send({ type: 'acu-account-switch-logout' });
     };
+    window.addEventListener('acu-runtime-switch-logout-result', event => {
+      if (!ticket.switchAccount || switchComplete) return;
+      clearTimeout(replyTimer);
+      if (!event.detail?.ok) {
+        text.textContent = `退出未完成：${event.detail?.error || '请重试。'}`;
+        button.disabled = false;
+        return;
+      }
+      try { sessionStorage.removeItem(storageKey); } catch {}
+      try { sessionStorage.setItem(switchCompleteKey, '1'); } catch {}
+      location.replace(`${ticket.site}/sign-in`);
+    });
     button.onclick = () => ticket.switchAccount && !switchComplete ? switchAccount() : connect(false);
     bar.append(text, button);
     document.body.append(bar);

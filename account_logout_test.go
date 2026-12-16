@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,19 +92,76 @@ func TestWorkbenchLogoutRevokesOnlyCurrentSession(t *testing.T) {
 func TestSwitchLogoutPreservesPendingLogin(t *testing.T) {
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{}`) }))
 	host.account.view = accountView{LoggedIn: true, Site: billingSite}
-	host.account.sessionID = "previous-sid"
+	host.account.sessionID, host.account.bearer = "previous-sid", "previous-access"
+	host.account.expires = time.Now().Add(time.Hour).Unix()
+	host.account.session = loginTicket{State: "previous-window", Site: billingSite}
+	host.account.userID = 42
+	host.accountFile = filepath.Join(t.TempDir(), "account-session.json")
+	host.rememberAccount()
 	ticket := loginTicket{State: "switch-window", Switch: true, SwitchSessionID: "previous-sid", Site: billingSite, Expires: time.Now().Add(time.Minute)}
 	host.account.ticket = ticket
 	window, message := "acu-login-"+ticket.State, `{"state":"switch-window"}`
-	if err := host.acknowledgeAccountSwitchLogout(window, "https://other.example", billingSite, message); err == nil || !host.account.snapshot().LoggedIn {
+	var calls int
+	host.cloudTransport = accountTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Method != http.MethodPost || r.URL.String() != billingSite+"/api/user/auth/logout" || r.Header.Get("Origin") != billingSite || r.Header.Get("Authorization") != "Bearer previous-access" || r.Header.Get("X-Auth-Session") != "previous-sid" || r.Header.Get("Cookie") != "" {
+			t.Fatalf("switch did not use the authenticated, SID-scoped logout: %s %s", r.Method, r.URL)
+		}
+		switch calls {
+		case 1:
+			return cloudFixture(`{"success":true,"message":""}`), nil
+		case 2:
+			return cloudFixture(`{"success":true,"data":{"revoked_sid":"different-sid"}}`), nil
+		default:
+			return cloudFixture(`{"success":true,"data":{"revoked_sid":"previous-sid","cookie_cleared":false}}`), nil
+		}
+	})
+	revoke := func(origin string) error {
+		return host.revokeAccountForSwitch(context.Background(), window, origin, billingSite, message)
+	}
+	login := func(sid string) error {
+		body, _ := json.Marshal(map[string]any{"type": "acu-account-login", "state": ticket.State, "accessToken": "fixture", "expiresAt": host.account.expires + 3600, "sessionId": sid})
+		return host.completeAccountLogin(context.Background(), window, billingSite, billingSite, string(body))
+	}
+	if err := login("new-sid"); err == nil || calls != 0 {
+		t.Fatal("login skipped confirmed revocation")
+	}
+	if err := revoke("https://other.example"); err == nil || !host.account.snapshot().LoggedIn || calls != 0 {
 		t.Fatal("an untrusted logout changed the current account")
 	}
-	if err := host.acknowledgeAccountSwitchLogout(window, billingSite, billingSite, message); err != nil {
+	host.account.sessionID, host.account.ticket.SwitchSessionID = "", ""
+	if err := revoke(billingSite); err == nil || calls != 0 || !host.account.snapshot().LoggedIn {
+		t.Fatal("switch without an expected SID attempted logout")
+	}
+	host.account.sessionID, host.account.ticket.SwitchSessionID = ticket.SwitchSessionID, ticket.SwitchSessionID
+	for _, failure := range []string{"no receipt", "wrong SID"} {
+		if err := revoke(billingSite); err == nil || !host.account.snapshot().LoggedIn || !host.account.sessionActive("previous-window") || host.account.ticket.SwitchRevoked {
+			t.Fatalf("%s cleared an active session or confirmed switch: %v", failure, err)
+		}
+		if _, err := os.Stat(host.accountFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host.account.cancel(ticket.State)
+	if err := revoke(billingSite); err == nil || calls != 2 || !host.account.snapshot().LoggedIn {
+		t.Fatal("a cancelled switch revoked the previous session")
+	}
+	host.account.ticket = ticket
+	if err := revoke(billingSite); err != nil {
 		t.Fatal(err)
 	}
 	view := host.account.snapshot()
-	if view.LoggedIn || !view.Pending {
+	if view.LoggedIn || !view.Pending || host.account.sessionActive("previous-window") {
 		t.Fatalf("switch logout should clear the old account and keep the login window: %+v", view)
+	}
+	if _, err := os.Stat(host.accountFile); !os.IsNotExist(err) {
+		t.Fatalf("switch retained revoked session's restore metadata: %v", err)
+	}
+	if err := revoke(billingSite); err != nil || calls != 3 {
+		t.Fatalf("retry should reuse the expected SID's verified receipt without another request: %v", err)
+	}
+	if err := login("previous-sid"); err == nil || calls != 3 {
+		t.Fatal("switch allowed the revoked SID to sign back in")
 	}
 	host.account.cancel(ticket.State)
 	if view := host.account.snapshot(); view.LoggedIn || view.Pending {
