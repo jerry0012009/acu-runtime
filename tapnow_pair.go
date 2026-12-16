@@ -96,13 +96,15 @@ func (s *tapnowState) pairPath() string {
 	return filepath.Join(root, "companion-pair.json")
 }
 
-func (s *tapnowState) savedPair(msg tapnowNativeMessage, owner string) *tapnowPair {
-	if !digestPattern.MatchString(msg.Grant) || !digestPattern.MatchString(owner) {
+func (s *tapnowState) savedPair(owner string) *tapnowPair {
+	if !digestPattern.MatchString(owner) {
 		return nil
 	}
 	var pair tapnowPair
 	data, err := os.ReadFile(s.pairPath())
-	if err != nil || len(data) > 4096 || json.Unmarshal(data, &pair) != nil || pair.Owner != owner || pair.Version != msg.Version || pair.Receipt != tapnowHash(msg.Grant) {
+	if err != nil || len(data) > 4096 || json.Unmarshal(data, &pair) != nil || pair.Owner != owner ||
+		!releaseVersionPattern.MatchString(pair.Version) || !digestPattern.MatchString(pair.Receipt) ||
+		!digestPattern.MatchString(pair.KeyHash) || pair.Settings.Model == "" {
 		return nil
 	}
 	return &pair
@@ -114,16 +116,20 @@ func (host *server) tapnowPairConfig(ctx context.Context, provider, model string
 		if err != nil || p.ID == "" {
 			return nil, errors.New("请在 Runtime 选择当前账号的可用 Key")
 		}
+		priority := map[string]int{"gpt-6.3-astra": 3, "gpt-6.1-sol": 2, "acu-auto": 1}
 		for _, m := range p.Models {
-			if m.On && (model == "" || m.ID == "acu-auto" || m.ID == "gpt-6.1-sol") {
+			if m.On && (model == "" || priority[m.ID] > priority[model]) {
 				model = m.ID
-			}
-			if model == "gpt-6.1-sol" {
-				break
 			}
 		}
 	}
 	return host.tapnowCredentialFromCatalog(ctx, provider, model, false)
+}
+
+func (msg tapnowNativeMessage) advancesPair(prepared, previous string) bool {
+	// 0.1.38 sends the existing receipt on detection, but not on popup restore.
+	legacyRequest := msg.Action == "request" && previous == "0.1.37" && msg.Version == "0.1.38"
+	return (msg.Action == "restore" || legacyRequest) && prepared == msg.Version && newerVersion(prepared, previous)
 }
 
 func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg tapnowNativeMessage) {
@@ -143,7 +149,10 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 	}
 	root, err := s.directory()
 	prepared := filepath.Join(root, "companion")
-	if err != nil || (readTapnowManifest(prepared) != "" && (!tapnowPreparedIdentity(prepared, "companion") || readTapnowManifest(prepared) != msg.Version)) || (g != nil && g.RequiredVersion != "" && g.RequiredVersion != msg.Version) {
+	version := readTapnowManifest(prepared)
+	upgrading := g != nil && g.Phase == "configured" && g.Pair != nil && msg.advancesPair(version, g.Version)
+	if err != nil || (version != "" && (!tapnowPreparedIdentity(prepared, "companion") || version != msg.Version)) ||
+		(g != nil && g.RequiredVersion != "" && g.RequiredVersion != msg.Version && !upgrading) {
 		s.Unlock()
 		fail("请在 chrome://extensions/ 重新加载 Runtime 准备的副驾驶目录")
 		return
@@ -177,13 +186,16 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 	}
 	preparedGrant := g != nil && g.Phase == "waiting" && g.Owner == owner && time.Now().Before(g.Expires)
 	var saved *tapnowPair
-	if msg.Action != "pair" && !preparedGrant && (g == nil || (g.Pair != nil && g.Phase == "configured")) {
-		saved = s.savedPair(msg, owner)
+	if msg.Action != "pair" && !preparedGrant && (g == nil || (g.Pair != nil && g.Phase == "configured")) && digestPattern.MatchString(msg.Grant) {
+		pair := s.savedPair(owner)
+		if pair != nil && pair.Receipt == tapnowHash(msg.Grant) && (pair.Version == msg.Version || msg.advancesPair(version, pair.Version)) {
+			saved = pair
+		}
 	}
 	provider, model := networkProviderID, ""
 	if saved != nil {
 		provider, model = saved.Provider, saved.Settings.Model
-	} else if preparedGrant {
+	} else if preparedGrant && (msg.Action == "pair" || (msg.Action == "restore" && msg.Grant == "" && g.FirstInstall)) {
 		provider, model = g.Provider, g.Model
 	} else if msg.Action != "pair" {
 		s.Unlock()
@@ -202,12 +214,17 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 		return
 	}
 	keyHash := tapnowHash(config.APIKey)
-	if (saved != nil && (keyHash != saved.KeyHash || config.Settings != saved.Settings)) || (preparedGrant && keyHash != g.KeyHash) || ((saved == nil || g == nil) && !host.tapnowVerifyOwner(r.Context(), owner, config.APIKey)) {
+	verifyOwner := saved == nil || g == nil || saved.Version != msg.Version
+	if (saved != nil && (keyHash != saved.KeyHash || config.Settings != saved.Settings)) || (preparedGrant && keyHash != g.KeyHash) || (verifyOwner && !host.tapnowVerifyOwner(r.Context(), owner, config.APIKey)) {
 		fail("当前账号与已选 Key 或模型不匹配，请在 Runtime 选择此账号的 Key 后点击连接")
 		return
 	}
 	s.Lock()
-	if s.grants["companion"] != g || s.busy || host.tapnowOwner() != owner || (preparedGrant && (g.Phase != "waiting" || time.Now().After(g.Expires))) {
+	current := s.grants["companion"]
+	// Concurrent cold restores can confirm the same receipt. A replacement,
+	// cancellation or logout during the unlocked kernel lookup must still win.
+	sameReceipt := saved != nil && current != nil && current.Phase == "configured" && current.ID == msg.Grant && current.Version == msg.Version && current.Owner == owner
+	if (current != g && !sameReceipt) || s.busy || host.tapnowOwner() != owner || (preparedGrant && (g.Phase != "waiting" || time.Now().After(g.Expires))) {
 		s.Unlock()
 		fail("账号或连接已改变，请点击连接当前账号")
 		return
@@ -216,7 +233,20 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 		s.grants = map[string]*tapnowGrant{}
 	}
 	if saved != nil {
-		if g == nil {
+		stored := s.savedPair(owner)
+		previous := *saved
+		saved.Version = msg.Version
+		if stored == nil || (*stored != previous && *stored != *saved) || readTapnowManifest(prepared) != version || (previous.Version != msg.Version && !tapnowPreparedIdentity(prepared, "companion")) {
+			s.Unlock()
+			fail("账号或连接已改变，请点击连接当前账号")
+			return
+		}
+		if stored.Version != msg.Version && writeTapnowPrivateJSON(s.pairPath(), saved) != nil {
+			s.Unlock()
+			fail("无法保存本机绑定，请检查 Runtime 配置目录权限")
+			return
+		}
+		if !sameReceipt {
 			s.grants["companion"] = &tapnowGrant{ID: msg.Grant, Owner: owner, Version: msg.Version, Pair: saved, Phase: "configured", Confirmed: time.Now()}
 		}
 		s.Unlock()

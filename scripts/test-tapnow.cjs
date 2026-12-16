@@ -11,9 +11,9 @@ const status = { ready: true, desktop: true, agents: [
   { id:'codex', name:'Codex', detected:true, connected:false, modelOptions:[{value:'acu/acu-auto',ref:'acu/acu-auto',label:'acu-auto'}] },
   { id:'workbuddy', name:'WorkBuddy', detected:false },
 ], connection:{ known:true, configured:true, provider:'acu', choices:[{id:'acu',name:'ACU',masked:'sk-***fixture',models:['acu-auto','gpt-6.1-sol']}] }, account:{} };
-let installCount = 0, phase = 'unknown', prepared = '', latest = '0.1.32', reloadRequired = false, confirmed = false, checks = 0;
+let installCount = 0, phase = 'unknown', prepared = '', latest = '0.1.32', reloadRequired = false, confirmed = false, checks = 0, legacyModel = 'gpt-6.1-sol';
 const calls=[];
-const tapnowState = () => ({editions:['companion','backup'].map(edition => ({edition,installAvailable:true,connection:edition==='companion'?(confirmed?'configured':phase):'unknown',reloadRequired,prepared:edition==='companion'?prepared:undefined,latest,update:edition==='companion'&&!!prepared&&prepared!==latest,path:'/isolated/ACURuntime/用户 插件目录/'+edition,version:confirmed?prepared:undefined,confirmedAt:confirmed?'2026-11-14T18:00:00Z':undefined}))});
+const tapnowState = () => ({editions:['companion','backup'].map(edition => ({edition,installAvailable:true,connection:edition==='companion'?(confirmed?'configured':phase):'unknown',reloadRequired,prepared:edition==='companion'?prepared:undefined,latest,update:edition==='companion'&&!!prepared&&prepared!==latest,path:'/isolated/ACURuntime/用户 插件目录/'+edition,version:confirmed?prepared:undefined,provider:edition==='companion'?'acu':undefined,model:edition==='companion'?legacyModel:undefined,confirmedAt:confirmed?'2026-11-14T18:00:00Z':undefined}))});
 
 async function main() {
   const browser = await chromium.launch({ headless:true, args:['--no-sandbox'] });
@@ -36,7 +36,12 @@ async function main() {
       let result={};
       if(url.pathname==='/runtime/status') result=status;
       else if(url.pathname==='/runtime/tapnow/configure') {assert.equal(route.request().postDataJSON().model,'gpt-6.1-sol');installCount++;reloadRequired=prepared!==latest;prepared=latest;phase='waiting';confirmed=false;result=tapnowState();}
-      else if(url.pathname==='/runtime/tapnow/connect') {phase='waiting';result=tapnowState();}
+      else if(url.pathname==='/runtime/tapnow/connect') {
+        const body=route.request().postDataJSON();
+        assert.equal(body.provider,'acu');
+        legacyModel=body.model;
+        phase='waiting';confirmed=false;result=tapnowState();
+      }
       else if(url.pathname==='/runtime/tapnow/cancel') {phase='unknown';result=tapnowState();}
       else if(url.pathname==='/runtime/tapnow/check') {checks++;result=tapnowState();}
       else if(url.pathname==='/runtime/tapnow/browser') result={state:tapnowState(),address:'chrome://extensions/',manualNavigationRequired:true};
@@ -124,10 +129,28 @@ async function main() {
     await page.locator('[data-tapnow="check"]').click();
     await page.waitForFunction(()=>!document.querySelector('[data-tapnow="check"]').disabled);
     assert.equal(checks,2);
-    await page.locator('[data-tapnow="configure"][data-edition="companion"]').click();
-    await page.getByRole('heading',{name:'连接 TapNow 插件',exact:true}).waitFor();
-    assert.equal(await page.getByRole('heading',{name:'打开 Chrome 扩展页',exact:true}).count(),0,'same version goes directly to connection');
-    assert.equal(installCount,4,'configured plugin must still check/update on the primary action');
+    assert.equal(await page.locator('.tapnow-companion [data-tapnow="configure"]').count(),0);
+    assert.equal(installCount,3,'configured plugin must not require another setup');
+    const apply = page.getByRole('button',{name:'应用设置',exact:true});
+    const connects = () => calls.filter(url=>url==='/runtime/tapnow/connect').length;
+    const before = connects();
+    for (const [index, model] of ['acu-auto','gpt-6.1-sol'].entries()) {
+      assert.equal(await apply.count(),0);
+      await page.locator('#tapnow-model').selectOption(model);
+      await page.getByText('设置未应用',{exact:true}).waitFor();
+      await apply.click();
+      await page.getByText('等待插件确认',{exact:true}).waitFor();
+      assert.equal(legacyModel,model);
+      assert.equal(connects(),before+index+1);
+      confirmed=true;
+      await page.getByText('设置完成',{exact:true}).waitFor();
+      assert.equal(await page.locator('#tapnow-model').inputValue(),model);
+    }
+    latest='0.1.35';
+    await page.locator('[data-tapnow="check"]').click();
+    await page.getByRole('button',{name:'更新插件',exact:true}).click();
+    await page.getByRole('heading',{name:'打开 Chrome 扩展页',exact:true}).waitFor();
+    assert.equal(installCount,4,'a newer package still supports updating');
     assert.deepEqual(errors,[]);
     console.log('PASS: collapsed opt-in, single-click authorization without extra checkbox, receipt state; 8 viewport/theme screenshots');
   } finally {await browser.close();}

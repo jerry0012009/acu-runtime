@@ -75,6 +75,7 @@ type tapnowGrant struct {
 	Confirmed       time.Time
 	RequiredVersion string
 	ReloadRequired  bool
+	FirstInstall    bool
 }
 
 type tapnowNativeSession struct {
@@ -161,6 +162,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 	install := r.URL.Path == "/runtime/tapnow/install" || r.URL.Path == "/runtime/tapnow/configure"
 	requiredVersion := ""
 	reloadRequired := false
+	firstInstall := false
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Minute)
 	defer cancel()
 	s.Lock()
@@ -170,12 +172,9 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		return
 	}
 	s.busy = true
-	// A failed new configuration must not leave an earlier success visible.
+	// Drop transient grants, but don't revoke a committed profile for a ZIP refresh.
 	if install {
 		delete(s.grants, edition)
-		if edition == "companion" {
-			_ = os.Remove(s.pairPath())
-		}
 	}
 	s.preparing, s.phase, s.message, s.cancel = edition, "checking", "", cancel
 	if s.nativeToken == "" {
@@ -212,6 +211,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 	}
 	owner := host.tapnowOwner()
 	keyHash := ""
+	var settings tapnowConfigSettings
 	if edition == "companion" {
 		// Validate before opening Chrome, but discard the credential immediately.
 		config, err := host.tapnowCredential(ctx, provider, model)
@@ -220,6 +220,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 			return
 		}
 		keyHash = tapnowHash(config.APIKey)
+		settings = config.Settings
 	}
 	if install {
 		catalog, err := fetchTapnowCatalog(ctx, client, endpoint)
@@ -230,7 +231,10 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 				return
 			}
 			requiredVersion = catalog.Packages[edition].Version
-			reloadRequired = readTapnowManifest(filepath.Join(root, edition)) != requiredVersion
+			dir := filepath.Join(root, edition)
+			reloadRequired = readTapnowManifest(dir) != requiredVersion
+			_, statErr := os.Lstat(dir)
+			firstInstall = os.IsNotExist(statErr)
 			s.Lock()
 			s.phase = "downloading"
 			s.Unlock()
@@ -294,6 +298,24 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		fail(ctx.Err())
 		return
 	}
+	if edition == "companion" {
+		// Only first installation can claim a desktop grant without a receipt.
+		// Replacing an existing profile requires an explicit pair in Companion.
+		_, statErr := os.Lstat(s.pairPath())
+		grant.FirstInstall = firstInstall && os.IsNotExist(statErr)
+		if owner != host.tapnowOwner() {
+			s.Unlock()
+			fail(errors.New("账号或连接已改变，请重新选择"))
+			return
+		}
+		if pair := s.savedPair(owner); pair != nil && pair.Provider == provider && pair.KeyHash == keyHash && pair.Settings == settings && (requiredVersion == "" || requiredVersion == pair.Version || newerVersion(requiredVersion, pair.Version)) {
+			s.Unlock()
+			view := host.tapnowSnapshot(ctx)
+			view.Busy, view.Preparing, view.Phase = false, "", ""
+			host.json(w, 200, view)
+			return
+		}
+	}
 	if s.grants == nil {
 		s.grants = map[string]*tapnowGrant{}
 	}
@@ -353,7 +375,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		fail(ctx.Err())
 		return
 	}
-	view := s.snapshot()
+	view := host.tapnowSnapshot(ctx)
 	view.Busy = false
 	view.Preparing, view.Phase = "", ""
 	host.json(w, 200, view)

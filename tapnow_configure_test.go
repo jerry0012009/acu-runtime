@@ -105,6 +105,9 @@ func TestTapnowConfigureAlwaysRefreshesAndRequiresPreparedVersion(t *testing.T) 
 	if host.tapnow.snapshot().Editions[0].ReloadRequired {
 		t.Fatal("reload requirement retained after current-version receipt")
 	}
+	if e := host.tapnowSnapshot(context.Background()).Editions[0]; e.Connection != "configured" || e.Provider != "acu" || e.Model != "acu-auto" {
+		t.Fatalf("legacy receipt: state=%q provider=%q model=%q", e.Connection, e.Provider, e.Model)
+	}
 	// Same version still refreshes catalog/package, but opens the connection page
 	// rather than unnecessarily sending the user through directory loading again.
 	calls = nil
