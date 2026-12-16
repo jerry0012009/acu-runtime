@@ -11,6 +11,58 @@ on:
 permissions:
   contents: read
 jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify web UI with mocked Runtime APIs
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/acu-preference-browser" playwright
+          node "$RUNNER_TEMP/acu-preference-browser/node_modules/playwright/cli.js" install --with-deps chromium
+          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/acu-preference-browser/node_modules/playwright"
+          export ACU_TEST_WORKSPACE="$RUNNER_TEMP/acu-preference-browser"
+          node scripts/test-preferences.cjs
+          node scripts/test-team-preferences.cjs
+          node scripts/test-starfish.cjs
+          node scripts/test-billing.cjs
+          node scripts/test-install-updates.cjs
+          node scripts/test-mac-update-settings.cjs
+          node scripts/test-network-settings.cjs
+          node scripts/test-capability-refresh.cjs
+          node scripts/test-video-capabilities.cjs
+          node scripts/test-conversation-navigation.cjs
+          node scripts/test-recommended-models.cjs
+          node scripts/test-inventory-safe-write.cjs
+          node scripts/test-setup-progress.cjs
+          node scripts/test-work-review.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: video-screenshots-ubuntu
+          path: ${{ runner.temp }}/acu-preference-browser/output/runtime-video/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preference-screenshots-ubuntu
+          path: ${{ runner.temp }}/acu-preference-browser/output/runtime-preferences/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: work-review-screenshots-ubuntu
+          path: ${{ runner.temp }}/acu-preference-browser/output/runtime-work-review/*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: starfish-screenshots-ubuntu
+          path: ${{ runner.temp }}/acu-preference-browser/output/runtime-starfish/*.png
+          if-no-files-found: ignore
   workbuddy_install:
     runs-on: ubuntu-latest
     outputs:
@@ -92,27 +144,11 @@ jobs:
           ACU_TAPNOW_CLIPBOARD_SMOKE: '1'
         shell: bash
         run: go test -run '^TestTapnowNativeClipboardSmoke$' -v -timeout 2m .
-      - name: Verify preference page in both themes and all widths
+      - name: Install Playwright and Chromium for desktop smoke tests
         shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/acu-preference-browser" playwright
           node "$RUNNER_TEMP/acu-preference-browser/node_modules/playwright/cli.js" install chromium
-          export PLAYWRIGHT_MODULE="$RUNNER_TEMP/acu-preference-browser/node_modules/playwright"
-          export ACU_TEST_WORKSPACE="$RUNNER_TEMP/acu-preference-browser"
-          node scripts/test-preferences.cjs
-          node scripts/test-team-preferences.cjs
-          node scripts/test-starfish.cjs
-          node scripts/test-billing.cjs
-          node scripts/test-install-updates.cjs
-          node scripts/test-mac-update-settings.cjs
-          node scripts/test-network-settings.cjs
-          node scripts/test-capability-refresh.cjs
-          node scripts/test-video-capabilities.cjs
-          node scripts/test-conversation-navigation.cjs
-          node scripts/test-recommended-models.cjs
-          node scripts/test-inventory-safe-write.cjs
-          node scripts/test-setup-progress.cjs
-          node scripts/test-work-review.cjs
       - name: Verify released TapNow ZIP identities and native connection
         env:
           GH_TOKEN: ${{ github.token }}
@@ -156,24 +192,6 @@ jobs:
           name: tapnow-screenshots-${{ matrix.platform }}
           path: .build/tapnow-native/*.png
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: video-screenshots-${{ matrix.platform }}
-          path: ${{ runner.temp }}/acu-preference-browser/output/runtime-video/*.png
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: preference-screenshots-${{ matrix.platform }}
-          path: ${{ runner.temp }}/acu-preference-browser/output/runtime-preferences/*.png
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: work-review-screenshots-${{ matrix.platform }}
-          path: ${{ runner.temp }}/acu-preference-browser/output/runtime-work-review/*.png
-          if-no-files-found: ignore
       - name: Verify native Windows preference page and session renewal
         if: runner.os == 'Windows'
         shell: pwsh
@@ -189,7 +207,7 @@ jobs:
           $env:ACU_NATIVE_INSPECT_PORT = "9236"
           node scripts/test-native-login.cjs
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && runner.os == 'Windows'
         with:
           name: starfish-screenshots-${{ matrix.platform }}
           path: ${{ runner.temp }}/acu-preference-browser/output/runtime-starfish/*.png
@@ -252,7 +270,7 @@ jobs:
           if-no-files-found: error
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write
