@@ -392,7 +392,7 @@ function setupResults() {
 
 app.addEventListener('toggle', event => {
   const section = event.target.dataset?.agentSection;
-  if (section === 'other') { ui.otherAgentsOpen = event.target.open; if (event.target.open) tapnow?.load(); }
+  if (section === 'other') { ui.otherAgentsOpen = event.target.open; tapnow?.load(event.target.open); }
   if (section === 'install') ui.installAgentsOpen = event.target.open;
 }, true);
 

@@ -124,10 +124,13 @@ async function main() {
     await page.locator('[data-tapnow="check"]').click();
     await page.waitForFunction(()=>!document.querySelector('[data-tapnow="check"]').disabled);
     assert.equal(checks,2);
-    await page.locator('[data-tapnow="configure"][data-edition="companion"]').click();
-    await page.getByRole('heading',{name:'连接 TapNow 插件',exact:true}).waitFor();
-    assert.equal(await page.getByRole('heading',{name:'打开 Chrome 扩展页',exact:true}).count(),0,'same version goes directly to connection');
-    assert.equal(installCount,4,'configured plugin must still check/update on the primary action');
+    assert.equal(await page.locator('.tapnow-companion [data-tapnow="configure"]').count(),0);
+    assert.equal(installCount,3,'configured plugin must not require another setup');
+    latest='0.1.35';
+    await page.locator('[data-tapnow="check"]').click();
+    await page.getByRole('button',{name:'更新插件',exact:true}).click();
+    await page.getByRole('heading',{name:'打开 Chrome 扩展页',exact:true}).waitFor();
+    assert.equal(installCount,4,'a newer package still supports updating');
     assert.deepEqual(errors,[]);
     console.log('PASS: collapsed opt-in, single-click authorization without extra checkbox, receipt state; 8 viewport/theme screenshots');
   } finally {await browser.close();}

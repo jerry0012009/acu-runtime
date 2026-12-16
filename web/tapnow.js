@@ -2,10 +2,10 @@
   globalThis.createACUTapnow = ({ app, ui, request, render, activeChoice, recommendedModels, escapeHTML: esc, icon, toast }) => {
     let state = null, loaded = false, loading = false, operation = '', error = '', model = '', provider = '', timer = null, generation = 0;
     const steps = {}, copied = {}, labels = { companion: 'TapNow 副驾驶', backup: '资产备份（可选）' };
-    let backupOpen = false;
+    let backupOpen = false, explicit = '', account = '';
     const extensionsAddress = 'chrome://extensions/';
     const post = (action, body = {}) => request(`/runtime/tapnow/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const waiting = e => ['waiting', 'saving'].includes(e.connection);
+    const waiting = e => ['waiting', 'saving', 'reload'].includes(e.connection);
     async function copy(value, edition, kind) {
       try { await navigator.clipboard.writeText(value); return true; } catch { /* native clipboard fallback */ }
       try { await post(kind === 'address' ? 'copy-address' : 'copy-path', { edition }); return true; } catch { /* selectable text fallback */ }
@@ -22,7 +22,8 @@
         catch (e) { error = e.message; render(); }
       }, 1200);
     }
-    async function load() {
+    async function load(open = true) {
+      if (!open) { loaded = false; clearTimeout(timer); return; }
       if (loaded || loading) return;
       loaded = true; loading = true;
       try { state = await request('/runtime/tapnow'); schedule(); }
@@ -34,6 +35,7 @@
     }
     function guide(e) {
       if (!e.prepared || e.update || e.connection === 'configured') return '';
+      if (e.connection === 'reload') return `<div class="tapnow-install-guide"><p>在 Chrome 扩展页找到 TapNow Companion，点击重新加载。</p>${copyField(e,'address',extensionsAddress)}</div>`;
       if (e.edition === 'backup' && !steps.backup) return '';
       const step = steps[e.edition] || (e.reloadRequired ? 'chrome' : 'connect');
       const index = step === 'chrome' ? 0 : step === 'load' ? 1 : 2;
@@ -51,10 +53,17 @@
     function html() {
       const selectedChoice = activeChoice();
       const choice = selectedChoice?.tapnowUnavailable ? null : selectedChoice;
-      if (choice?.id !== provider || !choice?.models?.includes(model)) {
-        provider = choice?.id || ''; model = choice?.models?.includes('gpt-6.1-sol') ? 'gpt-6.1-sol' : '';
-      }
+      const identity = ui.status?.account;
+      const current = JSON.stringify([identity?.site, identity?.username, identity?.selected, identity?.loggedIn]);
+      if (account && account !== current) { state = null; loaded = false; clearTimeout(timer); }
+      if (account !== current || choice?.id !== provider) explicit = '';
+      account = current;
+      provider = choice?.id || '';
       const editions = state?.editions || [{ edition:'companion' }, { edition:'backup' }];
+      const bound = editions.find(e => e.edition === 'companion' && e.provider === provider);
+      const models = choice?.models || [];
+      if (!models.includes(explicit)) explicit = '';
+      model = [explicit, bound?.model, 'gpt-6.3-astra', 'gpt-6.1-sol', 'acu-auto'].find(m => m && models.includes(m)) || models[0] || '';
       const disabled = e => operation || state?.busy || !ui.status?.desktop || e.edition === 'companion' && (!choice || !model);
       const preferred = new Set(recommendedModels(choice));
       const options = (choice?.models || []).map(m => ({ preferred: preferred.has(m), html: `<option value="${esc(m)}" ${m === model ? 'selected' : ''}>${esc(m)}</option>` }));
@@ -67,17 +76,20 @@
         <div class="tapnow-editions">${editions.map(e => {
           const preparing = state?.preparing === e.edition || operation === `configure:${e.edition}`;
           const phase = state?.phase === 'preparing-video' ? '准备视频读取工具…' : state?.phase === 'downloading' ? '下载并准备插件…' : state?.phase === 'registering' ? '准备连接…' : '检查更新…';
-          const status = preparing ? phase : e.update ? `文件已准备 · ${esc(e.prepared)}；可更新至 ${esc(e.latest)}` : e.connection === 'configured' ? `已连接 · ${esc(e.version || '')}` : e.edition === 'backup' && !steps.backup ? '可独立开启，不影响副驾驶' : e.connection === 'saving' ? '正在连接…' : waiting(e) ? '等待插件确认' : e.connection === 'expired' ? '连接已过期，可重新连接' : e.connection === 'error' ? '连接未完成，请重试' : e.prepared ? '待连接' : '未开启';
+          const status = preparing ? phase : e.update ? `文件已准备 · ${esc(e.prepared)}；可更新至 ${esc(e.latest)}` : e.connection === 'reload' ? `已更新至 ${esc(e.prepared)}，请在 Chrome 重新加载` : e.connection === 'configured' ? `已连接 · ${esc(e.version || '')}` : e.edition === 'backup' && !steps.backup ? '可独立开启，不影响副驾驶' : e.connection === 'saving' ? '正在连接…' : waiting(e) ? '等待插件确认' : e.connection === 'expired' ? '连接已过期，可重新连接' : e.connection === 'error' ? '连接未完成，请重试' : e.prepared ? '待连接' : '未开启';
           const companion = e.edition === 'companion';
-          const showConfigure = e.update || !waiting(e) || !companion && !steps.backup;
-          const actions = `<div class="tapnow-actions">${preparing ? `<button class="text-button" data-tapnow="cancel" data-edition="${e.edition}">取消</button>` : showConfigure ? `<button class="button ${companion ? 'primary' : 'secondary'}" data-tapnow="configure" data-edition="${e.edition}" ${disabled(e) ? 'disabled' : ''}>${icon('refresh')}${e.update || e.connection === 'configured' ? '更新并配置' : companion ? '一键配置' : '配置备份'}</button>` : ''}${companion ? `<button class="icon-button" data-tapnow="check" title="检查插件更新" aria-label="检查插件更新" ${operation || state?.busy ? 'disabled' : ''}>${icon('refresh')}</button>` : ''}</div>`;
-          const body = `${companion ? modelControl : ''}${preparing ? '<progress aria-label="插件准备进度"></progress>' : guide(e)}${e.connection === 'configured' && !e.update ? `<div class="tapnow-complete"><span>${icon('check')}设置完成</span><button class="text-button" data-tapnow="connect" data-edition="${e.edition}" ${disabled(e) ? 'disabled' : ''}>重新连接</button><button class="button secondary" data-tapnow="canvas" data-edition="${e.edition}">${icon('globe')}打开 TapNow</button></div>` : ''}`;
+          const ready = e.connection === 'configured';
+          const showConfigure = e.update || (!ready && (!waiting(e) || !companion && !steps.backup));
+          const label = e.update ? ready || e.connection === 'reload' ? '更新插件' : '更新并配置' : companion ? '一键配置' : '配置备份';
+          const actions = `<div class="tapnow-actions">${preparing ? `<button class="text-button" data-tapnow="cancel" data-edition="${e.edition}">取消</button>` : showConfigure ? `<button class="button ${companion ? 'primary' : 'secondary'}" data-tapnow="configure" data-edition="${e.edition}" ${disabled(e) ? 'disabled' : ''}>${icon('refresh')}${label}</button>` : ''}${companion ? `<button class="icon-button" data-tapnow="check" title="检查插件更新" aria-label="检查插件更新" ${operation || state?.busy ? 'disabled' : ''}>${icon('refresh')}</button>` : ''}</div>`;
+          const changed = companion && e.model && (e.model !== model || e.provider !== provider);
+          const body = `${companion ? modelControl : ''}${preparing ? '<progress aria-label="插件准备进度"></progress>' : guide(e)}${ready && !e.update ? `<div class="tapnow-complete"><span>${icon('check')}${changed ? '设置未应用' : '设置完成'}</span>${changed || !companion ? `<button class="text-button" data-tapnow="connect" data-edition="${e.edition}" ${disabled(e) ? 'disabled' : ''}>${changed ? '应用设置' : '重新连接'}</button>` : ''}<button class="button secondary" data-tapnow="canvas" data-edition="${e.edition}">${icon('globe')}打开 TapNow</button></div>` : ''}`;
           if (companion) return `<section class="tapnow-edition tapnow-companion" aria-label="TapNow 副驾驶"><div class="tapnow-heading"><div class="tapnow-identity">${icon('globe')}<div><h3>TapNow 副驾驶</h3><p>节点审阅 · Chrome 扩展</p></div></div>${actions}</div><p class="tapnow-state" role="status">${status}</p>${body}</section>`;
           return `<details class="tapnow-backup" ${backupOpen ? 'open' : ''}><summary><span><span class="tapnow-backup-title">资产备份 <small>可选</small></span><span class="tapnow-backup-caption">画布与素材备份${e.connection === 'configured' ? ' · 已连接' : ''}</span></span>${icon('chevron')}</summary><div class="tapnow-edition" aria-label="资产备份"><div><h4>资产备份（可选）</h4><p class="tapnow-state" role="status">${status}</p></div>${actions}${body}</div></details>`;
         }).join('')}</div></div>`;
     }
     app.addEventListener('toggle', event => { if (event.target.matches?.('.tapnow-backup')) backupOpen = event.target.open; }, true);
-    app.addEventListener('change', event => { if (event.target.id === 'tapnow-model') model = event.target.value; });
+    app.addEventListener('change', event => { if (event.target.id === 'tapnow-model') { explicit = model = event.target.value; render(); } });
     app.addEventListener('click', async event => {
       const target = event.target.closest?.('[data-tapnow]'); if (!target || target.disabled) return;
       const action = target.dataset.tapnow, edition = target.dataset.edition;

@@ -170,12 +170,9 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		return
 	}
 	s.busy = true
-	// A failed new configuration must not leave an earlier success visible.
+	// Drop transient grants, but don't revoke a committed profile for a ZIP refresh.
 	if install {
 		delete(s.grants, edition)
-		if edition == "companion" {
-			_ = os.Remove(s.pairPath())
-		}
 	}
 	s.preparing, s.phase, s.message, s.cancel = edition, "checking", "", cancel
 	if s.nativeToken == "" {
@@ -212,6 +209,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 	}
 	owner := host.tapnowOwner()
 	keyHash := ""
+	var settings tapnowConfigSettings
 	if edition == "companion" {
 		// Validate before opening Chrome, but discard the credential immediately.
 		config, err := host.tapnowCredential(ctx, provider, model)
@@ -220,6 +218,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 			return
 		}
 		keyHash = tapnowHash(config.APIKey)
+		settings = config.Settings
 	}
 	if install {
 		catalog, err := fetchTapnowCatalog(ctx, client, endpoint)
@@ -294,6 +293,20 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		fail(ctx.Err())
 		return
 	}
+	if edition == "companion" {
+		if owner != host.tapnowOwner() {
+			s.Unlock()
+			fail(errors.New("账号或连接已改变，请重新选择"))
+			return
+		}
+		if pair := s.savedPair(owner); pair != nil && pair.Provider == provider && pair.KeyHash == keyHash && pair.Settings == settings && (requiredVersion == "" || requiredVersion == pair.Version || newerVersion(requiredVersion, pair.Version)) {
+			s.Unlock()
+			view := host.tapnowSnapshot(ctx)
+			view.Busy, view.Preparing, view.Phase = false, "", ""
+			host.json(w, 200, view)
+			return
+		}
+	}
 	if s.grants == nil {
 		s.grants = map[string]*tapnowGrant{}
 	}
@@ -353,7 +366,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		fail(ctx.Err())
 		return
 	}
-	view := s.snapshot()
+	view := host.tapnowSnapshot(ctx)
 	view.Busy = false
 	view.Preparing, view.Phase = "", ""
 	host.json(w, 200, view)

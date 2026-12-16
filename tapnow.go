@@ -44,6 +44,8 @@ type tapnowEditionView struct {
 	InstallAvailable bool   `json:"installAvailable"`
 	Connection       string `json:"connection"`
 	Version          string `json:"version,omitempty"`
+	Model            string `json:"model,omitempty"`
+	Provider         string `json:"provider,omitempty"`
 	ConfirmedAt      string `json:"confirmedAt,omitempty"`
 	ConnectionError  string `json:"connectionError,omitempty"`
 	RequiredVersion  string `json:"requiredVersion,omitempty"`
@@ -346,10 +348,53 @@ func (s *tapnowState) prepare(ctx context.Context, client *http.Client, edition 
 	return nil
 }
 
+// Project a committed profile after a restart without creating a grant. Only
+// Native Messaging can prove possession of the receipt and authorize a request.
+func (host *server) tapnowSnapshot(ctx context.Context) tapnowView {
+	s := &host.tapnow
+	view := s.snapshot()
+	e := &view.Editions[0]
+	owner := host.tapnowOwner()
+	s.Lock()
+	g := s.grants["companion"]
+	if g != nil && g.Owner != owner {
+		e.Connection, e.Version, e.ConfirmedAt, e.ReloadRequired = "unknown", "", "", false
+	}
+	if !host.desktop || (g != nil && (g.Phase != "configured" || g.Pair == nil)) {
+		s.Unlock()
+		return view
+	}
+	pair := s.savedPair(owner)
+	confirmed := e.ConfirmedAt
+	s.Unlock()
+	e.Connection, e.Version, e.ConfirmedAt, e.ReloadRequired = "unknown", "", "", false
+	if pair == nil || (e.Prepared != "" && (!tapnowPreparedIdentity(e.Path, "companion") || (e.Prepared != pair.Version && !newerVersion(e.Prepared, pair.Version)))) {
+		return view
+	}
+	config, err := host.tapnowPairConfig(ctx, pair.Provider, pair.Settings.Model)
+	if err != nil || tapnowHash(config.APIKey) != pair.KeyHash || config.Settings != pair.Settings || host.tapnowOwner() != owner {
+		return view
+	}
+	s.Lock()
+	current := s.savedPair(owner)
+	s.Unlock()
+	if current == nil || *current != *pair {
+		return view
+	}
+	e.Version, e.Model, e.Provider = pair.Version, pair.Settings.Model, pair.Provider
+	e.Connection = "configured"
+	if e.Prepared != "" && e.Prepared != pair.Version {
+		e.Connection, e.ReloadRequired = "reload", true
+	} else if g != nil && g.Owner == owner {
+		e.ConfirmedAt = confirmed
+	}
+	return view
+}
+
 func (host *server) tapnowAPI(w http.ResponseWriter, r *http.Request) {
 	s := &host.tapnow
 	if r.Method == http.MethodGet && r.URL.Path == "/runtime/tapnow" {
-		host.json(w, 200, s.snapshot())
+		host.json(w, 200, host.tapnowSnapshot(r.Context()))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -422,10 +467,10 @@ func (host *server) tapnowAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/runtime/tapnow/canvas" {
-			host.json(w, 200, s.snapshot())
+			host.json(w, 200, host.tapnowSnapshot(ctx))
 			return
 		}
-		host.json(w, 200, map[string]any{"state": s.snapshot(), "address": "chrome://extensions/", "manualNavigationRequired": true})
+		host.json(w, 200, map[string]any{"state": host.tapnowSnapshot(ctx), "address": "chrome://extensions/", "manualNavigationRequired": true})
 		return
 	}
 	if r.URL.Path != "/runtime/tapnow/check" && r.URL.Path != "/runtime/tapnow/prepare" && r.URL.Path != "/runtime/tapnow/open" {
@@ -498,7 +543,7 @@ func (host *server) tapnowAPI(w http.ResponseWriter, r *http.Request) {
 		host.json(w, 400, map[string]string{"error": err.Error()})
 		return
 	}
-	view := s.snapshot()
+	view := host.tapnowSnapshot(ctx)
 	view.Busy = false
 	host.json(w, 200, view)
 }

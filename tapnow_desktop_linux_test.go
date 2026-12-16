@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -58,7 +59,7 @@ func TestTapnowDesktop(t *testing.T) {
 	host, _ := testServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/providers":
-			io.WriteString(w, `{"providers":[{"id":"acu-runtime","name":"ACU","responses":"https://acu.best/v1","chat":"https://acu.best/v1","key":{"set":true,"masked":"***"},"models":[{"id":"gpt-6.1-sol","on":true}]}]}`)
+			io.WriteString(w, `{"providers":[{"id":"acu-runtime","name":"ACU","responses":"https://acu.best/v1","chat":"https://acu.best/v1","key":{"set":true,"masked":"***"},"models":[{"id":"gpt-6.1-sol","on":true},{"id":"gpt-6.3-astra","on":true}]}]}`)
 		case "/api/provider/key":
 			fmt.Fprintf(w, `{"key":%q}`, key)
 		case "/api/state":
@@ -84,6 +85,11 @@ func TestTapnowDesktop(t *testing.T) {
 			}
 			return cloudFixture(`{"data":[]}`), nil
 		case "/v1/responses":
+			var input struct{ Model string }
+			if json.NewDecoder(r.Body).Decode(&input) != nil {
+				t.Error("invalid review")
+			}
+			fmt.Printf("PAIR_REVIEW=%d/%s\n", id, input.Model)
 			if r.Header.Get("Authorization") != "Bearer "+key {
 				t.Error("wrong upstream account")
 			}
@@ -99,6 +105,29 @@ func TestTapnowDesktop(t *testing.T) {
 		host.videoToolPath = func(context.Context) (string, error) { return "fixture", nil }
 	}
 	host.tapnow.openStore = func(context.Context, string) error { return nil }
+	host.tapnow.open = func(context.Context, string) error { return nil }
+	if packages := os.Getenv("PAIR_PACKAGES"); packages != "" {
+		host.tapnow.client = &http.Client{Transport: agentPackageTransport(func(r *http.Request) (*http.Response, error) {
+			channel, err := os.ReadFile(filepath.Join(home, "channel"))
+			if err != nil {
+				return nil, err
+			}
+			version := strings.TrimSpace(string(channel))
+			if !releaseVersionPattern.MatchString(version) {
+				return nil, fmt.Errorf("invalid fixture version")
+			}
+			body, err := os.ReadFile(filepath.Join(packages, version+".zip"))
+			if err != nil {
+				return nil, err
+			}
+			if strings.HasSuffix(r.URL.Path, "/runtime-channel.json") {
+				body, _ = json.Marshal(tapnowCatalog{Schema: 1, Packages: map[string]tapnowPackage{
+					"companion": tapnowFixturePackage("companion", version, body), "backup": tapnowFixturePackage("backup", version, body),
+				}})
+			}
+			return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body))}, nil
+		})}
+	}
 	host.quitRequests = make(chan struct{}, 1)
 	host.loginRequests = make(chan loginTicket, 1)
 	web, _ := fs.Sub(assets, "web")
