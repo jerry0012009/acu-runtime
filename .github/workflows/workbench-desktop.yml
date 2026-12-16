@@ -1,0 +1,49 @@
+name: Workbench desktop
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/workbench-desktop.yml'
+      - 'account*.go'
+      - 'desktop*.go'
+      - 'main.go'
+      - 'scripts/test-native-login.cjs'
+      - 'web/account-login.js'
+      - 'web/app.js'
+      - 'web/styles.css'
+      - 'web/tapnow.*'
+permissions:
+  contents: read
+jobs:
+  windows-webview:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test account revocation and run the Windows WebView2 smoke test
+        shell: pwsh
+        run: |
+          go test -run 'TestWorkbenchLogoutRevokesOnlyCurrentSession|TestSwitchLogoutPreservesPendingLogin' .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -c -tags desktop,production -o "$env:RUNNER_TEMP/workbench-native-smoke.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm install --prefix "$env:RUNNER_TEMP/acu-workbench" playwright
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/acu-workbench/node_modules/playwright"
+          $env:ACU_TEST_WORKSPACE = "$env:RUNNER_TEMP/acu-workbench"
+          $env:ACU_NATIVE_TEST_EXE = "$env:RUNNER_TEMP/workbench-native-smoke.exe"
+          $env:ACU_NATIVE_ACCOUNT_CONTROLS = "1"
+          node scripts/test-native-login.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workbench-windows-webview-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/acu-workbench/output/runtime-account-controls/*.png
+          if-no-files-found: ignore

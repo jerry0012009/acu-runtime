@@ -10,8 +10,9 @@ fs.mkdirSync(output, { recursive: true });
 const status = { ready: true, desktop: true, agents: [
   { id:'codex', name:'Codex', detected:true, connected:false, modelOptions:[{value:'acu/acu-auto',ref:'acu/acu-auto',label:'acu-auto'}] },
   { id:'workbuddy', name:'WorkBuddy', detected:false },
-], connection:{ known:true, configured:true, provider:'acu', choices:[{id:'acu',name:'ACU',masked:'sk-***fixture',models:['acu-auto','gpt-6.1-sol']}] }, account:{loggedIn:true,username:'demo-user',keys:[{id:7,available:true}],selected:7} };
+], connection:{ known:true, configured:true, provider:'acu', choices:[{id:'acu',name:'ACU',masked:'sk-***fixture',models:['acu-auto','gpt-6.1-sol']}] }, account:{loggedIn:true,identity:'first-session',username:'demo-user',keys:[{id:7,available:true}],selected:7} };
 let installCount = 0, phase = 'unknown', prepared = '', latest = '0.1.32', reloadRequired = false, confirmed = false, checks = 0, legacyModel = 'gpt-6.1-sol';
+let logoutFails = true;
 const calls=[];
 const tapnowState = () => ({editions:['companion','backup'].map(edition => ({edition,installAvailable:true,connection:edition==='companion'?(confirmed?'configured':phase):'unknown',reloadRequired,prepared:edition==='companion'?prepared:undefined,latest,update:edition==='companion'&&!!prepared&&prepared!==latest,path:'/isolated/ACURuntime/用户 插件目录/'+edition,version:confirmed?prepared:undefined,provider:edition==='companion'?'acu':undefined,model:edition==='companion'?legacyModel:undefined,confirmedAt:confirmed?'2026-11-14T18:00:00Z':undefined}))});
 
@@ -35,6 +36,14 @@ async function main() {
       calls.push(url.pathname);
       let result={};
       if(url.pathname==='/runtime/status') result=status;
+      else if(url.pathname==='/runtime/account/logout') {
+        assert.equal(route.request().headers()['x-acu-account-identity'], 'first-session');
+        if (logoutFails) return route.fulfill({status:409,json:{error:'当前会话退出失败，请重试'}});
+        status.account = {};
+      }
+      else if(url.pathname==='/runtime/account/login' && !route.request().postDataJSON().switchAccount) {
+        status.account = {loggedIn:true,identity:'second-session',username:'new-demo-user',keys:[]};
+      }
       else if(url.pathname==='/runtime/tapnow/configure') {assert.equal(route.request().postDataJSON().model,'gpt-6.1-sol');installCount++;reloadRequired=prepared!==latest;prepared=latest;phase=confirmed && reloadRequired?'reload':'waiting';confirmed=false;result=tapnowState();}
       else if(url.pathname==='/runtime/tapnow/connect') {
         const body=route.request().postDataJSON();
@@ -62,15 +71,31 @@ async function main() {
     await username.click();
     assert.equal(await username.getAttribute('aria-expanded'),'true');
     assert(!calls.includes('/runtime/account/login'));
+    const manager = page.locator('#connection-manager');
+    const switchButton = manager.getByRole('button',{name:'切换登录',exact:true});
+    const logout = manager.getByRole('button',{name:'退出登录',exact:true});
+    assert((await switchButton.boundingBox()).width < (await manager.boundingBox()).width/2);
+    for (const theme of ['light','dark']) {
+      await page.emulateMedia({colorScheme:theme});
+      await manager.screenshot({path:path.join(output,`account-controls-${theme}.png`)});
+    }
+    await logout.click();
+    await page.getByRole('dialog').getByRole('button',{name:'取消',exact:true}).click();
+    assert(!calls.includes('/runtime/account/logout'));
+    await logout.click();
+    await page.getByRole('dialog').getByRole('button',{name:'退出登录',exact:true}).click();
+    await page.getByText('当前会话退出失败，请重试',{exact:true}).waitFor();
+    await logout.waitFor();
+    assert(await username.isVisible());
     const [login] = await Promise.all([
       page.waitForRequest(req=>req.url().endsWith('/runtime/account/login')),
-      page.getByRole('button',{name:'切换登录',exact:true}).click(),
+      switchButton.click(),
     ]);
     assert.equal(login.method(),'POST');
     assert.equal(login.postDataJSON().register,false);
     assert.equal(login.postDataJSON().switchAccount,true);
     await page.locator('#connection-manager[hidden]').waitFor({state:'attached'});
-    assert.deepEqual(calls.filter(url=>url.startsWith('/runtime/account/')||url==='/runtime/connection'),['/runtime/account/login']);
+    assert.deepEqual(calls.filter(url=>url.startsWith('/runtime/account/')||url==='/runtime/connection'),['/runtime/account/logout','/runtime/account/login']);
     const other=page.locator('[data-agent-section="other"]');
     assert.equal(await other.getAttribute('open'),null);
     assert.equal(installCount,0);
@@ -89,6 +114,26 @@ async function main() {
     await screenshotStep('step1-chrome');
     assert.equal(await page.locator('[data-tapnow-address]').inputValue(),'chrome://extensions/');
     assert.equal(await page.getByRole('button',{name:'打开 Chrome 扩展页',exact:true}).count(),0);
+    const beforeViewing = calls.length;
+    const step1 = page.locator('#tapnow-companion-chrome');
+    const step2 = page.locator('#tapnow-companion-load');
+    const step3 = page.locator('#tapnow-companion-connect');
+    await step3.click();
+    await page.getByRole('heading',{name:'连接 TapNow 插件',exact:true}).waitFor();
+    assert.equal(await step3.getAttribute('aria-current'),'step');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await step1.evaluate(el=>el === document.activeElement),true);
+    await page.keyboard.press('Enter');
+    await page.getByRole('heading',{name:'打开 Chrome 扩展页',exact:true}).waitFor();
+    await page.keyboard.press('Tab');
+    assert.equal(await step2.evaluate(el=>el === document.activeElement),true);
+    await page.keyboard.press('Space');
+    await page.getByRole('heading',{name:'在扩展页加载插件',exact:true}).waitFor();
+    assert.equal(await step2.getAttribute('aria-current'),'step');
+    await step1.click();
+    assert.deepEqual(calls.slice(beforeViewing).filter(url=>url.startsWith('/runtime/tapnow/')),[]);
+    assert.equal(await page.evaluate(()=>window.fixtureCopied),'chrome://extensions/');
     await Promise.all([
       page.waitForResponse(response=>response.url().endsWith('/runtime/tapnow/browser')),
       page.locator('[data-tapnow="browser"][data-edition="companion"]').click(),
@@ -169,6 +214,18 @@ async function main() {
     confirmed=true;
     await page.getByText('设置完成',{exact:true}).waitFor();
     assert.equal(await page.locator('.tapnow-install-guide').count(),0);
+    await username.click();
+    logoutFails = false;
+    await logout.click();
+    await page.getByRole('dialog').getByRole('button',{name:'退出登录',exact:true}).click();
+    const signIn = page.locator('#home-connection').getByRole('button',{name:'登录 ACU',exact:true});
+    await signIn.waitFor();
+    assert.equal(await username.count(),0);
+    assert(await page.locator('#quick-key option[value="local:acu"]').count());
+    assert.equal(await page.locator('#quick-key option[value="account:7"]').count(),0);
+    const [relogin] = await Promise.all([page.waitForRequest(req=>req.url().endsWith('/runtime/account/login')), signIn.click()]);
+    assert.equal(relogin.postDataJSON().switchAccount,false);
+    await page.getByRole('button',{name:'new-demo-user',exact:true}).waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS: collapsed opt-in, single-click authorization without extra checkbox, receipt state; 8 viewport/theme screenshots');
   } finally {await browser.close();}

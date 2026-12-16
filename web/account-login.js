@@ -94,11 +94,14 @@
       button.disabled = true;
       text.textContent = '正在退出当前 ACU 账号…';
       try {
-        const response = await fetch('/api/user/auth/logout', { method: 'POST', credentials: 'include', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+        const headers = { Accept: 'application/json' };
+        if (ticket.switchSessionId) headers['X-Auth-Session'] = ticket.switchSessionId;
+        const response = await fetch('/api/user/auth/logout', { method: 'POST', credentials: 'include', headers, signal: AbortSignal.timeout(15000) });
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error('退出未完成，请重试。');
         try { sessionStorage.removeItem(storageKey); } catch {}
         try { sessionStorage.setItem(switchCompleteKey, '1'); } catch {}
+        if (ticket.switchSessionId) send({ type: 'acu-account-switch-logout' });
         location.replace(`${ticket.site}/sign-in`);
       } catch (error) {
         text.textContent = error instanceof TypeError ? '无法连接 ACU，请重试。' : error.message;

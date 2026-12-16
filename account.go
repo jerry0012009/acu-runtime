@@ -18,14 +18,15 @@ import (
 )
 
 type loginTicket struct {
-	Preferences bool      `json:"preferences,omitempty"`
-	Site        string    `json:"site"`
-	State       string    `json:"state"`
-	Register    bool      `json:"register"`
-	Switch      bool      `json:"switchAccount,omitempty"`
-	Restore     bool      `json:"restore,omitempty"`
-	SessionID   string    `json:"sessionId,omitempty"`
-	Expires     time.Time `json:"-"`
+	Preferences     bool      `json:"preferences,omitempty"`
+	Site            string    `json:"site"`
+	State           string    `json:"state"`
+	Register        bool      `json:"register"`
+	Switch          bool      `json:"switchAccount,omitempty"`
+	SwitchSessionID string    `json:"-"`
+	Restore         bool      `json:"restore,omitempty"`
+	SessionID       string    `json:"sessionId,omitempty"`
+	Expires         time.Time `json:"-"`
 }
 
 type accountKey struct {
@@ -272,6 +273,10 @@ func (host *server) connection(ctx context.Context) connectionView {
 }
 
 func (host *server) cloudJSON(ctx context.Context, method, address, bearer string, output any) error {
+	return host.cloudJSONWithHeaders(ctx, method, address, bearer, nil, output)
+}
+
+func (host *server) cloudJSONWithHeaders(ctx context.Context, method, address, bearer string, headers http.Header, output any) error {
 	parsed, err := url.Parse(address)
 	if err != nil {
 		return errors.New("无效的 ACU 请求")
@@ -282,6 +287,9 @@ func (host *server) cloudJSON(ctx context.Context, method, address, bearer strin
 	request, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
 		return errors.New("无效的 ACU 请求")
+	}
+	if headers != nil {
+		request.Header = headers.Clone()
 	}
 	if bearer != "" {
 		request.Header.Set("Authorization", "Bearer "+bearer)
@@ -339,7 +347,12 @@ func (host *server) beginAccountLogin(response http.ResponseWriter, request *htt
 		return
 	}
 	ticket := loginTicket{Site: site, State: secret(), Register: input.Register, Switch: input.Switch, Preferences: input.Preferences, Expires: time.Now().Add(10 * time.Minute)}
+	host.account.keyOperation.Lock()
+	defer host.account.keyOperation.Unlock()
 	host.account.mu.Lock()
+	if ticket.Switch && host.account.view.Site == site {
+		ticket.SwitchSessionID = host.account.sessionID
+	}
 	host.account.ticket = ticket
 	host.account.keyRevision++
 	host.account.view.Error = ""
@@ -388,6 +401,28 @@ func (host *server) acknowledgeAccountWindow(windowName, sender, top, message st
 		return errors.New("登录已取消")
 	}
 	host.account.view.WindowReady = true
+	return nil
+}
+
+func (host *server) acknowledgeAccountSwitchLogout(windowName, sender, top, message string) error {
+	ticket, err := host.accountWindowTicket(windowName, sender, top)
+	if err != nil {
+		return err
+	}
+	var input struct {
+		State string `json:"state"`
+	}
+	if !ticket.Switch || ticket.SwitchSessionID == "" || json.Unmarshal([]byte(message), &input) != nil || subtle.ConstantTimeCompare([]byte(input.State), []byte(ticket.State)) != 1 {
+		return errors.New("切换登录已失效")
+	}
+	host.account.keyOperation.Lock()
+	defer host.account.keyOperation.Unlock()
+	host.account.mu.Lock()
+	matches := host.account.sessionID == ticket.SwitchSessionID && host.account.view.Site == ticket.Site
+	host.account.mu.Unlock()
+	if matches {
+		host.forgetAccountLocked(true)
+	}
 	return nil
 }
 

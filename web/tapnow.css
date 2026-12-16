@@ -40,7 +40,7 @@
 .tapnow-note{margin-top:12px}.tapnow-error{color:var(--acu-danger);font-size:12px;line-height:1.7;overflow-wrap:anywhere}
 .tapnow-install-guide,.tapnow-complete,.tapnow-edition>progress{grid-column:1/-1;min-width:0}
 .tapnow-step-tabs{list-style:none;margin:6px 0 22px;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;font-size:12px;color:var(--acu-muted)}
-.tapnow-step-tabs li{display:flex;align-items:center;gap:7px;min-width:0;line-height:1.7}.tapnow-step-tabs span{display:grid;place-items:center;flex:0 0 22px;height:22px;border:1px solid var(--acu-line);border-radius:50%;font-size:11px}
+.tapnow-step-tabs li{min-width:0}.tapnow-step-tabs button{display:flex;align-items:center;gap:7px;width:100%;min-height:32px;padding:2px 0;border:0;border-radius:5px;background:transparent;color:inherit;font:inherit;line-height:1.7;text-align:left;cursor:pointer}.tapnow-step-tabs button:hover{color:var(--acu-text)}.tapnow-step-tabs button:focus-visible{outline:2px solid var(--acu-accent);outline-offset:3px}.tapnow-step-tabs span{display:grid;place-items:center;flex:0 0 22px;height:22px;border:1px solid var(--acu-line);border-radius:50%;font-size:11px}
 .tapnow-step-tabs [aria-current]{color:var(--acu-text);font-weight:600}.tapnow-step-tabs [aria-current] span{background:var(--acu-accent-soft);border-color:var(--acu-accent);color:var(--acu-accent-text)}
 .tapnow-install-guide h5{font-size:13px;font-weight:550;line-height:1.5;margin:0 0 9px}.tapnow-install-guide>p{font-size:12px;line-height:1.8;margin:0 0 16px;max-width:650px}
 .tapnow-install-guide .tapnow-actions+h5{margin-top:18px}

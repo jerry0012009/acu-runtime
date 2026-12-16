@@ -36,10 +36,17 @@ func (host *server) completeAccountRefresh(ctx context.Context, windowName, send
 	}
 	if input.Type == "acu-account-refresh-error" {
 		if input.Expired {
-			host.forgetAccount()
+			host.account.keyOperation.Lock()
+			defer host.account.keyOperation.Unlock()
+			if !host.account.sessionActive(session.State) {
+				return errors.New("账号续期已取消")
+			}
+			host.forgetAccountLocked(true)
 			host.account.mu.Lock()
-			host.account.view.NeedsLogin = true
-			host.account.view.Error = "登录已失效，请重新登录；已配置的 API Key 不受影响。"
+			if host.account.ticket.State == "" {
+				host.account.view.NeedsLogin = true
+				host.account.view.Error = "登录已失效，请重新登录；已配置的 API Key 不受影响。"
+			}
 			host.account.mu.Unlock()
 			return nil
 		}

@@ -104,7 +104,7 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 			var incoming struct {
 				Type string `json:"type"`
 			}
-			if json.Unmarshal([]byte(message), &incoming) != nil || (incoming.Type != "acu-account-login" && incoming.Type != "acu-account-ready" && incoming.Type != "acu-account-refresh" && incoming.Type != "acu-account-refresh-error" && incoming.Type != "acu-account-restore-error") {
+			if json.Unmarshal([]byte(message), &incoming) != nil || (incoming.Type != "acu-account-login" && incoming.Type != "acu-account-ready" && incoming.Type != "acu-account-switch-logout" && incoming.Type != "acu-account-refresh" && incoming.Type != "acu-account-refresh-error" && incoming.Type != "acu-account-restore-error") {
 				return
 			}
 			go func() {
@@ -118,6 +118,10 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 					if err := host.acknowledgeAccountWindow(source.Name(), origin.Origin, top, message); err != nil {
 						log.Print("ACU login window handshake rejected")
 					}
+					return
+				}
+				if incoming.Type == "acu-account-switch-logout" {
+					_ = host.acknowledgeAccountSwitchLogout(source.Name(), origin.Origin, top, message)
 					return
 				}
 				if incoming.Type == "acu-account-restore-error" {
@@ -324,7 +328,7 @@ func accountWindowOptions(ticket loginTicket) application.WebviewWindowOptions {
 		path = "/"
 	}
 	address, _ := json.Marshal(ticket.Site + path)
-	encoded, _ := json.Marshal(map[string]any{"site": ticket.Site, "state": ticket.State, "expiresAt": ticket.Expires.Unix(), "restore": ticket.Restore, "switchAccount": ticket.Switch, "sessionId": ticket.SessionID})
+	encoded, _ := json.Marshal(map[string]any{"site": ticket.Site, "state": ticket.State, "expiresAt": ticket.Expires.Unix(), "restore": ticket.Restore, "switchAccount": ticket.Switch, "sessionId": ticket.SessionID, "switchSessionId": ticket.SwitchSessionID})
 	script, _ := assets.ReadFile("web/account-login.js")
 	bootstrap := `<!doctype html><meta charset="utf-8"><title>正在打开 ACU 登录</title><body>正在打开 ACU 登录…<script>const bridge=window.chrome?.webview||window.webkit?.messageHandlers?.external;if(bridge){bridge.postMessage('wails:runtime:ready')}location.replace(` + string(address) + `)</script>`
 	title := "登录 ACU · 完成后自动返回"

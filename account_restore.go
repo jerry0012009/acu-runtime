@@ -75,13 +75,21 @@ func (host *server) rememberAccount() {
 func (host *server) forgetAccount() {
 	host.account.keyOperation.Lock()
 	defer host.account.keyOperation.Unlock()
+	host.forgetAccountLocked(false)
+}
+
+func (host *server) forgetAccountLocked(keepTicket bool) {
 	host.accountFileMu.Lock()
 	defer host.accountFileMu.Unlock()
 	host.account.mu.Lock()
 	host.account.view = accountView{}
 	host.account.bearer, host.account.sessionID = "", ""
-	host.account.session, host.account.ticket = loginTicket{}, loginTicket{}
+	host.account.session = loginTicket{}
+	if !keepTicket {
+		host.account.ticket = loginTicket{}
+	}
 	host.account.userID, host.account.expires = 0, 0
+	host.account.renewalError = false
 	host.account.mu.Unlock()
 	host.tapnow.Lock()
 	delete(host.tapnow.grants, "companion")
