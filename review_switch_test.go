@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -77,6 +80,144 @@ func TestReviewSwitchAutomaticallyAppliesDefaultKey(t *testing.T) {
 	}
 }
 
+func TestReviewSwitchWaitsForOldSaveThenDisablesOldKeyWhenNewAccountHasNoKey(t *testing.T) {
+	saveStarted, releaseSave := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	var mu sync.Mutex
+	activeKey, providerOff := "fixture-account-a-key-1", false
+	host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/providers":
+			mu.Lock()
+			off := providerOff
+			mu.Unlock()
+			fmt.Fprintf(response, `{"providers":[{"id":"acu-runtime","chat":"https://acu.best/v1","off":%t,"key":{"set":true},"models":[{"id":"model-a","on":true}]}]}`, off)
+		case "/api/provider/list":
+			io.WriteString(response, `{"models":[{"id":"model-a2"}]}`)
+		case "/api/provider/save":
+			var provider struct {
+				Key string `json:"key"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&provider); err != nil {
+				t.Error(err)
+			}
+			once.Do(func() { close(saveStarted) })
+			<-releaseSave
+			mu.Lock()
+			activeKey = provider.Key
+			mu.Unlock()
+			io.WriteString(response, `{}`)
+		case "/api/provider/models":
+			io.WriteString(response, `{}`)
+		case "/api/provider/off":
+			mu.Lock()
+			providerOff = true
+			mu.Unlock()
+			io.WriteString(response, `{}`)
+		default:
+			t.Errorf("unexpected kernel request %s", request.URL.Path)
+			http.NotFound(response, request)
+		}
+	}))
+	host.desktop, host.loginRequests = true, make(chan loginTicket, 1)
+	host.account.view = accountView{LoggedIn: true, Username: "fixture-a", Site: "https://acu.best", Selected: 1,
+		Keys: []accountKey{{ID: 1, Available: true}, {ID: 2, Available: true}}}
+	host.account.userID, host.account.expires = 41, time.Now().Add(time.Hour).Unix()
+	host.account.session = loginTicket{State: "account-a"}
+	host.account.bearer, host.account.sessionID = "fixture-a-token", "fixture-a-session"
+	host.cloudTransport = accountTransport(func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case "/api/token/2/key":
+			return cloudFixture(`{"success":true,"data":{"key":"fixture-account-a-key-2"}}`), nil
+		case "/api/user/self":
+			return cloudFixture(`{"success":true,"data":{"id":42,"username":"fixture-b"}}`), nil
+		case "/api/token/":
+			return cloudFixture(`{"success":true,"data":{"total":0,"items":[]}}`), nil
+		default:
+			t.Errorf("unexpected cloud request %s", request.URL.Path)
+			return cloudFixture(`{}`), nil
+		}
+	})
+	oldSave := make(chan error, 1)
+	go func() { oldSave <- host.useAccountKey(context.Background(), 2) }()
+	<-saveStarted
+
+	begin := httptest.NewRequest(http.MethodPost, "http://"+host.host+"/runtime/account/login", strings.NewReader(`{"site":"acu.best","switchAccount":true}`))
+	begin.Header.Set("X-ACU-Token", host.token)
+	beginResponse := httptest.NewRecorder()
+	host.ServeHTTP(beginResponse, begin)
+	if beginResponse.Code != http.StatusOK {
+		t.Fatal(beginResponse.Body)
+	}
+	ticket := <-host.loginRequests
+	message, _ := json.Marshal(map[string]any{"type": "acu-account-login", "state": ticket.State, "accessToken": "fixture-b-token",
+		"expiresAt": time.Now().Add(time.Hour).Unix(), "sessionId": "fixture-b-session"})
+	completed := make(chan error, 1)
+	go func() {
+		completed <- host.completeAccountLogin(context.Background(), "acu-login-"+ticket.State, ticket.Site, ticket.Site, string(message))
+	}()
+	select {
+	case err := <-completed:
+		t.Fatalf("new account became active before the old provider save finished: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(releaseSave)
+	if err := <-oldSave; err == nil {
+		t.Fatal("old key operation must report that its account became stale")
+	}
+	if err := <-completed; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	key, off := activeKey, providerOff
+	mu.Unlock()
+	view := host.account.snapshot()
+	if view.Username != "fixture-b" || view.Selected != 0 || !view.KeyRequired || !off || key != "fixture-account-a-key-2" {
+		t.Fatalf("stale key must be inactive and new account remain key-required: key=%q off=%t view=%+v", key, off, view)
+	}
+}
+
+func TestReviewSwitchPartialProviderSaveStaysKeyRequiredAcrossRestore(t *testing.T) {
+	host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/providers":
+			io.WriteString(response, `{"providers":[{"id":"acu-runtime","chat":"https://acu.best/v1","key":{"set":true},"models":[{"id":"old-model","on":true}]}]}`)
+		case "/api/provider/list":
+			io.WriteString(response, `{"models":[{"id":"new-model"}]}`)
+		case "/api/provider/save":
+			io.WriteString(response, `{}`)
+		case "/api/provider/models":
+			http.Error(response, "isolated refresh failure", http.StatusInternalServerError)
+		default:
+			t.Errorf("unexpected kernel request %s", request.URL.Path)
+			http.NotFound(response, request)
+		}
+	}))
+	host.accountFile = filepath.Join(t.TempDir(), "account.json")
+	host.account.view = accountView{LoggedIn: true, Username: "fixture-b", Site: "https://acu.best", Keys: []accountKey{{ID: 7, Available: true}}, KeyRequired: true}
+	host.account.userID, host.account.expires = 42, time.Now().Add(time.Hour).Unix()
+	host.account.session = loginTicket{State: "account-b"}
+	host.account.bearer, host.account.sessionID = "fixture-b-token", "fixture-b-session"
+	host.cloudTransport = accountTransport(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path != "/api/token/7/key" {
+			t.Errorf("unexpected cloud request %s", request.URL.Path)
+		}
+		return cloudFixture(`{"success":true,"data":{"key":"fixture-account-b-key"}}`), nil
+	})
+	if err := host.useAccountKey(context.Background(), 7); err == nil {
+		t.Fatal("model refresh failure must be reported")
+	}
+	view := host.account.snapshot()
+	if view.Selected != 7 || !view.KeyRequired || view.ConnectingKey || view.Error == "" {
+		t.Fatalf("partial provider save must remain explicitly pending: %+v", view)
+	}
+	restored := &server{accountFile: host.accountFile, loginRequests: make(chan loginTicket, 1)}
+	restored.restoreAccount()
+	if !restored.account.view.KeyRequired || restored.account.view.Selected != 7 {
+		t.Fatalf("restore lost the required-key state: %+v", restored.account.view)
+	}
+}
+
 func TestTapnowEditBoundModel(t *testing.T) {
 	host, msg := pairedHostModels(t, `[{"id":"gpt-6.1-sol","on":true},{"id":"gpt-6.3-astra","on":true}]`)
 	first := managedReply(t, host, msg, true)
@@ -100,4 +241,13 @@ func TestTapnowEditBoundModel(t *testing.T) {
 	}
 	msg.Grant = first.Grant
 	managedReply(t, host, msg, false)
+}
+
+func TestTapnowOwnerStaysPendingUntilRequiredKeyIsConsistent(t *testing.T) {
+	host, _ := pairedHostModels(t, `[]`)
+	host.account.view.Selected = 7
+	host.account.view.KeyRequired = true
+	if owner := host.tapnowOwner(); owner != "pending" {
+		t.Fatalf("TapNow accepted a partially applied account Key: %q", owner)
+	}
 }

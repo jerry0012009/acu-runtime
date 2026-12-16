@@ -54,6 +54,7 @@ type accountView struct {
 
 type accountState struct {
 	keyRevision  uint64
+	keyOperation sync.Mutex
 	mu           sync.Mutex
 	view         accountView
 	bearer       string
@@ -440,6 +441,7 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 	if ticket.Restore {
 		host.account.mu.Lock()
 		view.Selected = host.account.view.Selected
+		view.KeyRequired = host.account.view.KeyRequired
 		host.account.mu.Unlock()
 	}
 	autoConnect := !ticket.Restore && !ticket.Preferences
@@ -466,9 +468,12 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 	} else if autoConnect && defaultID == 0 {
 		view.Error = "账号下没有可用 Key，请在网站创建后重新登录。"
 	}
+	// Finish any old account provider write before the new identity becomes active.
+	host.account.keyOperation.Lock()
 	host.account.mu.Lock()
 	if host.account.ticket.State != ticket.State || time.Now().After(ticket.Expires) {
 		host.account.mu.Unlock()
+		host.account.keyOperation.Unlock()
 		return errors.New("此登录已取消，请使用最新的登录窗口")
 	}
 	view.ConnectingKey = defaultID > 0
@@ -480,24 +485,43 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 	host.account.renewalError = false
 	host.account.mu.Unlock()
 	if defaultID > 0 {
-		if err := host.applyAccountKey(ctx, defaultID, revision); err != nil {
+		if err := host.applyAccountKeyLocked(ctx, defaultID, revision); err != nil {
 			host.account.mu.Lock()
 			if host.account.session.State == ticket.State && host.account.view.Selected == 0 && host.account.keyRevision == revision {
 				host.account.view.ConnectingKey = false
 				host.account.view.Error = "已登录，但默认 Key 未连接，请在工作台选择可用 Key：" + err.Error()
 			}
 			host.account.mu.Unlock()
+			if disableErr := host.disableAccountProvider(ctx); disableErr != nil {
+				host.account.mu.Lock()
+				if host.account.session.State == ticket.State && host.account.keyRevision == revision {
+					host.account.view.Error += "；旧 ACU 线路暂停失败，请勿继续使用。"
+				}
+				host.account.mu.Unlock()
+			}
+		}
+	} else if ticket.Switch && autoConnect {
+		if err := host.disableAccountProvider(ctx); err != nil {
+			host.account.mu.Lock()
+			if host.account.session.State == ticket.State && host.account.keyRevision == revision {
+				host.account.view.Error = "新账号没有可用 Key，旧 ACU 连接未能暂停；请勿继续使用，先在工作台选择可用 Key。"
+			}
+			host.account.mu.Unlock()
 		}
 	}
+	host.account.keyOperation.Unlock()
 	host.rememberAccount()
 	return nil
 }
 
 func (host *server) useAccountKey(ctx context.Context, selected int) error {
-	return host.applyAccountKey(ctx, selected, 0)
+	host.account.keyOperation.Lock()
+	err := host.applyAccountKeyLocked(ctx, selected, 0)
+	host.account.keyOperation.Unlock()
+	return err
 }
 
-func (host *server) applyAccountKey(ctx context.Context, selected int, revision uint64) error {
+func (host *server) applyAccountKeyLocked(ctx context.Context, selected int, revision uint64) error {
 	a := &host.account
 	a.mu.Lock()
 	view := a.view
@@ -538,6 +562,18 @@ func (host *server) applyAccountKey(ctx context.Context, selected int, revision 
 		return current()
 	}
 	if err := host.saveConnection(ctx, site, revealed.Key, guard); err != nil {
+		var saved *connectionSavedError
+		if errors.As(err, &saved) {
+			host.account.mu.Lock()
+			if current() {
+				a.view.Selected = selected
+				a.view.ConnectingKey = false
+				a.view.KeyRequired = true
+				a.view.Error = "Key 已写入，但模型列表尚未同步；请重新选择此 Key 后再连接。"
+			}
+			host.account.mu.Unlock()
+			host.rememberAccount()
+		}
 		return err
 	}
 	host.account.mu.Lock()
@@ -551,6 +587,16 @@ func (host *server) applyAccountKey(ctx context.Context, selected int, revision 
 	host.account.mu.Unlock()
 	host.rememberAccount()
 	return nil
+}
+
+func (host *server) disableAccountProvider(ctx context.Context) error {
+	host.networkMu.Lock()
+	defer host.networkMu.Unlock()
+	p, err := host.configuredProvider(ctx)
+	if err != nil || p.ID == "" || p.Off {
+		return err
+	}
+	return host.kernel.exchange(ctx, http.MethodPost, "/api/provider/off", map[string]string{"id": networkProviderID}, nil)
 }
 
 func acuConnectionFields(route networkRoute, key string) map[string]any {
@@ -584,6 +630,8 @@ func (host *server) listConnectionModels(ctx context.Context, route networkRoute
 }
 
 func (host *server) saveACUConnection(ctx context.Context, address, key string) error {
+	host.account.keyOperation.Lock()
+	defer host.account.keyOperation.Unlock()
 	host.account.mu.Lock()
 	host.account.keyRevision++
 	host.account.view.ConnectingKey = false
@@ -594,6 +642,11 @@ func (host *server) saveACUConnection(ctx context.Context, address, key string) 
 func validConnectionKey(key string) bool {
 	return key != "" && len(key) <= 4096 && !strings.ContainsAny(key, "\r\n\t ,")
 }
+
+type connectionSavedError struct{ err error }
+
+func (err *connectionSavedError) Error() string { return err.err.Error() }
+func (err *connectionSavedError) Unwrap() error { return err.err }
 
 func (host *server) saveConnection(ctx context.Context, address, key string, accountCurrent func() bool) error {
 	base, err := acuBase(address)
@@ -656,13 +709,13 @@ func (host *server) saveConnection(ctx context.Context, address, key string, acc
 	host.networkRevision++
 	if existing.Off {
 		if err := host.kernel.exchange(ctx, http.MethodPost, "/api/provider/on", map[string]string{"id": "acu-runtime"}, nil); err != nil {
-			return err
+			return &connectionSavedError{err}
 		}
 	}
 	// The add-form list is chat-only and does not persist the native media
 	// catalog. Refresh the saved provider as the native editor does.
 	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/provider/models", map[string]string{"id": "acu-runtime"}, nil); err != nil {
-		return err
+		return &connectionSavedError{err}
 	}
 	if len(before) > 0 {
 		// The connection is already saved. A failed receipt leaves its
@@ -670,7 +723,7 @@ func (host *server) saveConnection(ctx context.Context, address, key string, acc
 		_ = host.recordNewConnection(ctx, networkProviderID, before)
 	}
 	if err := host.applyClaudeCompactsLocked(ctx); err != nil {
-		return err
+		return &connectionSavedError{err}
 	}
 	if !found && supportedNetworkBase(route.Base) && host.networkFile != "" {
 		_ = host.saveNetworkPrefs(networkPrefs{"auto", route})

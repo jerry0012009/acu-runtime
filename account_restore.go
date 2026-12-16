@@ -37,10 +37,11 @@ func (host *server) accountRestoreError(windowName, sender, top, message string)
 // Authentication cookies stay in the system WebView. This file contains no
 // access/refresh token or model API Key; it only pins the identity to restore.
 type rememberedAccount struct {
-	Site      string `json:"site"`
-	UserID    int    `json:"userId"`
-	SessionID string `json:"sessionId"`
-	Selected  int    `json:"selected"`
+	Site        string `json:"site"`
+	UserID      int    `json:"userId"`
+	SessionID   string `json:"sessionId"`
+	Selected    int    `json:"selected"`
+	KeyRequired bool   `json:"keyRequired,omitempty"`
 }
 
 func (host *server) rememberAccount() {
@@ -50,7 +51,8 @@ func (host *server) rememberAccount() {
 		return
 	}
 	host.account.mu.Lock()
-	value := rememberedAccount{host.account.view.Site, host.account.userID, host.account.sessionID, host.account.view.Selected}
+	value := rememberedAccount{Site: host.account.view.Site, UserID: host.account.userID, SessionID: host.account.sessionID,
+		Selected: host.account.view.Selected, KeyRequired: host.account.view.KeyRequired}
 	valid := host.account.view.LoggedIn
 	host.account.mu.Unlock()
 	if !valid {
@@ -71,6 +73,8 @@ func (host *server) rememberAccount() {
 }
 
 func (host *server) forgetAccount() {
+	host.account.keyOperation.Lock()
+	defer host.account.keyOperation.Unlock()
 	host.accountFileMu.Lock()
 	defer host.accountFileMu.Unlock()
 	host.account.mu.Lock()
@@ -106,7 +110,7 @@ func (host *server) restoreAccount() {
 	ticket := loginTicket{Site: site, State: secret(), Restore: true, SessionID: saved.SessionID, Expires: time.Now().Add(10 * time.Minute)}
 	host.account.mu.Lock()
 	host.account.userID, host.account.sessionID = saved.UserID, saved.SessionID
-	host.account.view = accountView{Site: site, Selected: saved.Selected}
+	host.account.view = accountView{Site: site, Selected: saved.Selected, KeyRequired: saved.KeyRequired}
 	host.account.ticket = ticket
 	host.account.mu.Unlock()
 	select {

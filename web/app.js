@@ -243,7 +243,7 @@ function kernelBanner() {
 }
 
 function activeChoice() {
-  if (ui.status?.account?.connectingKey || (ui.status?.account?.keyRequired && ui.providerSelection === null)) return;
+  if (ui.status?.account?.connectingKey || ui.status?.account?.keyRequired) return;
   const connection = ui.status?.connection || {};
   const provider = ui.providerSelection === null ? connection.provider : ui.providerSelection;
   if (provider === connection.provider && !connection.configured) return;

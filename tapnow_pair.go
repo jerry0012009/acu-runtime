@@ -30,7 +30,7 @@ func (host *server) tapnowOwner() string {
 	if !a.view.LoggedIn {
 		return ""
 	}
-	if a.userID <= 0 || a.view.Selected <= 0 || a.bearer == "" || a.expires <= time.Now().Unix() || (a.ticket.State != "" && time.Now().Before(a.ticket.Expires)) {
+	if a.userID <= 0 || a.view.KeyRequired || a.view.ConnectingKey || a.view.Selected <= 0 || a.bearer == "" || a.expires <= time.Now().Unix() || (a.ticket.State != "" && time.Now().Before(a.ticket.Expires)) {
 		return "pending"
 	}
 	for _, k := range a.view.Keys {
