@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.1.184"
+const appVersion = "0.1.185"
 const updateRepository = "https://github.com/jerry0012009/acu-runtime"
 const updateAPI = "https://api.github.com/repos/jerry0012009/acu-runtime/releases/latest"
 const updateDownloadCDN = "https://cdn.gh-proxy.com/" // Same mirror as the website installer downloads.
@@ -137,7 +137,7 @@ func downloadUpdatePackageWithStallTimeout(ctx context.Context, client *http.Cli
 		// A healthy mirror needs enough time for a full installer on slower links.
 		timeout := 5 * time.Minute
 		if strings.HasPrefix(source, updateRepository+"/") {
-			timeout = 45 * time.Second
+			timeout = 180 * time.Second
 		}
 		attempt, cancel := context.WithTimeout(ctx, timeout)
 		if progress != nil {
