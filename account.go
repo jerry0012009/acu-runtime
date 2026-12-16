@@ -438,16 +438,17 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 		view.Selected = host.account.view.Selected
 		host.account.mu.Unlock()
 	}
+	autoConnect := !ticket.Restore && !ticket.Preferences && !ticket.Switch
 	for _, key := range listed.Items {
 		available := key.ID > 0 && key.Status == 1 && (key.Expired <= 0 || key.Expired > time.Now().Unix()) && (key.Unlimited || key.Remaining > 0)
 		view.Keys = append(view.Keys, accountKey{ID: key.ID, Name: key.Name, Available: available})
-		if view.Selected == 0 && available && !ticket.Restore && !ticket.Preferences {
+		if autoConnect && view.Selected == 0 && available {
 			view.Selected = key.ID
 		}
 	}
 	if keyError != nil {
 		view.Error = "账号已登录，但 Key 列表读取失败；可重试登录或直接使用 API Key。"
-	} else if view.Selected == 0 && !ticket.Restore && !ticket.Preferences {
+	} else if autoConnect && view.Selected == 0 {
 		view.Error = "账号下没有可用 Key，请在网站创建后重新登录。"
 	}
 	host.account.mu.Lock()
@@ -459,7 +460,7 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 	host.account.session, host.account.userID, host.account.sessionID = ticket, user.ID, input.SessionID
 	host.account.renewalError = false
 	host.account.mu.Unlock()
-	if view.Selected > 0 && !ticket.Restore && !ticket.Preferences {
+	if autoConnect && view.Selected > 0 {
 		if err := host.useAccountKey(ctx, view.Selected); err != nil {
 			host.account.mu.Lock()
 			host.account.view.Error = "已登录，但默认 Key 未连接：" + err.Error()
