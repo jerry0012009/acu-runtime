@@ -35,22 +35,25 @@ type accountKey struct {
 }
 
 type accountView struct {
-	Identity    string       `json:"identity,omitempty"`
-	LoggedIn    bool         `json:"loggedIn"`
-	Username    string       `json:"username,omitempty"`
-	Site        string       `json:"site,omitempty"`
-	Keys        []accountKey `json:"keys"`
-	Total       int          `json:"total"`
-	Selected    int          `json:"selected"`
-	Pending     bool         `json:"pending"`
-	WindowReady bool         `json:"windowReady"`
-	Refreshing  bool         `json:"refreshing"`
-	Restoring   bool         `json:"restoring"`
-	NeedsLogin  bool         `json:"needsLogin,omitempty"`
-	Error       string       `json:"error,omitempty"`
+	ConnectingKey bool         `json:"connectingKey,omitempty"`
+	KeyRequired   bool         `json:"keyRequired,omitempty"`
+	Identity      string       `json:"identity,omitempty"`
+	LoggedIn      bool         `json:"loggedIn"`
+	Username      string       `json:"username,omitempty"`
+	Site          string       `json:"site,omitempty"`
+	Keys          []accountKey `json:"keys"`
+	Total         int          `json:"total"`
+	Selected      int          `json:"selected"`
+	Pending       bool         `json:"pending"`
+	WindowReady   bool         `json:"windowReady"`
+	Refreshing    bool         `json:"refreshing"`
+	Restoring     bool         `json:"restoring"`
+	NeedsLogin    bool         `json:"needsLogin,omitempty"`
+	Error         string       `json:"error,omitempty"`
 }
 
 type accountState struct {
+	keyRevision  uint64
 	mu           sync.Mutex
 	view         accountView
 	bearer       string
@@ -337,6 +340,7 @@ func (host *server) beginAccountLogin(response http.ResponseWriter, request *htt
 	ticket := loginTicket{Site: site, State: secret(), Register: input.Register, Switch: input.Switch, Preferences: input.Preferences, Expires: time.Now().Add(10 * time.Minute)}
 	host.account.mu.Lock()
 	host.account.ticket = ticket
+	host.account.keyRevision++
 	host.account.view.Error = ""
 	host.account.view.WindowReady = false
 	host.account.mu.Unlock()
@@ -438,17 +442,28 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 		view.Selected = host.account.view.Selected
 		host.account.mu.Unlock()
 	}
-	autoConnect := !ticket.Restore && !ticket.Preferences && !ticket.Switch
+	autoConnect := !ticket.Restore && !ticket.Preferences
+	defaultID := 0
 	for _, key := range listed.Items {
 		available := key.ID > 0 && key.Status == 1 && (key.Expired <= 0 || key.Expired > time.Now().Unix()) && (key.Unlimited || key.Remaining > 0)
 		view.Keys = append(view.Keys, accountKey{ID: key.ID, Name: key.Name, Available: available})
-		if autoConnect && view.Selected == 0 && available {
-			view.Selected = key.ID
+		if autoConnect && available && defaultID == 0 {
+			defaultID = key.ID
+		}
+	}
+	if ticket.Switch && autoConnect {
+		for _, key := range view.Keys {
+			name := strings.ToLower(strings.Join(strings.Fields(key.Name), ""))
+			if key.Available && (name == "defaultapikey" || name == "默认key" || name == "默认apikey" || name == "defaultkey") {
+				defaultID = key.ID
+				break
+			}
 		}
 	}
 	if keyError != nil {
+		defaultID = 0
 		view.Error = "账号已登录，但 Key 列表读取失败；可重试登录或直接使用 API Key。"
-	} else if autoConnect && view.Selected == 0 {
+	} else if autoConnect && defaultID == 0 {
 		view.Error = "账号下没有可用 Key，请在网站创建后重新登录。"
 	}
 	host.account.mu.Lock()
@@ -456,14 +471,21 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 		host.account.mu.Unlock()
 		return errors.New("此登录已取消，请使用最新的登录窗口")
 	}
+	view.ConnectingKey = defaultID > 0
+	view.KeyRequired = ticket.Switch && autoConnect
+	host.account.keyRevision++
+	revision := host.account.keyRevision
 	host.account.bearer, host.account.expires, host.account.view, host.account.ticket = input.AccessToken, input.Expires, view, loginTicket{}
 	host.account.session, host.account.userID, host.account.sessionID = ticket, user.ID, input.SessionID
 	host.account.renewalError = false
 	host.account.mu.Unlock()
-	if autoConnect && view.Selected > 0 {
-		if err := host.useAccountKey(ctx, view.Selected); err != nil {
+	if defaultID > 0 {
+		if err := host.applyAccountKey(ctx, defaultID, revision); err != nil {
 			host.account.mu.Lock()
-			host.account.view.Error = "已登录，但默认 Key 未连接：" + err.Error()
+			if host.account.session.State == ticket.State && host.account.view.Selected == 0 && host.account.keyRevision == revision {
+				host.account.view.ConnectingKey = false
+				host.account.view.Error = "已登录，但默认 Key 未连接，请在工作台选择可用 Key：" + err.Error()
+			}
 			host.account.mu.Unlock()
 		}
 	}
@@ -472,17 +494,29 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 }
 
 func (host *server) useAccountKey(ctx context.Context, selected int) error {
-	view := host.account.snapshot()
+	return host.applyAccountKey(ctx, selected, 0)
+}
+
+func (host *server) applyAccountKey(ctx context.Context, selected int, revision uint64) error {
+	a := &host.account
+	a.mu.Lock()
+	view := a.view
 	available := false
 	for _, key := range view.Keys {
 		if key.ID == selected && key.Available {
 			available = true
 		}
 	}
-	if !view.LoggedIn || !available {
+	if !view.LoggedIn || !available || (revision != 0 && revision != a.keyRevision) || (a.ticket.State != "" && time.Now().Before(a.ticket.Expires)) {
+		a.mu.Unlock()
 		return errors.New("请登录后选择一个可用的 API Key")
 	}
-	host.account.mu.Lock()
+	if revision == 0 {
+		a.keyRevision++
+		revision = a.keyRevision
+		a.view.ConnectingKey = false
+	}
+	identity := a.loginIdentity()
 	bearer, site := host.account.bearer, host.account.view.Site
 	expires := host.account.expires
 	host.account.mu.Unlock()
@@ -495,10 +529,23 @@ func (host *server) useAccountKey(ctx context.Context, selected int) error {
 	if err := host.cloudJSON(ctx, http.MethodPost, site+"/api/token/"+strconv.Itoa(selected)+"/key", bearer, &revealed); err != nil {
 		return err
 	}
-	if err := host.saveConnection(ctx, site, revealed.Key, true); err != nil {
+	current := func() bool {
+		return a.view.LoggedIn && a.keyRevision == revision && a.loginIdentity() == identity && a.expires > time.Now().Unix()
+	}
+	guard := func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return current()
+	}
+	if err := host.saveConnection(ctx, site, revealed.Key, guard); err != nil {
 		return err
 	}
 	host.account.mu.Lock()
+	if !current() {
+		a.mu.Unlock()
+		return errors.New("账号或 Key 已切换，请重新确认")
+	}
+	a.view.ConnectingKey, a.view.KeyRequired = false, false
 	host.account.view.Selected = selected
 	host.account.view.Error = ""
 	host.account.mu.Unlock()
@@ -537,14 +584,18 @@ func (host *server) listConnectionModels(ctx context.Context, route networkRoute
 }
 
 func (host *server) saveACUConnection(ctx context.Context, address, key string) error {
-	return host.saveConnection(ctx, address, key, false)
+	host.account.mu.Lock()
+	host.account.keyRevision++
+	host.account.view.ConnectingKey = false
+	host.account.mu.Unlock()
+	return host.saveConnection(ctx, address, key, nil)
 }
 
 func validConnectionKey(key string) bool {
 	return key != "" && len(key) <= 4096 && !strings.ContainsAny(key, "\r\n\t ,")
 }
 
-func (host *server) saveConnection(ctx context.Context, address, key string, keepAddress bool) error {
+func (host *server) saveConnection(ctx context.Context, address, key string, accountCurrent func() bool) error {
 	base, err := acuBase(address)
 	if err != nil {
 		return err
@@ -572,7 +623,7 @@ func (host *server) saveConnection(ctx context.Context, address, key string, kee
 		if err != nil {
 			return errors.New("已有同名模型来源，请先在高级配置中检查，未覆盖原配置")
 		}
-		if keepAddress {
+		if accountCurrent != nil {
 			route.Base = existingBase
 		}
 	}
@@ -595,6 +646,9 @@ func (host *server) saveConnection(ctx context.Context, address, key string, kee
 				before[agent.ID] = catalog
 			}
 		}
+	}
+	if accountCurrent != nil && !accountCurrent() {
+		return errors.New("账号或 Key 已切换，未应用旧设置")
 	}
 	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/provider/save", body, nil); err != nil {
 		return err

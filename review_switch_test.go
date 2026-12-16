@@ -11,10 +11,9 @@ import (
 	"time"
 )
 
-func TestReviewSwitchPreservesExistingRuntimeKey(t *testing.T) {
-	const oldKey = "fixture-existing-key"
+func TestReviewSwitchAutomaticallyAppliesDefaultKey(t *testing.T) {
 	const newKey = "fixture-new-account-key"
-	activeKey := oldKey
+	activeKey := "fixture-existing-key"
 	providerWrites := 0
 	host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
@@ -39,7 +38,9 @@ func TestReviewSwitchPreservesExistingRuntimeKey(t *testing.T) {
 		case "/api/user/self":
 			return cloudFixture(`{"success":true,"data":{"id":42,"username":"fixture-new"}}`), nil
 		case "/api/token/":
-			return cloudFixture(`{"success":true,"data":{"total":1,"items":[{"id":7,"status":1,"unlimited_quota":true}]}}`), nil
+			return cloudFixture(`{"success":true,"data":{"total":2,"items":[{"id":9,"name":"Other","status":1,"unlimited_quota":true},{"id":7,"name":"Default API Key","status":1,"unlimited_quota":true}]}}`), nil
+		case "/api/token/9/key":
+			return cloudFixture(`{"success":true,"data":{"key":"fixture-other"}}`), nil
 		case "/api/token/7/key":
 			return cloudFixture(`{"success":true,"data":{"key":"` + newKey + `"}}`), nil
 		default:
@@ -68,14 +69,35 @@ func TestReviewSwitchPreservesExistingRuntimeKey(t *testing.T) {
 	if username := host.account.snapshot().Username; username != "fixture-new" {
 		t.Fatalf("expected new username, got %s", username)
 	}
-	if activeKey != oldKey || providerWrites != 0 {
-		t.Fatalf("switch login changed the existing Runtime key: new key active %t, provider writes %d", activeKey == newKey, providerWrites)
+	if activeKey != newKey || providerWrites != 1 || host.account.snapshot().Selected != 7 {
+		t.Fatalf("switch login did not apply the default Key once: selected %d, writes %d", host.account.snapshot().Selected, providerWrites)
 	}
-	request = httptest.NewRequest(http.MethodPost, "http://"+host.host+"/runtime/connection", strings.NewReader(`{"id":7}`))
-	request.Header.Set("X-ACU-Token", host.token)
-	response = httptest.NewRecorder()
-	host.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || activeKey != newKey || providerWrites != 1 || host.account.snapshot().Selected != 7 {
-		t.Fatalf("explicit Key selection was not applied once: status %d, selected %d, writes %d", response.Code, host.account.snapshot().Selected, providerWrites)
+	if err := host.useAccountKey(context.Background(), 9); err != nil || activeKey != "fixture-other" || providerWrites != 2 || host.account.snapshot().Selected != 9 {
+		t.Fatal("manual selection must supersede the default")
 	}
+}
+
+func TestTapnowEditBoundModel(t *testing.T) {
+	host, msg := pairedHostModels(t, `[{"id":"gpt-6.1-sol","on":true},{"id":"gpt-6.3-astra","on":true}]`)
+	first := managedReply(t, host, msg, true)
+	msg.Grant, msg.Action = first.Grant, "commit"
+	managedReply(t, host, msg, true)
+	msg.Action, msg.Model = "pair", "unavailable"
+	managedReply(t, host, msg, false)
+	msg.Model = "gpt-6.1-sol"
+	host.account.userID++
+	managedReply(t, host, msg, false)
+	host.account.userID--
+	second := managedReply(t, host, msg, true)
+	if second.Settings.Model != msg.Model || second.Grant == first.Grant {
+		t.Fatal("edit not applied")
+	}
+	msg.Action, msg.Grant, msg.Model = "commit", second.Grant, ""
+	managedReply(t, host, msg, true)
+	msg.Action = "restore"
+	if managedReply(t, host, msg, true).Settings.Model != "gpt-6.1-sol" {
+		t.Fatal("edit lost")
+	}
+	msg.Grant = first.Grant
+	managedReply(t, host, msg, false)
 }

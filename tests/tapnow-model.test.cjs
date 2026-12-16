@@ -4,15 +4,15 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function fixture(models, state = {}) {
+function fixture(models, state = {}, account) {
   const listeners = {};
   let choice = { id:'acu', models };
-  const ctx = vm.createContext({ setTimeout, clearTimeout });
+  const ctx = vm.createContext({ setTimeout, clearTimeout, setInterval, clearInterval });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/tapnow.js'),'utf8'),ctx);
-  const source = fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8');
-  const recommendations = vm.runInContext(source.slice(source.indexOf('const defaultACURecommendations'), source.indexOf('function defaultSetupModel')) + '\ntapnowRecommendedModels', ctx);
-  const component = ctx.createACUTapnow({app:{addEventListener:(name,fn)=>listeners[name]=fn},ui:{status:{desktop:true}},request:async()=>state,render(){},activeChoice:()=>choice,recommendedModels:recommendations,escapeHTML:String,icon:()=>'',toast(){}});
-  return {component,listeners,setChoice:value=>choice=value};
+  const calls=[];
+  const component = ctx.createACUTapnow({app:{addEventListener:(name,fn)=>listeners[name]=fn},ui:{status:{desktop:true,account}},request:async(url,opts)=>{if(opts) calls.push(JSON.parse(opts.body));return state;},render(){},activeChoice:()=>choice,escapeHTML:String,icon:()=>'',toast(){}});
+  const connect=()=>listeners.click({target:{closest:()=>({dataset:{tapnow:'connect',edition:'companion'}})}});
+  return {component,connect,calls,setChoice:value=>choice=value};
 }
 
 test('bound model, available update and Chrome reload are distinct from setup', async () => {
@@ -20,7 +20,7 @@ test('bound model, available update and Chrome reload are distinct from setup', 
   const f = fixture(['gpt-6.3-astra','gpt-6.1-sol'], {editions:[e]});
   await f.component.load();
   const ready = f.component.html();
-  assert.match(ready, /value="gpt-6.1-sol" selected/);
+  assert.doesNotMatch(ready, /tapnow-model|gpt-6.1-sol|副驾驶模型/);
   assert.match(ready, /设置完成/);
   assert.doesNotMatch(ready, /data-tapnow="configure"|重新连接|更新并配置/);
   e.latest = '0.1.39'; e.update = true;
@@ -37,35 +37,25 @@ test('bound model, available update and Chrome reload are distinct from setup', 
   assert.match(f.component.html(), /更新插件/);
   e.update = false;
   e.connection = 'configured';
-  f.listeners.change({target:{id:'tapnow-model',value:'gpt-6.3-astra'}});
-  assert.match(f.component.html(), /应用设置/);
+  f.component.html();
+  await f.connect();
+  assert.equal(f.calls.at(-1).model,'gpt-6.1-sol');
 });
 
-test('TapNow recommends GPT-6.1 Sol independently of the generic acu-auto recommendation',()=>{
-  const f=fixture(['acu-auto','gpt-6.1-sol']);
-  assert(f.component.html().includes('value="gpt-6.1-sol" selected'));
-  assert(!f.component.html().includes('value="acu-auto" selected'));
-  f.listeners.change({target:{id:'tapnow-model',value:'acu-auto'}});
-  assert(f.component.html().includes('value="acu-auto" selected'),'explicit model remains on rerender');
-  f.setChoice({id:'other-key',models:['acu-auto','gpt-6.1-sol']});
-  assert(f.component.html().includes('value="gpt-6.1-sol" selected'));
+test('connection selects Astra then available fallback without a picker',async()=>{
+  for (const models of [['acu-auto','gpt-6.1-sol','gpt-6.3-astra'],['acu-auto','gpt-6.1-sol'],['acu-auto'],['other']]) {
+    const f=fixture(models);
+    assert.doesNotMatch(f.component.html(),/tapnow-model|gpt-6|副驾驶模型/);
+    await f.connect();
+    assert.equal(f.calls[0].model,models.at(-1));
+  }
+  assert.match(fixture([]).component.html(),/暂无可用模型/);
 });
 
-test('Astra takes priority, with an enabled fallback and a stable explicit choice',()=>{
-  const f=fixture(['acu-auto','gemini-4-neon','gpt-6.1-sol','gpt-6.3-astra']);
-  assert(f.component.html().includes('value="gpt-6.3-astra" selected'));
-  const recommended = f.component.html().match(/<optgroup label="推荐模型">(.*?)<\/optgroup>/)[1];
-  assert.match(recommended, /value="gemini-4-neon"/);
-  assert.match(recommended, /value="gpt-6.3-astra"/);
-  assert(!f.component.html().includes('value="acu-auto" selected'));
-  f.listeners.change({target:{id:'tapnow-model',value:'acu-auto'}});
-  assert(f.component.html().includes('value="acu-auto" selected'));
-  f.setChoice({id:'other',models:['gemini-4-neon','acu-auto']});
-  assert(f.component.html().includes('value="acu-auto" selected'));
-  f.setChoice({id:'other',models:['gemini-4-neon']});
-  assert(f.component.html().includes('value="gemini-4-neon" selected'));
-  f.setChoice({id:'other',models:[]});
-  assert(f.component.html().includes('value="" selected disabled'));
+test('a switched account without a key cannot show waiting or configuration',()=>{
+  const f=fixture(['acu-auto'],{},{loggedIn:true,selected:0,keys:[]});
+  assert.match(f.component.html(),/返回账号设置/);
+  assert.doesNotMatch(f.component.html(),/等待插件确认|一键配置/);
 });
 
 test('a source without an eligible endpoint leaves Companion setup unavailable',()=>{

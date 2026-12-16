@@ -1,8 +1,8 @@
 (() => {
-  globalThis.createACUTapnow = ({ app, ui, request, render, activeChoice, recommendedModels, escapeHTML: esc, icon, toast }) => {
+  globalThis.createACUTapnow = ({ app, ui, request, render, activeChoice, escapeHTML: esc, icon, toast }) => {
     let state = null, loaded = false, loading = false, operation = '', error = '', model = '', provider = '', timer = null, generation = 0;
     const steps = {}, copied = {}, labels = { companion: 'TapNow 副驾驶', backup: '资产备份（可选）' };
-    let backupOpen = false, explicit = '', account = '';
+    let backupOpen = false, account = '';
     const extensionsAddress = 'chrome://extensions/';
     const post = (action, body = {}) => request(`/runtime/tapnow/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const waiting = e => ['waiting', 'saving', 'reload'].includes(e.connection);
@@ -68,28 +68,25 @@
       const identity = ui.status?.account;
       const current = JSON.stringify([identity?.site, identity?.username, identity?.selected, identity?.loggedIn]);
       if (account && account !== current) { state = null; loaded = false; clearTimeout(timer); }
-      if (account !== current || choice?.id !== provider) explicit = '';
       account = current;
       provider = choice?.id || '';
       const editions = state?.editions || [{ edition:'companion' }, { edition:'backup' }];
       const bound = editions.find(e => e.edition === 'companion' && e.provider === provider);
       const models = choice?.models || [];
-      if (!models.includes(explicit)) explicit = '';
-      model = [explicit, bound?.model, 'gpt-6.3-astra', 'gpt-6.1-sol', 'acu-auto'].find(m => m && models.includes(m)) || models[0] || '';
+      model = [bound?.model, 'gpt-6.3-astra', 'gpt-6.1-sol', 'acu-auto'].find(m => m && models.includes(m)) || models[0] || '';
       const disabled = e => operation || state?.busy || !ui.status?.desktop || e.edition === 'companion' && (!choice || !model);
-      const preferred = new Set(recommendedModels(choice));
-      const options = (choice?.models || []).map(m => ({ preferred: preferred.has(m), html: `<option value="${esc(m)}" ${m === model ? 'selected' : ''}>${esc(m)}</option>` }));
-      const groups = [[true, '推荐模型'], [false, '其他可选']].map(([recommended, label]) => {
-        const rows = options.filter(option => option.preferred === recommended).map(option => option.html).join('');
-        return rows ? `<optgroup label="${label}">${rows}</optgroup>` : '';
-      }).join('');
-      const modelControl = choice ? `<div class="tapnow-config"><label for="tapnow-model">副驾驶模型</label><select id="tapnow-model" ${operation || state?.busy ? 'disabled' : ''}>${!model ? '<option value="" selected disabled>请选择模型</option>' : ''}${groups}</select></div><p class="tapnow-note">节点检测使用所选 API Key，可能产生费用。</p>` : `<p class="tapnow-note">${selectedChoice ? '副驾驶需要 ACU Responses 或 Chat API 地址。' : '连接 ACU 后可配置副驾驶。'}</p>`;
+      const keyPending = identity?.loggedIn && !identity.keys?.some(k => k.available && k.id === identity.selected);
+      const modelControl = choice ? `<p class="tapnow-note">${model ? '节点检测使用所选 API Key，可能产生费用。' : '当前 Key 暂无可用模型，请更换 Key。'}</p>` : `<p class="tapnow-note">${selectedChoice ? '副驾驶需要 ACU Responses 或 Chat API 地址。' : '连接 ACU 后可配置副驾驶。'}</p>`;
       return `<div class="tapnow-agent" data-agent="tapnow">${error ? `<p class="tapnow-error" role="alert">${esc(error)} <button class="text-button" data-tapnow="refresh">重试</button></p>` : ''}${loading ? '<p role="status">读取中</p>' : ''}
         <div class="tapnow-editions">${editions.map(e => {
           const preparing = state?.preparing === e.edition || operation === `configure:${e.edition}`;
           const phase = state?.phase === 'preparing-video' ? '准备视频读取工具…' : state?.phase === 'downloading' ? '下载并准备插件…' : state?.phase === 'registering' ? '准备连接…' : '检查更新…';
           const status = preparing ? phase : e.update ? `文件已准备 · ${esc(e.prepared)}；可更新至 ${esc(e.latest)}` : e.connection === 'reload' ? `已更新至 ${esc(e.prepared)}，请在 Chrome 重新加载` : e.connection === 'configured' ? `已连接 · ${esc(e.version || '')}` : e.edition === 'backup' && !steps.backup ? '可独立开启，不影响副驾驶' : e.connection === 'saving' ? '正在连接…' : waiting(e) ? '等待插件确认' : e.connection === 'expired' ? '连接已过期，可重新连接' : e.connection === 'error' ? '连接未完成，请重试' : e.prepared ? '待连接' : '未开启';
           const companion = e.edition === 'companion';
+          if (companion && (keyPending || identity?.pending || identity?.needsLogin)) {
+            const notice = identity.pending ? '正在确认登录…' : identity.needsLogin ? '登录已过期，请在工作台重新登录。' : identity.connectingKey ? '正在连接当前账号的 Key…' : identity.error || '请在工作台选择当前账号的可用 Key。';
+            return `<section class="tapnow-edition tapnow-companion" aria-label="TapNow 副驾驶"><h3>TapNow 副驾驶</h3><p class="tapnow-state" role="status">${esc(notice)}</p>${identity.pending || identity.connectingKey ? '' : '<button class="button secondary" data-tapnow="account">返回账号设置</button>'}</section>`;
+          }
           const ready = e.connection === 'configured';
           const showConfigure = e.update || (!ready && (!waiting(e) || !companion && !steps.backup));
           const label = e.update ? ready || e.connection === 'reload' ? '更新插件' : '更新并配置' : companion ? '一键配置' : '配置备份';
@@ -101,10 +98,14 @@
         }).join('')}</div></div>`;
     }
     app.addEventListener('toggle', event => { if (event.target.matches?.('.tapnow-backup')) backupOpen = event.target.open; }, true);
-    app.addEventListener('change', event => { if (event.target.id === 'tapnow-model') { explicit = model = event.target.value; render(); } });
     app.addEventListener('click', async event => {
       const target = event.target.closest?.('[data-tapnow]'); if (!target || target.disabled) return;
       const action = target.dataset.tapnow, edition = target.dataset.edition;
+      if (action === 'account') {
+        app.querySelector('#home-connection')?.scrollIntoView({block:'center'});
+        app.querySelector('.login-button, #quick-key')?.focus();
+        return;
+      }
       const e = state?.editions?.find(item=>item.edition===edition);
       if (operation && action !== 'cancel' || ui.applying || ui.accountBusy) return;
       if (action === 'copy-address' || action === 'copy') {

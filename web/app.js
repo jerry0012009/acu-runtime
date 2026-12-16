@@ -35,7 +35,7 @@ const nativeViews = new Set(['agents', 'providers', 'settings', 'library', 'usag
 const billing = globalThis.createACUBilling?.({ app, ui, request, navigation, escapeHTML, icon });
 const preferences = globalThis.createACUPreferences?.({ app, ui, request, navigation, escapeHTML });
 const workReview = globalThis.createACUWorkReview?.({ app, ui, request, navigation, escapeHTML, icon });
-const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, recommendedModels: tapnowRecommendedModels, escapeHTML, icon, toast, token });
+const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, escapeHTML, icon, toast, token });
 
 
 // Display text only. Option values, refs and other identifiers never pass through this.
@@ -171,6 +171,7 @@ async function refreshStatus(rescan, quiet) {
     }
     if (ui.status.connection?.known && ui.providerSelection !== null && !(ui.status.connection.choices || []).some(choice => choice.id === ui.providerSelection)) ui.providerSelection = '';
     if (previousAccount?.username !== ui.status.account?.username || previousAccount?.site !== ui.status.account?.site) ui.keySelection = null;
+    if (previousAccount && (previousAccount.identity !== ui.status.account?.identity || previousAccount.selected !== ui.status.account?.selected)) ui.providerSelection = null;
     if (ui.status.ready && ui.selected === null) ui.selected = new Set((ui.status.agents || []).filter(agent => agent.detected && !agent.connected).map(agent => agent.id));
     if (ui.status.desktop && !ui.autoStarted) {
       ui.autoStarted = true;
@@ -242,6 +243,7 @@ function kernelBanner() {
 }
 
 function activeChoice() {
+  if (ui.status?.account?.connectingKey || (ui.status?.account?.keyRequired && ui.providerSelection === null)) return;
   const connection = ui.status?.connection || {};
   const provider = ui.providerSelection === null ? connection.provider : ui.providerSelection;
   if (provider === connection.provider && !connection.configured) return;
@@ -274,10 +276,6 @@ function successorACUModel(choice, model) {
 }
 function recommendedModels(choice) {
   return recommendedACUModels.filter(model => choice?.models?.includes(model)).sort((a, b) => a.localeCompare(b));
-}
-
-function tapnowRecommendedModels(choice) {
-  return ['gpt-6.1-sol', ...additionalACURecommendations].filter(model => choice?.models?.includes(model));
 }
 
 function defaultSetupModel(models) {
@@ -343,6 +341,7 @@ function agentRecommendation(agent, choice, selectedModel, settings) {
 
 function compactConnection() {
   const account = ui.status?.account || {};
+  if (account.connectingKey) return `<section class="panel quick-connection" role="status">正在连接 ${escapeHTML(account.username)} 的默认 Key…</section>`;
   const choice = activeChoice();
   const choices = ui.status?.connection?.choices || [];
   const saved = ui.status?.connection?.stale || !ui.status?.ready;

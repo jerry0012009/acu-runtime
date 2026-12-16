@@ -85,6 +85,7 @@ type tapnowNativeSession struct {
 }
 
 type tapnowNativeMessage struct {
+	Model   string      `json:"model,omitempty"`
 	Call    *tapnowCall `json:"call,omitempty"`
 	Action  string      `json:"action"`
 	Origin  string      `json:"origin,omitempty"`
@@ -157,6 +158,10 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 	}
 	if !host.desktop {
 		host.json(w, 409, map[string]string{"error": "请在 ACU Runtime 桌面应用中接入"})
+		return
+	}
+	if edition == "companion" && host.tapnowOwner() == "pending" {
+		host.json(w, 409, map[string]string{"error": "当前账号的 Key 尚未就绪，请在工作台选择可用 Key"})
 		return
 	}
 	install := r.URL.Path == "/runtime/tapnow/install" || r.URL.Path == "/runtime/tapnow/configure"
