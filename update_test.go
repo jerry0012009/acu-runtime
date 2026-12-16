@@ -94,8 +94,8 @@ func (transport *updateDownloadTransport) RoundTrip(request *http.Request) (*htt
 	}
 	remaining := time.Until(deadline)
 	if request.URL.Host == "github.com" {
-		if remaining > time.Minute {
-			transport.t.Fatal("blocked direct downloads must fall back promptly")
+		if remaining < 150*time.Second || remaining > 4*time.Minute {
+			transport.t.Fatalf("direct download deadline %s does not match the 180-second limit", remaining)
 		}
 	} else if remaining < 4*time.Minute {
 		transport.t.Fatal("healthy mirror download must not be limited to 45 seconds")
