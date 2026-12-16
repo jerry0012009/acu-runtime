@@ -137,12 +137,16 @@ func TestTapnowManagedRevokedDuringRestart(t *testing.T) {
 
 func committedCompanion(t *testing.T) (*server, tapnowNativeMessage, *string) {
 	t.Helper()
+	return committedCompanionVersion(t, "0.1.38")
+}
+
+func committedCompanionVersion(t *testing.T, version string) (*server, tapnowNativeMessage, *string) {
+	t.Helper()
 	fixtureTapnowIDs(t)
 	host, msg := pairedHost(t)
 	host.videoToolPath = func(context.Context) (string, error) { return "fixture", nil }
 	host.tapnow.register = func() error { return nil }
 	host.tapnow.openStore = func(context.Context, string) error { return nil }
-	version := "0.1.38"
 	configureCatalogFixture(t, host, "companion", &version, new([]string))
 	msg.Version, msg.Origin = version, "chrome-extension://"+tapnowCompanionID+"/"
 	configureCompanion(t, host)
@@ -152,6 +156,49 @@ func committedCompanion(t *testing.T) (*server, tapnowNativeMessage, *string) {
 	managedReply(t, host, msg, true)
 	msg.Action = "restore"
 	return host, msg, &version
+}
+
+func TestTapnowManagedLegacyDetectionUpgrade(t *testing.T) {
+	host, msg, version := committedCompanionVersion(t, "0.1.37")
+	*version = "0.1.38"
+	configureCompanion(t, host)
+	msg.Version = *version
+	empty := msg
+	empty.Grant = ""
+	managedReply(t, host, empty, false)
+	msg.Action = "request"
+	msg.Call = &tapnowCall{Path: "/responses", Body: json.RawMessage(`{"model":"acu-auto"}`)}
+	bad := msg
+	bad.Grant = secret()
+	managedReply(t, host, bad, false)
+	transport, calls := host.cloudTransport, 0
+	host.cloudTransport = accountTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/responses" {
+			calls++
+		}
+		return transport.RoundTrip(r)
+	})
+	managedReply(t, host, msg, true)
+	if calls != 1 {
+		t.Fatalf("review forwarded %d times", calls)
+	}
+	managedReply(t, host, empty, false)
+	*version = "0.1.39"
+	configureCompanion(t, host)
+	msg.Action, msg.Version, msg.Call = "restore", *version, nil
+	if got := managedReply(t, host, msg, true); !got.Confirmed || got.Grant != msg.Grant || got.Settings.Model != "acu-auto" {
+		t.Fatal("receipt or settings changed")
+	}
+	host.account.userID++
+	configureCompanion(t, host)
+	managedReply(t, host, msg, false)
+	msg.Grant = ""
+	managedReply(t, host, msg, false)
+	if calls != 1 {
+		t.Fatal("rejected profile reached upstream")
+	}
+	msg.Action = "pair"
+	managedReply(t, host, msg, true)
 }
 
 func configureCompanion(t *testing.T, host *server) {

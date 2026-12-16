@@ -359,6 +359,9 @@ func (host *server) tapnowSnapshot(ctx context.Context) tapnowView {
 	g := s.grants["companion"]
 	if g != nil && g.Owner != owner {
 		e.Connection, e.Version, e.ConfirmedAt, e.ReloadRequired = "unknown", "", "", false
+	} else if host.desktop && g != nil && g.Pair == nil && g.Phase == "configured" && e.Connection == "configured" {
+		// Legacy connect/ack keeps the acknowledged selection on the grant.
+		e.Provider, e.Model = g.Provider, g.Model
 	}
 	if !host.desktop || (g != nil && (g.Phase != "configured" || g.Pair == nil)) {
 		s.Unlock()

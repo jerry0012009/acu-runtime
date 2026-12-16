@@ -75,6 +75,7 @@ type tapnowGrant struct {
 	Confirmed       time.Time
 	RequiredVersion string
 	ReloadRequired  bool
+	FirstInstall    bool
 }
 
 type tapnowNativeSession struct {
@@ -161,6 +162,7 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 	install := r.URL.Path == "/runtime/tapnow/install" || r.URL.Path == "/runtime/tapnow/configure"
 	requiredVersion := ""
 	reloadRequired := false
+	firstInstall := false
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Minute)
 	defer cancel()
 	s.Lock()
@@ -229,7 +231,10 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 				return
 			}
 			requiredVersion = catalog.Packages[edition].Version
-			reloadRequired = readTapnowManifest(filepath.Join(root, edition)) != requiredVersion
+			dir := filepath.Join(root, edition)
+			reloadRequired = readTapnowManifest(dir) != requiredVersion
+			_, statErr := os.Lstat(dir)
+			firstInstall = os.IsNotExist(statErr)
 			s.Lock()
 			s.phase = "downloading"
 			s.Unlock()
@@ -294,6 +299,10 @@ func (host *server) tapnowConnect(w http.ResponseWriter, r *http.Request, editio
 		return
 	}
 	if edition == "companion" {
+		// Only first installation can claim a desktop grant without a receipt.
+		// Replacing an existing profile requires an explicit pair in Companion.
+		_, statErr := os.Lstat(s.pairPath())
+		grant.FirstInstall = firstInstall && os.IsNotExist(statErr)
 		if owner != host.tapnowOwner() {
 			s.Unlock()
 			fail(errors.New("账号或连接已改变，请重新选择"))

@@ -126,6 +126,12 @@ func (host *server) tapnowPairConfig(ctx context.Context, provider, model string
 	return host.tapnowCredentialFromCatalog(ctx, provider, model, false)
 }
 
+func (msg tapnowNativeMessage) advancesPair(prepared, previous string) bool {
+	// 0.1.38 sends the existing receipt on detection, but not on popup restore.
+	legacyRequest := msg.Action == "request" && previous == "0.1.37" && msg.Version == "0.1.38"
+	return (msg.Action == "restore" || legacyRequest) && prepared == msg.Version && newerVersion(prepared, previous)
+}
+
 func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg tapnowNativeMessage) {
 	fail := func(text string) { host.json(w, 409, tapnowNativeReply{Error: text}) }
 	if !host.desktop {
@@ -144,7 +150,7 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 	root, err := s.directory()
 	prepared := filepath.Join(root, "companion")
 	version := readTapnowManifest(prepared)
-	upgrading := g != nil && g.Phase == "configured" && g.Pair != nil && msg.Action == "restore" && newerVersion(version, g.Version)
+	upgrading := g != nil && g.Phase == "configured" && g.Pair != nil && msg.advancesPair(version, g.Version)
 	if err != nil || (version != "" && (!tapnowPreparedIdentity(prepared, "companion") || version != msg.Version)) ||
 		(g != nil && g.RequiredVersion != "" && g.RequiredVersion != msg.Version && !upgrading) {
 		s.Unlock()
@@ -182,14 +188,14 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 	var saved *tapnowPair
 	if msg.Action != "pair" && !preparedGrant && (g == nil || (g.Pair != nil && g.Phase == "configured")) && digestPattern.MatchString(msg.Grant) {
 		pair := s.savedPair(owner)
-		if pair != nil && pair.Receipt == tapnowHash(msg.Grant) && (pair.Version == msg.Version || (msg.Action == "restore" && version == msg.Version && newerVersion(version, pair.Version))) {
+		if pair != nil && pair.Receipt == tapnowHash(msg.Grant) && (pair.Version == msg.Version || msg.advancesPair(version, pair.Version)) {
 			saved = pair
 		}
 	}
 	provider, model := networkProviderID, ""
 	if saved != nil {
 		provider, model = saved.Provider, saved.Settings.Model
-	} else if preparedGrant && (msg.Action == "pair" || msg.Grant == "") {
+	} else if preparedGrant && (msg.Action == "pair" || (msg.Action == "restore" && msg.Grant == "" && g.FirstInstall)) {
 		provider, model = g.Provider, g.Model
 	} else if msg.Action != "pair" {
 		s.Unlock()
