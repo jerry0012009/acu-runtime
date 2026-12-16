@@ -477,9 +477,13 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 		return errors.New("此登录已取消，请使用最新的登录窗口")
 	}
 	view.ConnectingKey = defaultID > 0
-	view.KeyRequired = ticket.Switch && autoConnect
+	if !ticket.Restore {
+		view.KeyRequired = ticket.Switch && autoConnect
+	}
 	host.account.keyRevision++
 	revision := host.account.keyRevision
+	previousView, previousBearer, previousExpires := host.account.view, host.account.bearer, host.account.expires
+	previousSession, previousUserID, previousSessionID := host.account.session, host.account.userID, host.account.sessionID
 	host.account.bearer, host.account.expires, host.account.view, host.account.ticket = input.AccessToken, input.Expires, view, loginTicket{}
 	host.account.session, host.account.userID, host.account.sessionID = ticket, user.ID, input.SessionID
 	host.account.renewalError = false
@@ -494,19 +498,29 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 			host.account.mu.Unlock()
 			if disableErr := host.disableAccountProvider(ctx); disableErr != nil {
 				host.account.mu.Lock()
-				if host.account.session.State == ticket.State && host.account.keyRevision == revision {
-					host.account.view.Error += "；旧 ACU 线路暂停失败，请勿继续使用。"
-				}
+				host.account.view = previousView
+				host.account.view.Error = "切换未完成：默认 Key 未连接，且旧 ACU 线路无法暂停；原账号保持不变。"
+				host.account.bearer, host.account.expires = previousBearer, previousExpires
+				host.account.session, host.account.userID, host.account.sessionID = previousSession, previousUserID, previousSessionID
+				host.account.ticket = loginTicket{}
+				host.account.keyRevision++
 				host.account.mu.Unlock()
+				host.account.keyOperation.Unlock()
+				return disableErr
 			}
 		}
 	} else if ticket.Switch && autoConnect {
 		if err := host.disableAccountProvider(ctx); err != nil {
 			host.account.mu.Lock()
-			if host.account.session.State == ticket.State && host.account.keyRevision == revision {
-				host.account.view.Error = "新账号没有可用 Key，旧 ACU 连接未能暂停；请勿继续使用，先在工作台选择可用 Key。"
-			}
+			host.account.view = previousView
+			host.account.view.Error = "切换未完成：新账号没有可用 Key，且旧 ACU 线路无法暂停；原账号保持不变。"
+			host.account.bearer, host.account.expires = previousBearer, previousExpires
+			host.account.session, host.account.userID, host.account.sessionID = previousSession, previousUserID, previousSessionID
+			host.account.ticket = loginTicket{}
+			host.account.keyRevision++
 			host.account.mu.Unlock()
+			host.account.keyOperation.Unlock()
+			return err
 		}
 	}
 	host.account.keyOperation.Unlock()

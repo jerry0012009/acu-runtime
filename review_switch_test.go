@@ -212,9 +212,78 @@ func TestReviewSwitchPartialProviderSaveStaysKeyRequiredAcrossRestore(t *testing
 		t.Fatalf("partial provider save must remain explicitly pending: %+v", view)
 	}
 	restored := &server{accountFile: host.accountFile, loginRequests: make(chan loginTicket, 1)}
+	restored.desktop = true
+	restored.kernel = host.kernel
+	restored.cloudTransport = host.cloudTransport
+	restored.cloudTransport = accountTransport(func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case "/api/user/self":
+			return cloudFixture(`{"success":true,"data":{"id":42,"username":"fixture-b"}}`), nil
+		case "/api/token/":
+			return cloudFixture(`{"success":true,"data":{"total":1,"items":[{"id":7,"name":"Default API Key","status":1,"unlimited_quota":true}]}}`), nil
+		default:
+			t.Errorf("unexpected restore cloud request %s", request.URL.Path)
+			return cloudFixture(`{}`), nil
+		}
+	})
 	restored.restoreAccount()
 	if !restored.account.view.KeyRequired || restored.account.view.Selected != 7 {
 		t.Fatalf("restore lost the required-key state: %+v", restored.account.view)
+	}
+	ticket := <-restored.loginRequests
+	message, _ := json.Marshal(map[string]any{"type": "acu-account-login", "state": ticket.State, "accessToken": "fixture-b-token",
+		"expiresAt": time.Now().Add(time.Hour).Unix(), "sessionId": "fixture-b-session"})
+	if err := restored.completeAccountLogin(context.Background(), "acu-login-"+ticket.State, ticket.Site, ticket.Site, string(message)); err != nil {
+		t.Fatal(err)
+	}
+	if !restored.account.snapshot().KeyRequired || restored.account.snapshot().Selected != 7 {
+		t.Fatalf("successful browser restore cleared required-key state: %+v", restored.account.snapshot())
+	}
+}
+
+func TestReviewSwitchIsNotCompletedWhenOldProviderCannotBeDisabled(t *testing.T) {
+	host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/providers":
+			io.WriteString(response, `{"providers":[{"id":"acu-runtime","chat":"https://acu.best/v1","key":{"set":true}}]}`)
+		case "/api/provider/off":
+			http.Error(response, "isolated disable failure", http.StatusInternalServerError)
+		default:
+			t.Errorf("unexpected kernel request %s", request.URL.Path)
+			http.NotFound(response, request)
+		}
+	}))
+	host.desktop, host.loginRequests = true, make(chan loginTicket, 1)
+	host.account.view = accountView{LoggedIn: true, Username: "fixture-a", Site: "https://acu.best", Selected: 3, Keys: []accountKey{{ID: 3, Available: true}}}
+	host.account.userID, host.account.expires, host.account.sessionID = 41, time.Now().Add(time.Hour).Unix(), "fixture-a-session"
+	host.account.session, host.account.bearer = loginTicket{State: "account-a"}, "fixture-a-token"
+	host.cloudTransport = accountTransport(func(request *http.Request) (*http.Response, error) {
+		switch request.URL.Path {
+		case "/api/user/self":
+			return cloudFixture(`{"success":true,"data":{"id":42,"username":"fixture-b"}}`), nil
+		case "/api/token/":
+			return cloudFixture(`{"success":true,"data":{"total":0,"items":[]}}`), nil
+		default:
+			t.Errorf("unexpected cloud request %s", request.URL.Path)
+			return cloudFixture(`{}`), nil
+		}
+	})
+	begin := httptest.NewRequest(http.MethodPost, "http://"+host.host+"/runtime/account/login", strings.NewReader(`{"site":"acu.best","switchAccount":true}`))
+	begin.Header.Set("X-ACU-Token", host.token)
+	response := httptest.NewRecorder()
+	host.ServeHTTP(response, begin)
+	if response.Code != http.StatusOK {
+		t.Fatal(response.Body)
+	}
+	ticket := <-host.loginRequests
+	message, _ := json.Marshal(map[string]any{"type": "acu-account-login", "state": ticket.State, "accessToken": "fixture-b-token",
+		"expiresAt": time.Now().Add(time.Hour).Unix(), "sessionId": "fixture-b-session"})
+	if err := host.completeAccountLogin(context.Background(), "acu-login-"+ticket.State, ticket.Site, ticket.Site, string(message)); err == nil {
+		t.Fatal("failed old-provider disable must reject account switch")
+	}
+	view := host.account.snapshot()
+	if view.Username != "fixture-a" || view.Selected != 3 || !view.LoggedIn || host.account.userID != 41 || host.account.session.State != "account-a" {
+		t.Fatalf("failed switch changed Runtime account: view=%+v id=%d session=%s", view, host.account.userID, host.account.session.State)
 	}
 }
 
