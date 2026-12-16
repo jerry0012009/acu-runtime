@@ -517,6 +517,9 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 				host.account.mu.Lock()
 				host.account.view = previousView
 				host.account.view.Error = "切换未完成：默认 Key 未连接，且旧 ACU 线路无法暂停；原账号保持不变。"
+				if ticket.SwitchRevoked {
+					host.account.view.Error = "切换未完成：默认 Key 未连接，且旧 ACU 线路无法暂停。原账号已退出。"
+				}
 				host.account.bearer, host.account.expires = previousBearer, previousExpires
 				host.account.session, host.account.userID, host.account.sessionID = previousSession, previousUserID, previousSessionID
 				host.account.ticket = loginTicket{}
@@ -530,7 +533,7 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 		if err := host.disableAccountProvider(ctx); err != nil {
 			host.account.mu.Lock()
 			host.account.view = previousView
-			host.account.view.Error = "切换未完成：新账号没有可用 Key，且旧 ACU 线路无法暂停；原账号保持不变。"
+			host.account.view.Error = "切换未完成：新账号没有可用 Key，且旧 ACU 线路无法暂停。原账号已退出。"
 			host.account.bearer, host.account.expires = previousBearer, previousExpires
 			host.account.session, host.account.userID, host.account.sessionID = previousSession, previousUserID, previousSessionID
 			host.account.ticket = loginTicket{}
