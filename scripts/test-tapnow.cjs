@@ -10,7 +10,7 @@ fs.mkdirSync(output, { recursive: true });
 const status = { ready: true, desktop: true, agents: [
   { id:'codex', name:'Codex', detected:true, connected:false, modelOptions:[{value:'acu/acu-auto',ref:'acu/acu-auto',label:'acu-auto'}] },
   { id:'workbuddy', name:'WorkBuddy', detected:false },
-], connection:{ known:true, configured:true, provider:'acu', choices:[{id:'acu',name:'ACU',masked:'sk-***fixture',models:['acu-auto','gpt-6.1-sol']}] }, account:{loggedIn:true,username:'demo-user',keys:[]} };
+], connection:{ known:true, configured:true, provider:'acu', choices:[{id:'acu',name:'ACU',masked:'sk-***fixture',models:['acu-auto','gpt-6.1-sol']}] }, account:{loggedIn:true,username:'demo-user',keys:[{id:7,available:true}],selected:7} };
 let installCount = 0, phase = 'unknown', prepared = '', latest = '0.1.32', reloadRequired = false, confirmed = false, checks = 0, legacyModel = 'gpt-6.1-sol';
 const calls=[];
 const tapnowState = () => ({editions:['companion','backup'].map(edition => ({edition,installAvailable:true,connection:edition==='companion'?(confirmed?'configured':phase):'unknown',reloadRequired,prepared:edition==='companion'?prepared:undefined,latest,update:edition==='companion'&&!!prepared&&prepared!==latest,path:'/isolated/ACURuntime/用户 插件目录/'+edition,version:confirmed?prepared:undefined,provider:edition==='companion'?'acu':undefined,model:edition==='companion'?legacyModel:undefined,confirmedAt:confirmed?'2026-11-14T18:00:00Z':undefined}))});
@@ -75,12 +75,12 @@ async function main() {
     assert.equal(await other.getAttribute('open'),null);
     assert.equal(installCount,0);
     await other.locator(':scope > summary').click();
-    await page.locator('#tapnow-model').waitFor();
+    await page.locator('.tapnow-companion').waitFor();
     assert((await page.locator('.tapnow-agent').innerText()).includes('资产备份'));
     assert.equal(await page.locator('.tapnow-backup').getAttribute('open'),null);
-    assert.equal(await page.locator('.tapnow-companion #tapnow-model').count(),1);
+    assert.equal(await page.locator('.tapnow-companion #tapnow-model').count(),0);
     assert.equal(await page.locator('.tapnow-install-guide').count(),0);
-    assert.equal(await page.locator('#tapnow-model').inputValue(),'gpt-6.1-sol');
+    assert.match(await page.locator('.tapnow-companion').innerText(),/可能产生费用/);
     assert.equal(await page.locator('[data-tapnow-consent]').count(),0,'the enable command is the consent action');
     await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.fixtureCopied=text;}}}));
     await page.locator('[data-tapnow="configure"][data-edition="companion"]').click();
@@ -141,27 +141,14 @@ async function main() {
     confirmed=true;
     await page.locator('.tapnow-state').filter({hasText:'已连接'}).waitFor();
     assert.equal(await page.locator('.tapnow-install-guide').count(),0);
-    await page.locator('[data-tapnow="canvas"]').click();assert(calls.includes('/runtime/tapnow/canvas'));
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/runtime/tapnow/canvas')),page.locator('[data-tapnow="canvas"]').click()]);
     await page.locator('[data-tapnow="check"]').click();
     await page.waitForFunction(()=>!document.querySelector('[data-tapnow="check"]').disabled);
     assert.equal(checks,2);
     assert.equal(await page.locator('.tapnow-companion [data-tapnow="configure"]').count(),0);
     assert.equal(installCount,3,'configured plugin must not require another setup');
-    const apply = page.getByRole('button',{name:'应用设置',exact:true});
-    const connects = () => calls.filter(url=>url==='/runtime/tapnow/connect').length;
-    const before = connects();
-    for (const [index, model] of ['acu-auto','gpt-6.1-sol'].entries()) {
-      assert.equal(await apply.count(),0);
-      await page.locator('#tapnow-model').selectOption(model);
-      await page.getByText('设置未应用',{exact:true}).waitFor();
-      await apply.click();
-      await page.getByText('等待插件确认',{exact:true}).waitFor();
-      assert.equal(legacyModel,model);
-      assert.equal(connects(),before+index+1);
-      confirmed=true;
-      await page.getByText('设置完成',{exact:true}).waitFor();
-      assert.equal(await page.locator('#tapnow-model').inputValue(),model);
-    }
+    assert.doesNotMatch(await page.locator('.tapnow-companion').innerText(),/副驾驶模型|gpt-6|应用设置/);
+    assert.equal(legacyModel,'gpt-6.1-sol');
     latest='0.1.35';
     await page.locator('[data-tapnow="check"]').click();
     await page.getByRole('button',{name:'更新插件',exact:true}).click();

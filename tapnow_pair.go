@@ -30,7 +30,7 @@ func (host *server) tapnowOwner() string {
 	if !a.view.LoggedIn {
 		return ""
 	}
-	if a.userID <= 0 || a.view.Selected <= 0 || a.bearer == "" || a.expires <= time.Now().Unix() || (a.ticket.State != "" && time.Now().Before(a.ticket.Expires)) {
+	if a.userID <= 0 || a.view.KeyRequired || a.view.ConnectingKey || a.view.Selected <= 0 || a.bearer == "" || a.expires <= time.Now().Unix() || (a.ticket.State != "" && time.Now().Before(a.ticket.Expires)) {
 		return "pending"
 	}
 	for _, k := range a.view.Keys {
@@ -181,7 +181,11 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 	}
 	if !digestPattern.MatchString(owner) {
 		s.Unlock()
-		fail("请登录 ACU Runtime 并选用当前账号的可用 Key")
+		if owner == "pending" {
+			fail("当前账号的 Key 尚未就绪，请在 Runtime 工作台选择可用 Key 后再连接")
+		} else {
+			fail("请先登录 ACU Runtime")
+		}
 		return
 	}
 	preparedGrant := g != nil && g.Phase == "waiting" && g.Owner == owner && time.Now().Before(g.Expires)
@@ -201,6 +205,16 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 		s.Unlock()
 		fail("请点击连接，使用 Runtime 当前账号")
 		return
+	}
+	if msg.Model != "" {
+		// Settings edits can only replace a confirmed binding on this account.
+		pair := s.savedPair(owner)
+		if msg.Action != "pair" || preparedGrant || pair == nil || pair.Version != msg.Version || pair.Receipt != tapnowHash(msg.Grant) || (g != nil && (g.Phase != "configured" || g.ID != msg.Grant)) {
+			s.Unlock()
+			fail("账号或连接已改变，请先在插件中连接当前账号")
+			return
+		}
+		provider, model = pair.Provider, msg.Model
 	}
 	if msg.Action == "request" && saved == nil {
 		s.Unlock()
@@ -231,6 +245,14 @@ func (host *server) tapnowManaged(w http.ResponseWriter, r *http.Request, msg ta
 	}
 	if s.grants == nil {
 		s.grants = map[string]*tapnowGrant{}
+	}
+	if msg.Model != "" {
+		pair := s.savedPair(owner)
+		if pair == nil || pair.Receipt != tapnowHash(msg.Grant) || pair.KeyHash != keyHash || pair.Version != msg.Version || pair.Provider != provider {
+			s.Unlock()
+			fail("账号或连接已改变，请重新连接")
+			return
+		}
 	}
 	if saved != nil {
 		stored := s.savedPair(owner)
