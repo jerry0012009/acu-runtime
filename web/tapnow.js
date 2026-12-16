@@ -35,11 +35,23 @@
     }
     function guide(e) {
       if (!e.prepared || e.update || e.connection === 'configured') return '';
-      if (e.connection === 'reload') return `<div class="tapnow-install-guide"><p>在 Chrome 扩展页找到 TapNow Companion，点击重新加载。</p>${copyField(e,'address',extensionsAddress)}</div>`;
       if (e.edition === 'backup' && !steps.backup) return '';
       const step = steps[e.edition] || (e.reloadRequired ? 'chrome' : 'connect');
       const index = step === 'chrome' ? 0 : step === 'load' ? 1 : 2;
       const button = (action, text, primary = true) => `<button class="button ${primary ? 'primary' : 'secondary'}" data-tapnow="${action}" data-edition="${e.edition}">${text}</button>`;
+      if (e.connection === 'reload') {
+        const copiedAddress = copied[e.edition] === 'address';
+        return `<div class="tapnow-install-guide" aria-label="副驾驶重新加载步骤">
+          <h5>1. 打开 Chrome 扩展页</h5>
+          <p>${copiedAddress ? '地址已复制。' : '点击下方按钮后，'}在 Chrome 地址栏粘贴并回车。</p>
+          ${copyField(e,'address',extensionsAddress)}
+          <div class="tapnow-actions">${button('browser','复制地址并打开 Chrome')}</div>
+          <h5>2. 重新加载插件</h5>
+          <p>在 TapNow Companion 卡片上点击“重新加载”（圆形箭头）。找不到按钮时，先打开右上角的“开发者模式”。</p>
+          <h5>3. 刷新已打开的画布，或打开 TapNow</h5>
+          <div class="tapnow-actions">${button('canvas','已重新加载，打开 TapNow',false)}</div>
+        </div>`;
+      }
       let content;
       if (step === 'chrome') {
         content = `<h5>打开 Chrome 扩展页</h5><p>${copied[e.edition] === 'address' ? `地址已复制。在 Chrome 按 ${ui.status?.platform === 'darwin' ? 'Command+L' : 'Ctrl+L'}，粘贴并回车。` : '复制下方地址，在 Chrome 地址栏粘贴并回车。'}</p>${copyField(e,'address',extensionsAddress)}<div class="tapnow-actions">${button('browser','复制地址并打开 Chrome',false)}${button('step-load','已打开，下一步')}</div>`;
@@ -115,6 +127,7 @@
         try {
           if(action!=='canvas'){const kind=action==='browser'?'address':'path';copied[edition]=await copy(kind==='address'?extensionsAddress:e?.path||'',edition,kind)?kind:'';}
           const next=await post(action,{edition});state=next.state||next;error='';
+          if(action==='browser' && e?.connection==='reload' && !copied[edition]) toast('请手动复制扩展页地址，粘贴到 Chrome 地址栏');
         }catch(err){error=err.message;}
         render();schedule();return;
       }

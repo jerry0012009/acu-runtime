@@ -22,6 +22,7 @@ type loginTicket struct {
 	Site        string    `json:"site"`
 	State       string    `json:"state"`
 	Register    bool      `json:"register"`
+	Switch      bool      `json:"switchAccount,omitempty"`
 	Restore     bool      `json:"restore,omitempty"`
 	SessionID   string    `json:"sessionId,omitempty"`
 	Expires     time.Time `json:"-"`
@@ -317,6 +318,7 @@ func (host *server) beginAccountLogin(response http.ResponseWriter, request *htt
 	var input struct {
 		Site        string `json:"site"`
 		Register    bool   `json:"register"`
+		Switch      bool   `json:"switchAccount"`
 		Preferences bool   `json:"preferences"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(response, request.Body, 4096)).Decode(&input) != nil {
@@ -332,7 +334,7 @@ func (host *server) beginAccountLogin(response http.ResponseWriter, request *htt
 		host.json(response, 400, map[string]string{"error": "请在 ACU Runtime 桌面应用中登录"})
 		return
 	}
-	ticket := loginTicket{Site: site, State: secret(), Register: input.Register, Preferences: input.Preferences, Expires: time.Now().Add(10 * time.Minute)}
+	ticket := loginTicket{Site: site, State: secret(), Register: input.Register, Switch: input.Switch, Preferences: input.Preferences, Expires: time.Now().Add(10 * time.Minute)}
 	host.account.mu.Lock()
 	host.account.ticket = ticket
 	host.account.view.Error = ""

@@ -348,7 +348,7 @@ function compactConnection() {
   const saved = ui.status?.connection?.stale || !ui.status?.ready;
   const connected = choice && !saved;
   return `<section class="panel quick-connection ${connected ? 'is-connected' : 'needs-connection'}" aria-label="ACU 连接"><div class="connection-identity"><span class="quick-check ${connected ? 'complete' : ''}" aria-hidden="true">${icon(connected ? 'check' : 'link')}</span><div><h2>${connected ? '已连接 ACU' : saved ? choice ? '已保存 ACU 连接' : 'ACU 连接状态待确认' : '连接 ACU'}</h2><p>${connected ? '连接配置已完成' : saved ? '等待本机内核确认连接' : '登录后自动连接，也可以使用已有 Key。'}</p></div></div>
-    <div class="connection-controls">${account.loggedIn && !account.needsLogin ? `<span class="account-name">${escapeHTML(account.username || 'ACU 账号')}</span>` : `<button class="button ${choice ? 'secondary' : 'primary'} login-button" data-action="account-login" ${ui.applying || ui.accountBusy || (account.pending && !account.restoring) || !ui.status?.desktop ? 'disabled' : ''}>${icon('arrow')}${account.restoring ? '重新登录 ACU' : account.pending ? '登录中…' : account.needsLogin ? '重新登录 ACU' : '登录 ACU'}</button>`}
+    <div class="connection-controls">${account.loggedIn && !account.needsLogin ? `<button type="button" class="text-button account-name" data-action="manage-connection" aria-controls="connection-manager" aria-expanded="${ui.connectionOpen}" title="切换登录">${escapeHTML(account.username || 'ACU 账号')}${icon('chevron')}</button>` : `<button class="button ${choice ? 'secondary' : 'primary'} login-button" data-action="account-login" ${ui.applying || ui.accountBusy || (account.pending && !account.restoring) || !ui.status?.desktop ? 'disabled' : ''}>${icon('arrow')}${account.restoring ? '重新登录 ACU' : account.pending ? '登录中…' : account.needsLogin ? '重新登录 ACU' : '登录 ACU'}</button>`}
     ${choices.length || account.loggedIn ? `<div class="connection-key-group"><select id="quick-key" aria-label="启用的 API Key" ${ui.applying || ui.accountBusy ? 'disabled' : ''}><option value="" ${!choice ? 'selected' : ''}>选择 API Key</option>${choices.map(current => `<option value="local:${escapeHTML(current.id)}" ${choice?.id === current.id ? 'selected' : ''}>${escapeHTML(current.name || 'ACU')} · ${escapeHTML(current.masked || '已保存 Key')}</option>`).join('')}${account.loggedIn ? (account.keys || []).filter(key => key.available).map(key => `<option value="account:${key.id}">${escapeHTML(key.name || `Key #${key.id}`)}</option>`).join('') : ''}</select><button class="text-button connection-manage" data-action="manage-connection" aria-expanded="${ui.connectionOpen}">${choice ? '更换 Key' : '使用 API Key'}</button></div>` : '<button class="text-button connection-manage" data-action="manage-connection" aria-expanded="false">使用 API Key</button>'}</div>
     ${account.pending ? `<span class="login-progress" role="status">${account.restoring ? '正在恢复官网登录' : '等待登录窗口确认'} <button class="text-button" data-action="account-cancel">取消</button></span>` : ''}
     ${[account.error, ui.status?.connection?.error].filter(Boolean).map(message => `<span class="quick-error" role="alert">${escapeHTML(message)}</span>`).join('')}</section>`;
@@ -441,7 +441,7 @@ function connectionContent() {
   const connection = ui.status?.connection || {};
   const account = ui.status?.account || {};
   const disabled = ui.accountBusy || ui.applying || account.pending;
-  return `<div class="login-options"><span class="field-label">登录站点</span><strong class="login-site">acucompute.com</strong><button class="button secondary" data-action="account-login" ${disabled || !ui.status?.desktop ? 'disabled' : ''}>${account.loggedIn ? '切换账号' : '登录 ACU'}</button><button class="text-button" data-action="account-register" ${disabled || !ui.status?.desktop ? 'disabled' : ''}>注册账号</button></div>
+  return `<div class="login-options"><span class="field-label">登录站点</span><strong class="login-site">acucompute.com</strong><button class="button secondary" data-action="${account.loggedIn ? 'account-switch' : 'account-login'}" ${disabled || !ui.status?.desktop ? 'disabled' : ''}>${account.loggedIn ? '切换登录' : '登录 ACU'}</button><button class="text-button" data-action="account-register" ${disabled || !ui.status?.desktop ? 'disabled' : ''}>注册账号</button></div>
     ${account.loggedIn && !(account.keys || []).some(key => key.available) ? '<p class="connection-hint">账号暂无可用 Key，可以在官网创建后重新连接，或填写已有 Key。</p>' : ''}
     <form class="manual-connect" data-connection-form><label class="field-label" for="acu-key">ACU API Key</label><div class="key-picker"><input id="acu-key" name="key" type="password" autocomplete="off" placeholder="粘贴已有 Key" required ${disabled ? 'disabled' : ''}><button type="submit" class="button secondary" ${disabled || !ui.status?.ready ? 'disabled' : ''}>${ui.accountBusy ? '正在连接…' : '连接'}</button></div><details class="base-options"><summary>API 地址</summary><label class="field-label" for="acu-base">Base URL</label><input id="acu-base" name="base" type="url" value="${escapeHTML(connection.base || 'https://acu.best/v1')}" required ${disabled ? 'disabled' : ''}></details></form>
     <button class="text-button advanced-connection" data-action="native-providers" ${!ui.status?.ready || disabled ? 'disabled' : ''}>管理已保存的 Key 与模型来源 ${icon('arrow')}</button>`;
@@ -1748,7 +1748,7 @@ async function pollToolPreparation() {
   finally { ui.toolPolling = false; }
 }
 
-async function startAccountLogin(register) {
+async function startAccountLogin(register, switchAccount = false) {
   if (ui.applying || ui.accountBusy || (ui.status?.account?.pending && !ui.status?.account?.restoring) || !ui.status?.desktop) return;
   preferences?.beginLogin();
   const site = 'acucompute.com';
@@ -1758,7 +1758,7 @@ async function startAccountLogin(register) {
   ui.error = '';
   render();
   try {
-    await request('/runtime/account/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site, register, preferences: ui.page === 'preferences' }) });
+    await request('/runtime/account/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site, register, switchAccount, preferences: ui.page === 'preferences' }) });
     ui.keySelection = null;
   } catch (error) { toast(error.message); }
   finally { ui.accountBusy = false; await refresh(); }
@@ -1878,7 +1878,7 @@ app.addEventListener('click', event => {
     },
     'retry-tools': () => { const task=ui.toolRequest;if(task) beginToolPreparation(task.provider,task.agents,ui.results.find(item=>item.id==='tools')?.basicReady || task.videoOnly).catch(error=>toast(error.message)); },
     'apply-agents': () => { if (!ui.selected?.size) ui.selected = new Set((ui.status?.agents || []).filter(agent => agent.detected).map(agent => agent.id)); applyAgents(); },
-    'account-login': () => startAccountLogin(false), 'account-register': () => startAccountLogin(true),
+    'account-login': () => startAccountLogin(false), 'account-switch': () => startAccountLogin(false, true), 'account-register': () => startAccountLogin(true),
     'account-cancel': cancelAccountLogin,
     'use-account-key': () => configureConnection({ id: Number(ui.keySelection ?? ui.status?.account?.selected) }),
     agent: () => openNative('agents', control.dataset.agentId),

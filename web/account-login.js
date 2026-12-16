@@ -7,20 +7,23 @@
     if (!bridge?.postMessage) return;
     const send = value => bridge.postMessage(JSON.stringify({ ...value, state: ticket.state }));
     const storageKey = `acu-runtime-session-${ticket.state}`;
+    const switchCompleteKey = `${storageKey}-switch-complete`;
     let saved;
     try { saved = JSON.parse(sessionStorage.getItem(storageKey)); } catch {}
-    if (!saved) send({ type: 'acu-account-ready' });
+    let switchComplete = false;
+    try { switchComplete = !!ticket.switchAccount && sessionStorage.getItem(switchCompleteKey) === '1'; } catch {}
+    if (!saved || ticket.switchAccount) send({ type: 'acu-account-ready' });
     const bar = document.createElement('div');
     bar.id = 'acu-runtime-connect';
     bar.style.cssText = 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:2147483647;display:flex;align-items:center;gap:14px;max-width:calc(100% - 32px);padding:14px 18px;border:1px solid #605039;border-radius:12px;background:#252625;color:#f3f3f1;font:13px/1.6 system-ui,sans-serif;box-shadow:0 8px 30px #0005';
     const text = document.createElement('span');
-    text.textContent = '登录成功后将自动返回 ACU Runtime。';
+    text.textContent = switchComplete ? '当前账号已退出，请登录要切换的账号。' : ticket.switchAccount ? '当前网页登录可能还是原账号。确认退出后即可登录新账号。' : '登录成功后将自动返回 ACU Runtime。';
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = '已登录？立即连接';
+    button.textContent = switchComplete ? '新账号已登录？立即连接' : ticket.switchAccount ? '退出当前账号并切换' : '已登录？立即连接';
     button.style.cssText = 'border:0;border-radius:7px;padding:10px 14px;background:#eb8d22;color:#241b12;white-space:nowrap;font:inherit;font-weight:600;cursor:pointer';
     let replyTimer;
-    let completed = !!saved;
+    let completed = !!saved && !ticket.switchAccount;
     let stopped = false;
     let sessionId = saved?.sessionId || ticket.sessionId || '';
     let expiresAt = saved?.expiresAt || 0;
@@ -86,7 +89,23 @@
         retry();
       }
     });
-    button.onclick = () => connect(false);
+    const switchAccount = async () => {
+      if (button.disabled || stopped) return;
+      button.disabled = true;
+      text.textContent = '正在退出当前 ACU 账号…';
+      try {
+        const response = await fetch('/api/user/auth/logout', { method: 'POST', credentials: 'include', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error('退出未完成，请重试。');
+        try { sessionStorage.removeItem(storageKey); } catch {}
+        try { sessionStorage.setItem(switchCompleteKey, '1'); } catch {}
+        location.replace(`${ticket.site}/sign-in`);
+      } catch (error) {
+        text.textContent = error instanceof TypeError ? '无法连接 ACU，请重试。' : error.message;
+        button.disabled = false;
+      }
+    };
+    button.onclick = () => ticket.switchAccount && !switchComplete ? switchAccount() : connect(false);
     bar.append(text, button);
     document.body.append(bar);
     if (completed) bar.style.display = 'none';
@@ -97,7 +116,7 @@
     const poll = setInterval(() => {
       if (stopped || (!completed && Date.now() / 1000 >= ticket.expiresAt)) { clearInterval(poll); return; }
       if (completed) { renew(); return; }
-      if ((ticket.restore || !/^\/(sign-in|sign-up|otp|oauth|auth)(\/|$)/.test(location.pathname)) && !button.disabled && (ticket.restore || attempts < 3)) { attempts++; connect(true); }
+      if ((!ticket.switchAccount || switchComplete) && (ticket.restore || !/^\/(sign-in|sign-up|otp|oauth|auth)(\/|$)/.test(location.pathname)) && !button.disabled && (ticket.restore || attempts < 3)) { attempts++; connect(true); }
     }, 2000);
     if (ticket.restore) connect(true, false);
   };

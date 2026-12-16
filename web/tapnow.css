@@ -43,6 +43,7 @@
 .tapnow-step-tabs li{display:flex;align-items:center;gap:7px;min-width:0;line-height:1.7}.tapnow-step-tabs span{display:grid;place-items:center;flex:0 0 22px;height:22px;border:1px solid var(--acu-line);border-radius:50%;font-size:11px}
 .tapnow-step-tabs [aria-current]{color:var(--acu-text);font-weight:600}.tapnow-step-tabs [aria-current] span{background:var(--acu-accent-soft);border-color:var(--acu-accent);color:var(--acu-accent-text)}
 .tapnow-install-guide h5{font-size:13px;font-weight:550;line-height:1.5;margin:0 0 9px}.tapnow-install-guide>p{font-size:12px;line-height:1.8;margin:0 0 16px;max-width:650px}
+.tapnow-install-guide .tapnow-actions+h5{margin-top:18px}
 .tapnow-guide-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:18px;font-size:11px;color:var(--acu-muted)}
 .tapnow-directory{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border:1px solid var(--acu-line);border-radius:6px;padding:12px;margin-bottom:14px;min-width:0}
 .tapnow-directory code{min-width:0;line-height:1.8;user-select:text}.tapnow-directory .icon-button{flex:0 0 32px}

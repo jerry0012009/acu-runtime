@@ -216,7 +216,8 @@ h1{font-size:25px;font-weight:650;letter-spacing:-.5px}
 .connection-controls select { max-width: 245px; min-height: 40px; font-size: 12px; }
 .login-site { color: var(--acu-text-secondary); font-size: 12px; font-weight: 550; }
 .login-button { padding-left: 20px; padding-right: 20px; font-size: 13px; }
-.account-name { color: var(--acu-text); font-size: 12px; font-weight: 600; }
+.account-name { color: var(--acu-text); font-size: 12px; font-weight: 600; max-width: 100%; overflow-wrap: anywhere; }
+.account-name[aria-expanded="true"] .icon { transform: rotate(90deg); }
 .connection-manage { color: var(--acu-muted); font-weight: 450; }
 .connection-manage:hover { color: var(--acu-text-secondary); }
 .quick-connection.needs-connection { border-color: var(--acu-hover-line); }

@@ -324,8 +324,12 @@ func accountWindowOptions(ticket loginTicket) application.WebviewWindowOptions {
 		path = "/"
 	}
 	address, _ := json.Marshal(ticket.Site + path)
-	encoded, _ := json.Marshal(map[string]any{"site": ticket.Site, "state": ticket.State, "expiresAt": ticket.Expires.Unix(), "restore": ticket.Restore, "sessionId": ticket.SessionID})
+	encoded, _ := json.Marshal(map[string]any{"site": ticket.Site, "state": ticket.State, "expiresAt": ticket.Expires.Unix(), "restore": ticket.Restore, "switchAccount": ticket.Switch, "sessionId": ticket.SessionID})
 	script, _ := assets.ReadFile("web/account-login.js")
 	bootstrap := `<!doctype html><meta charset="utf-8"><title>正在打开 ACU 登录</title><body>正在打开 ACU 登录…<script>const bridge=window.chrome?.webview||window.webkit?.messageHandlers?.external;if(bridge){bridge.postMessage('wails:runtime:ready')}location.replace(` + string(address) + `)</script>`
-	return application.WebviewWindowOptions{Name: "acu-login-" + ticket.State, Hidden: ticket.Restore, Title: "登录 ACU · 完成后自动返回", HTML: bootstrap, JS: strings.Replace(string(script), "__ACU_LOGIN_TICKET__", string(encoded), 1), Width: 1060, Height: 800, MinWidth: 720, MinHeight: 600, Windows: application.WindowsWindow{Theme: application.SystemDefault}}
+	title := "登录 ACU · 完成后自动返回"
+	if ticket.Switch {
+		title = "切换 ACU 登录账号"
+	}
+	return application.WebviewWindowOptions{Name: "acu-login-" + ticket.State, Hidden: ticket.Restore, Title: title, HTML: bootstrap, JS: strings.Replace(string(script), "__ACU_LOGIN_TICKET__", string(encoded), 1), Width: 1060, Height: 800, MinWidth: 720, MinHeight: 600, Windows: application.WindowsWindow{Theme: application.SystemDefault}}
 }
