@@ -1,7 +1,8 @@
 (() => {
   globalThis.createACUTapnow = ({ app, ui, request, render, activeChoice, escapeHTML: esc, icon, toast }) => {
     let state = null, loaded = false, loading = false, operation = '', error = '', model = '', provider = '', timer = null, generation = 0;
-    const steps = {}, copied = {}, labels = { companion: 'TapNow 副驾驶', backup: '资产备份（可选）' };
+    const steps = {}, viewedSteps = {}, copied = {}, labels = { companion: 'TapNow 副驾驶', backup: '资产备份（可选）' };
+    const guideSteps = [['chrome', '打开扩展页'], ['load', '加载插件'], ['connect', '连接']];
     let backupOpen = false, account = '';
     const extensionsAddress = 'chrome://extensions/';
     const post = (action, body = {}) => request(`/runtime/tapnow/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -36,8 +37,7 @@
     function guide(e) {
       if (!e.prepared || e.update || e.connection === 'configured') return '';
       if (e.edition === 'backup' && !steps.backup) return '';
-      const step = steps[e.edition] || (e.reloadRequired ? 'chrome' : 'connect');
-      const index = step === 'chrome' ? 0 : step === 'load' ? 1 : 2;
+      const step = viewedSteps[e.edition] || steps[e.edition] || (e.reloadRequired ? 'chrome' : 'connect');
       const button = (action, text, primary = true) => `<button class="button ${primary ? 'primary' : 'secondary'}" data-tapnow="${action}" data-edition="${e.edition}">${text}</button>`;
       if (e.connection === 'reload') {
         const copiedAddress = copied[e.edition] === 'address';
@@ -60,14 +60,17 @@
       } else {
         content = `<h5>${e.connection === 'saving' ? '正在连接' : '连接 TapNow 插件'}</h5><p>${e.connection === 'saving' ? e.edition === 'companion' ? '正在保存 Key 和模型，请稍候。' : '正在完成连接，请稍候。' : `打开 Chrome 右上角扩展菜单中的“TapNow ${e.edition === 'companion' ? 'Companion' : 'Backup'}”。弹窗会自动连接；未完成时点击“连接 ACU Runtime”。`}</p>${e.connectionError ? `<p class="tapnow-error">${esc(e.connectionError)}</p>` : ''}<div class="tapnow-actions">${button('connect','重新连接',false)}<button class="text-button" data-tapnow="step-load" data-edition="${e.edition}">重新加载插件</button></div>`;
       }
-      return `<div class="tapnow-install-guide" aria-label="${labels[e.edition]}安装进度"><ol class="tapnow-step-tabs">${['打开扩展页','加载插件','连接'].map((text,i)=>`<li ${index === i ? 'aria-current="step"' : ''}><span>${i+1}</span>${text}</li>`).join('')}</ol>${content}<div class="tapnow-guide-footer"><span>文件已准备 · ${esc(e.prepared)}</span><button class="text-button" data-tapnow="cancel" data-edition="${e.edition}">取消</button></div></div>`;
+      return `<div class="tapnow-install-guide" aria-label="${labels[e.edition]}安装进度"><ol class="tapnow-step-tabs">${guideSteps.map(([value, text], i) => `<li><button type="button" id="tapnow-${e.edition}-${value}" data-tapnow="view-step" data-edition="${e.edition}" data-step="${value}"${step === value ? ' aria-current="step"' : ''}><span>${i + 1}</span>${text}</button></li>`).join('')}</ol>${content}<div class="tapnow-guide-footer"><span>文件已准备 · ${esc(e.prepared)}</span><button class="text-button" data-tapnow="cancel" data-edition="${e.edition}">取消</button></div></div>`;
     }
     function html() {
       const selectedChoice = activeChoice();
       const choice = selectedChoice?.tapnowUnavailable ? null : selectedChoice;
       const identity = ui.status?.account;
       const current = JSON.stringify([identity?.site, identity?.username, identity?.selected, identity?.loggedIn]);
-      if (account && account !== current) { state = null; loaded = false; clearTimeout(timer); }
+      if (account && account !== current) {
+        state = null; loaded = false; clearTimeout(timer);
+        for (const edition of Object.keys(viewedSteps)) delete viewedSteps[edition];
+      }
       account = current;
       provider = choice?.id || '';
       const editions = state?.editions || [{ edition:'companion' }, { edition:'backup' }];
@@ -107,6 +110,12 @@
         return;
       }
       const e = state?.editions?.find(item=>item.edition===edition);
+      if (action === 'view-step') {
+        viewedSteps[edition] = target.dataset.step;
+        render();
+        document.getElementById(target.id)?.focus({ preventScroll: true });
+        return;
+      }
       if (operation && action !== 'cancel' || ui.applying || ui.accountBusy) return;
       if (action === 'copy-address' || action === 'copy') {
         const kind=action==='copy'?'path':'address';
@@ -115,11 +124,13 @@
         toast(ok ? kind==='address'?'地址已复制，粘贴到 Chrome 地址栏':'目录已复制，粘贴到目录选择窗口' : '请选中上方内容复制'); render(); return;
       }
       if (action === 'step-load') {
+        delete viewedSteps[edition];
         steps[edition]='load';copied[edition]=await copy(e?.path||'',edition,'path')?'path':'';
         try{state=await post('open',{edition});error='';}catch(err){error=err.message;}
         render();return;
       }
       if (action === 'step-connect') {
+        delete viewedSteps[edition];
         steps[edition]='connect';
         try{const choice=activeChoice();state=await post('connect',{edition,provider:choice?.id,model});error='';}catch(err){error=err.message;}
         render();schedule();return;
@@ -133,6 +144,7 @@
         render();schedule();return;
       }
       const current=++generation;error='';
+      if (action === 'configure' || action === 'cancel') delete viewedSteps[edition];
       if(['configure','connect','check'].includes(action))operation=`${action}:${edition||''}`;
       const canCopy=action==='configure'&&(!e?.prepared||e?.update);
       if(canCopy)copied[edition]=await copy(extensionsAddress,edition,'address')?'address':'';

@@ -759,7 +759,14 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/billing/store":
 			host.openBillingStore(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/account/logout":
-			host.forgetAccount()
+			if identity := request.Header.Get("X-ACU-Account-Identity"); identity != "" {
+				if err := host.revokeAccountSession(request.Context(), identity); err != nil {
+					host.json(response, http.StatusConflict, map[string]string{"error": err.Error()})
+					return
+				}
+			} else {
+				host.forgetAccount()
+			}
 			host.json(response, 200, map[string]bool{"ok": true})
 		case (request.URL.Path == "/runtime/agents/install" && (request.Method == http.MethodGet || request.Method == http.MethodPost)) || (request.URL.Path == "/runtime/agents/install/cancel" && request.Method == http.MethodPost):
 			host.agentInstaller(response, request)

@@ -54,9 +54,11 @@ func TestNativeLoginSmoke(t *testing.T) {
 	}
 	t.Setenv("LOCALAPPDATA", cache)
 	restoring := os.Getenv("ACU_NATIVE_RESTORE_SMOKE") == "1"
+	accountControls := os.Getenv("ACU_NATIVE_ACCOUNT_CONTROLS") == "1"
 	var mu sync.Mutex
 	var provider map[string]any
 	providerWrites, renewals := 0, 0
+	switchLogoutRequests, logoutRequests := 0, 0
 	expiredWhileLoggedIn := false
 	host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		mu.Lock()
@@ -135,12 +137,38 @@ func TestNativeLoginSmoke(t *testing.T) {
 		case "/api/user/self/acu-advisor/settings":
 			return cloudFixture(`{"success":true,"data":{"learningEnabled":false,"injectionEnabled":false}}`), nil
 		case "/api/user/self":
+			if request.Header.Get("Authorization") == "Bearer fixture-switched-access" {
+				return cloudFixture(`{"success":true,"data":{"id":43,"username":"Second fixture"}}`), nil
+			}
 			if request.Header.Get("Authorization") == "Bearer fixture-renewed-access" {
 				mu.Lock()
 				renewals++
 				mu.Unlock()
 			}
 			return cloudFixture(`{"success":true,"data":{"id":42,"username":"Native fixture"}}`), nil
+		case "/api/user/auth/logout":
+			mu.Lock()
+			defer mu.Unlock()
+			if request.Header.Get("X-Auth-Session") == "fixture-server-session" {
+				if !accountControls || request.Header.Get("Authorization") != "Bearer fixture-renewed-access" || request.Header.Get("Origin") != "https://acu.best" || request.Header.Get("Cookie") != "" {
+					t.Error("switch must authenticate the expected session without relying on WebView cookies")
+				}
+				switchLogoutRequests++
+				if switchLogoutRequests == 1 {
+					return cloudFixture(`{"success":true,"message":""}`), nil
+				}
+				return cloudFixture(`{"success":true,"data":{"revoked_sid":"fixture-server-session","cookie_cleared":false}}`), nil
+			}
+			if !accountControls || request.Header.Get("Authorization") != "Bearer fixture-switched-access" || request.Header.Get("X-Auth-Session") != "fixture-switched-session" || request.Header.Get("Origin") != "https://acu.best" {
+				t.Error("wrong native account logout request")
+			}
+			logoutRequests++
+			if logoutRequests == 1 {
+				response := cloudFixture(`{"success":false}`)
+				response.StatusCode = http.StatusServiceUnavailable
+				return response, nil
+			}
+			return cloudFixture(`{"success":true,"data":{"revoked_sid":"fixture-switched-session"}}`), nil
 		case "/api/token/":
 			return cloudFixture(`{"success":true,"data":{"total":2,"items":[{"id":7,"name":"First fixture Key","status":1,"unlimited_quota":true},{"id":9,"name":"Second fixture Key","status":1,"unlimited_quota":true}]}}`), nil
 		case "/api/token/7/key", "/api/token/9/key":
@@ -203,6 +231,12 @@ func TestNativeLoginSmoke(t *testing.T) {
 	}
 	if provider == nil {
 		t.Fatal("native login never saved the default Key")
+	}
+	if accountControls {
+		if switchLogoutRequests != 2 || logoutRequests != 2 || renewals == 0 || !expiredWhileLoggedIn || providerWrites < 2 {
+			t.Fatalf("native account controls did not finish: switch=%d logout=%d renewals=%d provider writes=%d", switchLogoutRequests, logoutRequests, renewals, providerWrites)
+		}
+		return
 	}
 	if renewals == 0 || !expiredWhileLoggedIn || providerWrites != 2 {
 		t.Fatalf("native background renewal did not survive expiry without rewriting Keys: renewals=%d expiredWhileLoggedIn=%v providerWrites=%d", renewals, expiredWhileLoggedIn, providerWrites)

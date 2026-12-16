@@ -440,7 +440,9 @@ function connectionContent() {
   const connection = ui.status?.connection || {};
   const account = ui.status?.account || {};
   const disabled = ui.accountBusy || ui.applying || account.pending;
-  return `<div class="login-options"><span class="field-label">登录站点</span><strong class="login-site">acucompute.com</strong><button class="button secondary" data-action="${account.loggedIn ? 'account-switch' : 'account-login'}" ${disabled || !ui.status?.desktop ? 'disabled' : ''}>${account.loggedIn ? '切换登录' : '登录 ACU'}</button><button class="text-button" data-action="account-register" ${disabled || !ui.status?.desktop ? 'disabled' : ''}>注册账号</button></div>
+  const loginDisabled = disabled || !ui.status?.desktop ? 'disabled' : '';
+  const site = account.site === 'https://acu.best' ? 'acu.best' : 'acucompute.com';
+  return `<div class="login-options"><span class="field-label">登录站点</span><strong class="login-site">${site}</strong><div class="login-actions"><button type="button" class="button secondary" data-action="${account.loggedIn ? 'account-switch' : 'account-login'}" ${loginDisabled}>${account.loggedIn ? '切换登录' : '登录 ACU'}</button>${account.loggedIn ? `<button type="button" class="button secondary login-logout" data-action="account-logout" ${loginDisabled}>退出登录</button>` : ''}<button type="button" class="text-button" data-action="account-register" ${loginDisabled}>注册账号</button></div></div>
     ${account.loggedIn && !(account.keys || []).some(key => key.available) ? '<p class="connection-hint">账号暂无可用 Key，可以在官网创建后重新连接，或填写已有 Key。</p>' : ''}
     <form class="manual-connect" data-connection-form><label class="field-label" for="acu-key">ACU API Key</label><div class="key-picker"><input id="acu-key" name="key" type="password" autocomplete="off" placeholder="粘贴已有 Key" required ${disabled ? 'disabled' : ''}><button type="submit" class="button secondary" ${disabled || !ui.status?.ready ? 'disabled' : ''}>${ui.accountBusy ? '正在连接…' : '连接'}</button></div><details class="base-options"><summary>API 地址</summary><label class="field-label" for="acu-base">Base URL</label><input id="acu-base" name="base" type="url" value="${escapeHTML(connection.base || 'https://acu.best/v1')}" required ${disabled ? 'disabled' : ''}></details></form>
     <button class="text-button advanced-connection" data-action="native-providers" ${!ui.status?.ready || disabled ? 'disabled' : ''}>管理已保存的 Key 与模型来源 ${icon('arrow')}</button>`;
@@ -1750,7 +1752,7 @@ async function pollToolPreparation() {
 async function startAccountLogin(register, switchAccount = false) {
   if (ui.applying || ui.accountBusy || (ui.status?.account?.pending && !ui.status?.account?.restoring) || !ui.status?.desktop) return;
   preferences?.beginLogin();
-  const site = 'acucompute.com';
+  const site = switchAccount && ui.status?.account?.site || 'acucompute.com';
   ui.connectionOpen = false;
   app.innerHTML = '';
   ui.accountBusy = true;
@@ -1767,6 +1769,37 @@ async function cancelAccountLogin() {
   try { await request('/runtime/account/cancel', { method: 'POST' }); }
   catch (error) { toast(error.message); }
   await refresh();
+}
+
+function confirmAccountLogout() {
+  const account = ui.status?.account;
+  if (ui.applying || ui.accountBusy || account?.pending || !account?.loggedIn || !account.identity) return;
+  showModal('退出登录', `<p>退出 ${escapeHTML(account.username || '当前 ACU 账号')} 的本次登录会话。已保存的 API Key 和本地历史会保留。</p>`, '退出登录', async () => {
+    if (ui.applying || ui.accountBusy) return;
+    ui.accountBusy = true;
+    const actions = app.querySelector('.login-actions');
+    actions?.setAttribute('inert', '');
+    try {
+      await request('/runtime/account/logout', { method: 'POST', headers: { 'X-ACU-Account-Identity': account.identity } });
+      // A status read already in flight may still contain the old account.
+      await ui.polling;
+      ui.status.account = {};
+      ui.keySelection = null;
+      ui.providerSelection = null;
+      billing?.syncAccount();
+      preferences?.syncAccount();
+      workReview?.syncAccount();
+      ui.connectionOpen = false;
+      if (ui.page === 'overview') app.innerHTML = '';
+      toast('已退出登录');
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      ui.accountBusy = false;
+      actions?.removeAttribute('inert');
+      await refresh();
+    }
+  });
 }
 
 async function configureConnection(input) {
@@ -1878,7 +1911,7 @@ app.addEventListener('click', event => {
     'retry-tools': () => { const task=ui.toolRequest;if(task) beginToolPreparation(task.provider,task.agents,ui.results.find(item=>item.id==='tools')?.basicReady || task.videoOnly).catch(error=>toast(error.message)); },
     'apply-agents': () => { if (!ui.selected?.size) ui.selected = new Set((ui.status?.agents || []).filter(agent => agent.detected).map(agent => agent.id)); applyAgents(); },
     'account-login': () => startAccountLogin(false), 'account-switch': () => startAccountLogin(false, true), 'account-register': () => startAccountLogin(true),
-    'account-cancel': cancelAccountLogin,
+    'account-cancel': cancelAccountLogin, 'account-logout': confirmAccountLogout,
     'use-account-key': () => configureConnection({ id: Number(ui.keySelection ?? ui.status?.account?.selected) }),
     agent: () => openNative('agents', control.dataset.agentId),
     'model-inventory': () => openModelInventory(control.dataset.agentId),

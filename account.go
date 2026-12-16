@@ -18,14 +18,16 @@ import (
 )
 
 type loginTicket struct {
-	Preferences bool      `json:"preferences,omitempty"`
-	Site        string    `json:"site"`
-	State       string    `json:"state"`
-	Register    bool      `json:"register"`
-	Switch      bool      `json:"switchAccount,omitempty"`
-	Restore     bool      `json:"restore,omitempty"`
-	SessionID   string    `json:"sessionId,omitempty"`
-	Expires     time.Time `json:"-"`
+	Preferences     bool      `json:"preferences,omitempty"`
+	Site            string    `json:"site"`
+	State           string    `json:"state"`
+	Register        bool      `json:"register"`
+	Switch          bool      `json:"switchAccount,omitempty"`
+	SwitchSessionID string    `json:"-"`
+	SwitchRevoked   bool      `json:"-"`
+	Restore         bool      `json:"restore,omitempty"`
+	SessionID       string    `json:"sessionId,omitempty"`
+	Expires         time.Time `json:"-"`
 }
 
 type accountKey struct {
@@ -272,6 +274,10 @@ func (host *server) connection(ctx context.Context) connectionView {
 }
 
 func (host *server) cloudJSON(ctx context.Context, method, address, bearer string, output any) error {
+	return host.cloudJSONWithHeaders(ctx, method, address, bearer, nil, output)
+}
+
+func (host *server) cloudJSONWithHeaders(ctx context.Context, method, address, bearer string, headers http.Header, output any) error {
 	parsed, err := url.Parse(address)
 	if err != nil {
 		return errors.New("无效的 ACU 请求")
@@ -282,6 +288,9 @@ func (host *server) cloudJSON(ctx context.Context, method, address, bearer strin
 	request, err := http.NewRequestWithContext(ctx, method, address, nil)
 	if err != nil {
 		return errors.New("无效的 ACU 请求")
+	}
+	if headers != nil {
+		request.Header = headers.Clone()
 	}
 	if bearer != "" {
 		request.Header.Set("Authorization", "Bearer "+bearer)
@@ -339,7 +348,12 @@ func (host *server) beginAccountLogin(response http.ResponseWriter, request *htt
 		return
 	}
 	ticket := loginTicket{Site: site, State: secret(), Register: input.Register, Switch: input.Switch, Preferences: input.Preferences, Expires: time.Now().Add(10 * time.Minute)}
+	host.account.keyOperation.Lock()
+	defer host.account.keyOperation.Unlock()
 	host.account.mu.Lock()
+	if ticket.Switch && host.account.view.Site == site {
+		ticket.SwitchSessionID = host.account.sessionID
+	}
 	host.account.ticket = ticket
 	host.account.keyRevision++
 	host.account.view.Error = ""
@@ -405,6 +419,9 @@ func (host *server) completeAccountLogin(ctx context.Context, windowName, sender
 	}
 	if len(message) > 32768 || json.Unmarshal([]byte(message), &input) != nil || input.Type != "acu-account-login" || subtle.ConstantTimeCompare([]byte(input.State), []byte(ticket.State)) != 1 || input.AccessToken == "" || len(input.AccessToken) > 16384 || input.Expires <= time.Now().Unix() {
 		return errors.New("登录信息不完整或已失效，请重新登录")
+	}
+	if ticket.Switch && (!ticket.SwitchRevoked || input.SessionID == "" || input.SessionID == ticket.SwitchSessionID) {
+		return errors.New("请先确认退出原会话，再登录要切换的账号")
 	}
 	var user struct {
 		ID       int    `json:"id"`

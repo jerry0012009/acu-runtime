@@ -70,25 +70,35 @@ for (const platform of ['windows', 'mac']) {
   });
 }
 
-test('switch account never auto-reuses the active website session', async () => {
+test('switch account waits for Runtime to confirm revocation before navigating', async () => {
   const instance = setup('windows', 'https://acu.best', 'complete', { ticket: { switchAccount: true } });
   const [text, button] = instance.body.child.children;
+  const switchKey = 'acu-runtime-session-isolated-one-use-nonce-switch-complete';
   assert.equal(button.textContent, '退出当前账号并切换');
   assert.equal(text.textContent, '当前网页登录可能还是原账号。确认退出后即可登录新账号。');
   instance.intervals[0]();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(instance.requests, []);
   assert.equal(instance.messages[0].type, 'acu-account-ready');
-  await button.onclick();
-  assert.equal(instance.requests.length, 1);
-  assert.equal(instance.requests[0].address, '/api/user/auth/logout');
-  assert.equal(instance.requests[0].options.method, 'POST');
-  assert.equal(instance.requests[0].options.credentials, 'include');
+  button.onclick();
+  assert.deepEqual(instance.messages.at(-1), { type: 'acu-account-switch-logout', state: 'isolated-one-use-nonce' });
+  assert.deepEqual(instance.requests, []);
+  assert.equal(instance.location.redirect, undefined);
+  assert.equal(button.disabled, true);
+  const result = instance.listeners['acu-runtime-switch-logout-result'];
+  result({ detail: { ok: false, error: 'ACU 未确认当前会话已退出，请重试。' } });
+  assert.match(text.textContent, /退出未完成/);
+  assert.equal(button.disabled, false);
+  assert.equal(instance.location.redirect, undefined);
+  assert.equal(instance.storage.has(switchKey), false);
+  button.onclick();
+  result({ detail: { ok: true } });
+  assert.equal(instance.storage.get(switchKey), '1');
   assert.equal(instance.location.redirect, 'https://acu.best/sign-in');
   assert(!instance.messages.some(message => message.type === 'acu-account-login'));
 });
 
-test('switch account resumes new-account login only after the old cookie was cleared', async () => {
+test('switch account resumes new-account login after confirmed session revocation', async () => {
   const storage = new Map([['acu-runtime-session-isolated-one-use-nonce-switch-complete', '1']]);
   const instance = setup('windows', 'https://acu.best', 'complete', { storage, ticket: { switchAccount: true } });
   const [, button] = instance.body.child.children;

@@ -157,7 +157,6 @@ h1{font-size:25px;font-weight:650;letter-spacing:-.5px}
 .connection-success span:not(.connection-check){display:block;font-size:11px;line-height:1.8;color:var(--acu-muted);margin-top:3px}
 .account-options>summary,.manual-connect>summary,.base-options>summary{cursor:pointer;font-size:12px;line-height:1.8;color:var(--acu-text-secondary)}
 .account-options[open]>summary{margin-bottom:16px}
-.login-options{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .setup-stage input,.setup-stage select{min-width:0;border:1px solid var(--acu-line);border-radius:7px;background:var(--acu-surface-alt);color:var(--acu-text);padding:10px 12px;font-size:12px;line-height:1.5}
 .setup-stage input:focus,.setup-stage select:focus{outline:2px solid var(--acu-accent);outline-offset:1px}
 .field-label{display:block;font-size:12px;line-height:1.7;color:var(--acu-text-secondary);margin-bottom:7px}
@@ -698,6 +697,9 @@ select[data-agent-model] {
 }
 .login-modal { max-width: 560px; }
 .login-options { display: grid; gap: 8px; margin: 14px 0 18px; }
+.login-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.login-actions .button { min-height: 34px; padding: 6px 12px; }
+.button.login-logout { color: var(--acu-error); }
 .login-option { display: grid; gap: 4px; text-align: left; padding: 11px 13px; border: 1px solid var(--acu-line); border-radius: 8px; background: var(--acu-surface); color: var(--acu-text); cursor: pointer; }
 .login-option:hover:not(:disabled) { border-color: var(--acu-hover-line); }
 .login-option[aria-checked="true"] { border-color: var(--acu-accent); background: var(--acu-accent-soft); }

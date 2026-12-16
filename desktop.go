@@ -104,7 +104,7 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 			var incoming struct {
 				Type string `json:"type"`
 			}
-			if json.Unmarshal([]byte(message), &incoming) != nil || (incoming.Type != "acu-account-login" && incoming.Type != "acu-account-ready" && incoming.Type != "acu-account-refresh" && incoming.Type != "acu-account-refresh-error" && incoming.Type != "acu-account-restore-error") {
+			if json.Unmarshal([]byte(message), &incoming) != nil || (incoming.Type != "acu-account-login" && incoming.Type != "acu-account-ready" && incoming.Type != "acu-account-switch-logout" && incoming.Type != "acu-account-refresh" && incoming.Type != "acu-account-refresh-error" && incoming.Type != "acu-account-restore-error") {
 				return
 			}
 			go func() {
@@ -118,6 +118,15 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 					if err := host.acknowledgeAccountWindow(source.Name(), origin.Origin, top, message); err != nil {
 						log.Print("ACU login window handshake rejected")
 					}
+					return
+				}
+				if incoming.Type == "acu-account-switch-logout" {
+					result := map[string]any{"ok": true}
+					if err := host.revokeAccountForSwitch(ctx, source.Name(), origin.Origin, top, message); err != nil {
+						result = map[string]any{"ok": false, "error": err.Error()}
+					}
+					encoded, _ := json.Marshal(result)
+					source.ExecJS(`window.dispatchEvent(new CustomEvent('acu-runtime-switch-logout-result',{detail:` + string(encoded) + `}))`)
 					return
 				}
 				if incoming.Type == "acu-account-restore-error" {
