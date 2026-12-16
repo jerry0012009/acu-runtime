@@ -542,6 +542,17 @@ func writeNativeFrame(out io.Writer, value any) error {
 	return err
 }
 
+func (msg tapnowNativeMessage) loopbackTimeout() time.Duration {
+	if msg.Action != "request" {
+		return 30 * time.Second
+	}
+	if model, ok := msg.Call.modelRequest(); ok && model.isReview() {
+		// Leave room for local checks and delivery around the cloud deadline.
+		return 335 * time.Second
+	}
+	return 5 * time.Minute
+}
+
 // Chrome starts the same executable with its extension origin as the first
 // argument. This branch runs before desktop startup and never logs credentials.
 func runTapnowNative(origin string, in io.Reader, out io.Writer) error {
@@ -588,10 +599,7 @@ func runTapnowNative(origin string, in io.Reader, out io.Writer) error {
 	}
 	msg.Origin = origin
 	body, _ = json.Marshal(msg)
-	timeout := 30 * time.Second
-	if msg.Action == "request" {
-		timeout = 5 * time.Minute
-	}
+	timeout := msg.loopbackTimeout()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", session.Origin+"/runtime/tapnow/native", bytes.NewReader(body))

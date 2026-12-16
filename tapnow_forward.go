@@ -18,6 +18,8 @@ import (
 // 28 MB review budget includes original images. Keep the reply below 1 MiB.
 const tapnowRequestLimit = 32 << 20
 
+const tapnowReviewForwardTimeout = 325 * time.Second
+
 type tapnowCall struct {
 	Path      string          `json:"path"`
 	Body      json.RawMessage `json:"body,omitempty"`
@@ -33,6 +35,27 @@ type tapnowResult struct {
 	Video   json.RawMessage   `json:"video,omitempty"`
 }
 
+type tapnowModelRequest struct {
+	Model    string `json:"model"`
+	Stream   bool   `json:"stream"`
+	Metadata struct {
+		Purpose string `json:"acu_tapnow"`
+	} `json:"metadata"`
+}
+
+func (call *tapnowCall) modelRequest() (tapnowModelRequest, bool) {
+	var input tapnowModelRequest
+	if call == nil || (call.Path != "/responses" && call.Path != "/chat/completions") {
+		return input, false
+	}
+	err := json.Unmarshal(call.Body, &input)
+	return input, err == nil && !input.Stream
+}
+
+func (input tapnowModelRequest) isReview() bool {
+	return input.Metadata.Purpose == "" || input.Metadata.Purpose == "review_v1"
+}
+
 func (host *server) tapnowForward(w http.ResponseWriter, r *http.Request, msg tapnowNativeMessage, config *tapnowCredentialConfig, owner string) {
 	fail := func() {
 		host.json(w, 400, tapnowNativeReply{Error: "Runtime 未能完成本次请求，请检查连接和模型权限"})
@@ -42,7 +65,12 @@ func (host *server) tapnowForward(w http.ResponseWriter, r *http.Request, msg ta
 		fail()
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	model, validModel := call.modelRequest()
+	timeout := 5 * time.Minute
+	if validModel && model.isReview() {
+		timeout = tapnowReviewForwardTimeout
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	result := &tapnowResult{}
 	method := http.MethodPost
@@ -62,19 +90,12 @@ func (host *server) tapnowForward(w http.ResponseWriter, r *http.Request, msg ta
 			return
 		}
 	case "/responses", "/chat/completions":
-		var input struct {
-			Model    string `json:"model"`
-			Stream   bool   `json:"stream"`
-			Metadata struct {
-				Review string `json:"acu_tapnow"`
-			} `json:"metadata"`
-		}
-		if json.Unmarshal(call.Body, &input) != nil || input.Stream {
+		if !validModel {
 			fail()
 			return
 		}
-		team := call.Path == "/responses" && input.Model == "gpt-6.3-astra" && (input.Metadata.Review == "review_v1" || input.Metadata.Review == "feedback_v1")
-		if !team && (input.Model != config.Settings.Model || (call.Path == "/responses") != (config.Settings.Protocol == "responses")) {
+		team := call.Path == "/responses" && model.Model == "gpt-6.3-astra" && (model.Metadata.Purpose == "review_v1" || model.Metadata.Purpose == "feedback_v1")
+		if !team && (model.Model != config.Settings.Model || (call.Path == "/responses") != (config.Settings.Protocol == "responses")) {
 			fail()
 			return
 		}
