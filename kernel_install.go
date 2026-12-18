@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const kernelVersion = "v0.1.6548"
+const kernelVersion = "v0.1.6682"
 
 type kernelRelease struct {
 	name   string
@@ -23,10 +23,10 @@ type kernelRelease struct {
 
 func releaseFor(platform, architecture string) (kernelRelease, error) {
 	releases := map[string]kernelRelease{
-		"windows/amd64": {"magpie-cli-windows-amd64.exe", "5d41a0bb15bbf3dcb037a2734d0b43ad1c05e73876933049619100530a601448"},
-		"windows/arm64": {"magpie-cli-windows-arm64.exe", "174a079ff93e745cb772a4fe5e41affd560243947660000e48b707cf8cd31ac9"},
-		"darwin/amd64":  {"magpie-cli-darwin-amd64", "3cfa09b9f8af3e0e61fb40150c8402c1addadbe9b15fc3c7afeb1df3bbe0a65a"},
-		"darwin/arm64":  {"magpie-cli-darwin-arm64", "90d294f84c83f3181cacafabe399bf6f7fbb1725d3d6e6ea64374df81a701a4c"},
+		"windows/amd64": {"magpie-cli-windows-amd64.exe", "948db0daf25ef1c7ed8317223006dcf4d9ebd342d8a1766df0fdc12bc252c011"},
+		"windows/arm64": {"magpie-cli-windows-arm64.exe", "182e31d50573e5de299d726218e15aeb14c8f2d84f023fcaebd31a51266a87ee"},
+		"darwin/amd64":  {"magpie-cli-darwin-amd64", "237407f27b8c86c58f9de8c50775048c1130a15bb7064ae0dbf3f0669b2538ec"},
+		"darwin/arm64":  {"magpie-cli-darwin-arm64", "cb2c8ad29aabd8cf7d2747e1cb68df0d34972060bfbe50bde00ffde4fe53a6cd"},
 	}
 	release, ok := releases[platform+"/"+architecture]
 	if !ok {
