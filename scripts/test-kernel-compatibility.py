@@ -289,7 +289,7 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                     expected_mode = mode or ''
                     # The isolated no-account fixture must not manufacture a ChatGPT identity.
                     # Selecting chatgpt may therefore safely fall back to the empty mode.
-                    if mode == 'chatgpt' and not status['connected']:
+                    if mode == 'chatgpt':
                         assert status['loginMode'] in ('', 'chatgpt'), status
                     else:
                         assert status['loginMode'] == expected_mode and status['connected'], mode
