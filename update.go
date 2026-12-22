@@ -447,6 +447,13 @@ func (host *server) downloadWindowsUpdate(ctx context.Context, release *updateRe
 	host.update.view.Phase = "restarting"
 	host.update.mu.Unlock()
 	go command.Wait()
+	// Leave the local status endpoint up for another updater poll. Windows Setup
+	// is already running and waits for this Runtime process before replacing files.
+	select {
+	case <-time.After(1500 * time.Millisecond):
+	case <-ctx.Done():
+		return nil
+	}
 	select {
 	case host.quitRequests <- struct{}{}:
 	case <-ctx.Done():
