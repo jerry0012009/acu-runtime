@@ -131,7 +131,10 @@ async function refreshStatus(rescan, quiet) {
     const previousAccount = ui.status?.account;
     const previousReady = ui.status?.ready;
     const previousState = JSON.stringify(ui.status);
+    const previousUpdate = ui.status?.update;
     const status = await request('/runtime/status', {timeout: 28000});
+    // A full status request can outlive several independent updater snapshots.
+    if (ui.runtimeUpdatePolling || ui.status?.update !== previousUpdate) status.update = ui.status.update;
     if (status.ready) ui.lastAgents = status.agents;
     else if (ui.lastAgents) status.agents = ui.lastAgents;
     if (!status.connection?.known && (ui.status?.connection?.known || ui.status?.connection?.stale)) {
@@ -175,7 +178,10 @@ async function refreshStatus(rescan, quiet) {
     if (ui.status.ready && ui.selected === null) ui.selected = new Set((ui.status.agents || []).filter(agent => agent.detected && !agent.connected).map(agent => agent.id));
     if (ui.status.desktop && !ui.autoStarted) {
       ui.autoStarted = true;
-      if (!ui.status.ready && !ui.status.starting && !ui.status.routePhase) ui.status = await request('/runtime/kernel/start', { method: 'POST' });
+      if (!ui.status.ready && !ui.status.starting && !ui.status.routePhase) {
+        const started = await request('/runtime/kernel/start', { method: 'POST' });
+        ui.status = { ...started, update: ui.status.update };
+      }
     }
     ui.error = ui.status.error || '';
     if (ui.status.desktop && ui.status.ready && !ui.applying && !ui.setup && !ui.capabilities && !ui.toolsPending) {
@@ -217,7 +223,7 @@ async function refreshStatus(rescan, quiet) {
     if (ui.status) ui.status = { ...ui.status, ready: false, starting: false, connection: { ...ui.status.connection, known: false, stale: true } };
     if (quiet && ['agents', 'overview', 'settings'].includes(ui.page) && !ui.setup) render();
   }
-  finally { ui.polling = false; ui.busy = false; if (!quiet) render(); maybeNotifyUpdate(); refresh.timer = setTimeout(() => refresh(false, true), ui.applying || ui.status?.routePhase || ui.status?.starting || ui.status?.account?.pending ? 1500 : 4000); }
+  finally { ui.polling = false; ui.busy = false; if (!quiet) render(); pollRuntimeUpdate(); maybeNotifyUpdate(); refresh.timer = setTimeout(() => refresh(false, true), ui.applying || ui.status?.routePhase || ui.status?.starting || ui.status?.account?.pending ? 1500 : 4000); }
 }
 
 function navigation() {
@@ -877,8 +883,15 @@ function homeUpdates() {
   if (!ui.status?.desktop) return '';
   const update = ui.status.update || {};
   const available = availableAgentUpdates();
-  const running = ui.updatingAgents || ['checking', 'downloading', 'restarting'].includes(update.phase) || (ui.agentInstall && !['complete', 'error'].includes(ui.agentInstall.phase));
-  const runtimeLabel = update.phase === 'available' ? `ACU Runtime ${update.release?.version} 可更新（含配套内核）` : update.phase === 'downloading' ? `正在下载 Runtime 更新${update.total ? ` · ${Math.round(update.downloaded / update.total * 100)}%` : ''}` : update.phase === 'restarting' ? '正在更新 Runtime 与内核…' : ['error', 'manual'].includes(update.phase) ? update.message || '更新未完成，可重试' : update.phase === 'checking' ? '正在检查 Runtime 更新…' : '应用更新';
+  const running = ui.runtimeUpdatePending || ui.updatingAgents || runtimeUpdateRunning(update) || (ui.agentInstall && !['complete', 'error'].includes(ui.agentInstall.phase));
+  const runtimeLabel = ui.runtimeUpdatePending ? '正在提交 Runtime 更新请求…' : ({
+    available: `ACU Runtime ${update.release?.version} 可更新（含配套内核）`,
+    downloading: `正在下载 Runtime 更新${runtimeDownloadProgress(update)}`,
+    restarting: '正在更新 Runtime 与内核…',
+    error: update.message || '更新未完成，可重试',
+    manual: update.message || '安装包已下载',
+    checking: '正在检查 Runtime 更新…',
+  })[update.phase] || '应用更新';
   const install=ui.agentInstall;
   const fallback=install?.update && install.agent !== 'codex' && !['complete'].includes(install.phase) && !ui.status?.agents?.some(agent=>agent.detected && agent.id===install.agent) ? desktopUpdateProgress(install) : '';
   return `<div class="home-update-bar" aria-label="应用更新"><span role="status">${escapeHTML(runtimeLabel)}${available.length ? ` · ${available.length} 项可更新` : ''}</span><div>${runtimeRecovery(update, 'text-button')}${update.phase === 'available' ? `<button class="text-button" data-action="install-update" ${running ? 'disabled' : ''}>更新 Runtime 与内核</button>` : ''}${available.length || update.phase === 'available' ? `<button class="text-button" data-action="update-all" ${running ? 'disabled' : ''}>全部更新</button>` : ''}<button class="text-button" data-action="check-all-updates" ${running ? 'disabled' : ''}>${running ? '正在处理…' : '检查更新'}</button></div>${ui.agentVersionError ? `<small>${escapeHTML(ui.agentVersionError)}</small>` : ''}${fallback}</div>`;
@@ -913,7 +926,7 @@ async function checkAgentVersions() {
 
 function maybeNotifyUpdate() {
   const update = ui.status?.update;
-  if (update?.phase !== 'available' || !update.release || ui.notifiedUpdate === update.release.version || ui.frame || ui.setup || ui.inventory || ui.disconnect || ui.page === 'capabilities' || overlay.innerHTML || ui.applying || ui.updatingAgents || (ui.agentInstall && !['complete', 'error'].includes(ui.agentInstall.phase))) return;
+  if (update?.phase !== 'available' || !update.release || ui.notifiedUpdate === update.release.version || ui.frame || ui.setup || ui.inventory || ui.disconnect || ui.page === 'capabilities' || overlay.innerHTML || ui.applying || ui.accountBusy || ui.runtimeUpdatePending || ui.updatingAgents || (ui.agentInstall && !['complete', 'error'].includes(ui.agentInstall.phase))) return;
   ui.notifiedUpdate = update.release.version;
   installRuntimeUpdate();
 }
@@ -941,10 +954,7 @@ function updateAgents(ids, includeRuntime = false) {
       }
     } finally { ui.updatingAgents = false; await checkAgentVersions(); await refresh(); }
     // Keep failures visible instead of exiting before the user can read them.
-    if (runtime && !failed) {
-      try { await request('/runtime/update/install', { method: 'POST' }); await refresh(); }
-      catch (error) { toast(error.message); }
-    }
+    if (runtime && !failed) await submitRuntimeUpdate('install');
   });
 }
 
@@ -966,23 +976,72 @@ async function setAgentModel(id, value, field = 'model') {
   finally { ui.applying = false; await refresh(); }
 }
 
-async function checkForUpdate() {
+function runtimeUpdateRunning(update) {
+  return ['checking', 'downloading', 'restarting'].includes(update?.phase);
+}
+
+function runtimeDownloadProgress(update) {
+  if (update.total > 0) return ` ${Math.round((update.downloaded || 0) / update.total * 100)}%`;
+  if (update.downloaded > 0) return ` · 已下载 ${(update.downloaded / 1048576).toFixed(1)} MB`;
+  return '…';
+}
+
+function renderRuntimeUpdate() {
+  const settings = document.getElementById('settings-runtime-update');
+  if (settings) settings.innerHTML = runtimeUpdateSettings();
+  const home = document.getElementById('home-updates');
+  if (home) home.innerHTML = homeUpdates();
+}
+
+function pollRuntimeUpdate() {
+  if (ui.runtimeUpdatePolling || !runtimeUpdateRunning(ui.status?.update)) return;
+  ui.runtimeUpdatePolling = true;
+  const poll = async () => {
+    try {
+      const update = await request('/runtime/update', { timeout: 4000 });
+      ui.status.update = update;
+    } catch {
+      setTimeout(poll, 1000);
+      return;
+    }
+    renderRuntimeUpdate();
+    if (runtimeUpdateRunning(ui.status.update)) {
+      setTimeout(poll, 1000);
+      return;
+    }
+    ui.runtimeUpdatePolling = false;
+    maybeNotifyUpdate();
+  };
+  setTimeout(poll, 1000);
+}
+
+async function submitRuntimeUpdate(action) {
+  if (ui.runtimeUpdatePending || runtimeUpdateRunning(ui.status?.update)) return;
+  ui.runtimeUpdatePending = true;
+  renderRuntimeUpdate();
+  try {
+    const update = await request(`/runtime/update/${action}`, { method: 'POST', timeout: 10000 });
+    ui.status.update = update;
+    pollRuntimeUpdate();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    ui.runtimeUpdatePending = false;
+    renderRuntimeUpdate();
+  }
+}
+
+function checkForUpdate() {
   if (!ui.status?.update?.supported || ui.applying) return;
-  ui.applying = true;
-  try { await request('/runtime/update/check', { method: 'POST' }); }
-  catch (error) { toast(error.message); }
-  finally { ui.applying = false; await refresh(); }
+  return submitRuntimeUpdate('check');
 }
 
 function installRuntimeUpdate() {
-  const release = ui.status?.update?.release;
-  if (!release || ui.applying || ui.updatingAgents || (ui.agentInstall && !['complete', 'error'].includes(ui.agentInstall.phase))) return;
+  const update = ui.status?.update;
+  const release = update?.release;
+  if (!release || update.phase !== 'available' || ui.applying || ui.accountBusy || ui.runtimeUpdatePending || ui.updatingAgents) return;
   const notes = escapeHTML(release.notes || '修复问题并更新兼容的内置内核。').replace(/\n/g, '<br>');
-  showModal(`更新到 ACU Runtime ${escapeHTML(release.version)}`, `<p>将一并更新 Runtime 和随包提供的兼容内核。已保存的 Key、Agent 与本地配置会保留。</p><p>${notes}</p><p>更新完成后 Runtime 将自动重启，可能短暂中断正在处理的请求。</p>`, '立即更新', async () => {
-    ui.applying = true;
-    try { await request('/runtime/update/install', { method: 'POST' }); ui.applying = false; await refresh(); }
-    catch (error) { ui.applying = false; toast(error.message); await refresh(); }
-  });
+  showModal(`更新到 ACU Runtime ${escapeHTML(release.version)}`, `<p>将一并更新 Runtime 和随包提供的兼容内核。已保存的 Key、Agent 与本地配置会保留。</p><p>${notes}</p><p>更新完成后 Runtime 将自动重启，可能短暂中断正在处理的请求。</p>`, '立即更新', () => submitRuntimeUpdate('install'));
 }
 
 async function reopenAgent(id) {
@@ -1153,15 +1212,29 @@ function renderNativeGPTProxy() {
   if (hadFocus && !ui.nativeGPTProxyBusy) document.getElementById('native-gpt-proxy')?.focus();
 }
 
-function settingsPage() {
+function runtimeUpdateSettings() {
   const update = ui.status?.update || {};
-  const updateLabel = ({ idle: `当前版本 ${update.current || ui.status?.version || ''}`, checking: '正在检查更新…', current: '已是最新版本', available: `发现 ACU Runtime ${update.release?.version || ''}`, downloading: update.total ? `正在下载 ${Math.round(update.downloaded / update.total * 100)}%` : '正在下载更新…', restarting: '正在更新并重新启动…', manual: update.message || '安装包已下载', error: update.message || '更新未完成' })[update.phase || 'idle'];
+  const busy = ui.runtimeUpdatePending || runtimeUpdateRunning(update) || ui.applying || ui.accountBusy;
+  const updateLabel = ui.runtimeUpdatePending ? '正在提交更新请求…' : ({
+    idle: `当前版本 ${update.current || ui.status?.version || ''}`,
+    checking: '正在检查更新…',
+    current: '已是最新版本',
+    available: `发现 ACU Runtime ${update.release?.version || ''}`,
+    downloading: `正在下载更新${runtimeDownloadProgress(update)}`,
+    restarting: '正在更新并重新启动…',
+    manual: update.message || '安装包已下载',
+    error: update.message || '更新未完成',
+  })[update.phase || 'idle'];
+  return `<div class="setting-row"><div><strong>ACU Runtime ${escapeHTML(update.current || ui.status?.version || '')}</strong><p role="status">${escapeHTML(update.supported ? updateLabel : '此平台暂未提供应用内更新安装包')}${update.kernel ? ` · 内置内核 ${escapeHTML(update.kernel)}` : ''}</p>${update.phase === 'available' ? '<p>Runtime 与兼容内核将一起更新；本机 Key 和 Agent 配置会保留。</p>' : ''}</div><div class="update-actions">${runtimeRecovery(update, 'button secondary')}${update.phase === 'available' ? `<button class="button primary" data-action="install-update" ${busy || ui.updatingAgents ? 'disabled' : ''}>更新并重启</button>` : ''}<button class="button secondary" data-action="check-update" ${!update.supported || busy ? 'disabled' : ''}>${update.phase === 'checking' ? '检查中…' : '检查更新'}</button></div></div>`;
+}
+
+function settingsPage() {
   return `${header('', '设置', '按你的习惯使用 ACU。')}${kernelBanner()}${setupResults()}
     <section class="panel settings-panel"><h2>图片、视频与搜索</h2><div class="setting-row"><div><strong>常用能力</strong><p>为 Agent 准备识图、生图与搜索工具，随时更换对应模型。</p></div><button class="button secondary" data-action="capabilities" ${!ui.status?.ready || !activeChoice() ? 'disabled' : ''}>管理能力</button></div></section>
     ${ui.status?.desktop ? `<section class="panel settings-panel" aria-labelledby="acu-network-heading"><h2 id="acu-network-heading">网络</h2><div id="acu-network-settings">${networkSettingsContent()}</div><div id="native-gpt-proxy-setting">${nativeGPTProxySetting()}</div></section>` : ''}
     <section class="panel settings-panel"><h2>外观</h2><div class="setting-row"><div><strong>跟随系统</strong><p>自动适配浅色与深色模式。</p></div><span class="theme-readout"><span class="theme-swatch" aria-hidden="true"></span><span data-system-theme>跟随系统</span></span></div></section>
     <section class="panel settings-panel"><h2>窗口与托盘</h2><div class="setting-row"><div><strong>关闭窗口后继续运行</strong><p>点击托盘图标打开快捷面板，随时查看或调整 Agent。</p></div>${ui.status?.desktop ? '<button class="button secondary" data-action="show-panel">打开快捷面板</button>' : ''}</div></section>
-    ${ui.status?.desktop ? `<section class="panel settings-panel"><h2>应用更新</h2><div class="setting-row"><div><strong>ACU Runtime ${escapeHTML(update.current || ui.status?.version || '')}</strong><p role="status">${escapeHTML(update.supported ? updateLabel : '此平台暂未提供应用内更新安装包')}${update.kernel ? ` · 内置内核 ${escapeHTML(update.kernel)}` : ''}</p>${update.phase === 'available' ? '<p>Runtime 与兼容内核将一起更新；本机 Key 和 Agent 配置会保留。</p>' : ''}</div><div class="update-actions">${runtimeRecovery(update, 'button secondary')}${update.phase === 'available' ? '<button class="button primary" data-action="install-update">更新并重启</button>' : ''}<button class="button secondary" data-action="check-update" ${(!update.supported || ['checking', 'downloading', 'restarting'].includes(update.phase)) ? 'disabled' : ''}>${update.phase === 'checking' ? '检查中…' : '检查更新'}</button></div></div></section>` : ''}
+    ${ui.status?.desktop ? `<section class="panel settings-panel"><h2>应用更新</h2><div id="settings-runtime-update">${runtimeUpdateSettings()}</div></section>` : ''}
     ${ui.status?.desktop ? `<section class="panel settings-panel"><h2>启动与后台运行</h2><div class="setting-row"><div><label for="startup-enabled"><strong>开机自启动</strong></label><p>登录系统后在后台启动 Runtime 与兼容内核，主窗口保持收起。</p>${ui.startup?.error ? `<p role="status">${escapeHTML(ui.startup.error)}</p>` : ''}</div><input type="checkbox" id="startup-enabled" aria-label="开机自启动" ${ui.startup?.enabled ? 'checked' : ''} ${!ui.startup?.supported || ui.startupSaving ? 'disabled' : ''}></div></section>` : ''}
     ${ui.status?.desktop ? '<div class="desktop-exit"><span>退出应用可能中断正在经 ACU 处理的请求。</span><button class="button secondary" data-action="quit">退出 ACU Runtime</button></div>' : ''}`;
 }

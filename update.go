@@ -437,16 +437,23 @@ func (host *server) downloadWindowsUpdate(ctx context.Context, release *updateRe
 		return fmt.Errorf("更新包下载或校验失败，当前安装未变更：%w", err)
 	}
 	// The verified installer waits for this exact process before touching files.
-	command := exec.Command(installer, "--wait-pid", strconv.Itoa(os.Getpid()), "--target", filepath.Dir(executable))
-	hideProcess(command)
+	// Use the same spelling of the default path as the Windows Setup accepts.
+	command := exec.Command(installer, "--wait-pid", strconv.Itoa(os.Getpid()), "--target", expectedTarget)
 	if err = command.Start(); err != nil {
-		return errors.New("无法启动更新安装程序，当前安装未变更")
+		return fmt.Errorf("无法启动更新安装程序，当前安装未变更：%w", err)
 	}
 	handedOff = true
 	host.update.mu.Lock()
 	host.update.view.Phase = "restarting"
 	host.update.mu.Unlock()
 	go command.Wait()
+	// Leave the local status endpoint up for another updater poll. Windows Setup
+	// is already running and waits for this Runtime process before replacing files.
+	select {
+	case <-time.After(1500 * time.Millisecond):
+	case <-ctx.Done():
+		return nil
+	}
 	select {
 	case host.quitRequests <- struct{}{}:
 	case <-ctx.Done():
