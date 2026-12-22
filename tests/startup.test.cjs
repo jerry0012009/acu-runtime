@@ -1717,6 +1717,28 @@ test('Windows settings update surfaces the current Agent installation conflict',
   assert.match(instance.elements.toast.textContent, /请等待 Agent 安装完成后再更新 Runtime/);
 });
 
+test('Windows settings update keeps endpoint responses across concurrent full refreshes', async () => {
+  const update = { supported: true, phase: 'available', release: { version: '0.1.193' } };
+  const state = { desktop: true, platform: 'windows', ready: true, agents: [codex()], update };
+  const started = Promise.withResolvers();
+  const progress = Promise.withResolvers();
+  const instance = await setup(state, route => {
+    if (route === '/runtime/update/install') return started.promise;
+    if (route === '/runtime/update') return progress.promise;
+  });
+  const confirm = instance.elements['confirm-action'].onclick();
+  await instance.refresh();
+  started.resolve({ status: 202, body: { ...update, phase: 'downloading' } });
+  await confirm;
+  assert.equal(instance.run('ui.status.update.phase'), 'downloading');
+
+  const poll = instance.timers.at(-1).callback();
+  await instance.refresh();
+  progress.resolve({ body: { ...update, phase: 'downloading', downloaded: 5, total: 10 } });
+  await poll;
+  assert.equal(instance.run('ui.status.update.downloaded'), 5);
+});
+
 test('homepage offers only native confirmed Agent updates and labels Codex CLI explicitly',async()=>{
  const instance=await setup({desktop:true,ready:true,agents:[codex(),{id:'claude',name:'Claude Code',detected:true}]},async route=>route==='/runtime/agents/versions'?{body:{agents:{codex:{version:'1',latest:'2',update:true},claude:{version:'2',latest:'2',update:false}}}}:undefined);
  await instance.run('checkAgentVersions()');

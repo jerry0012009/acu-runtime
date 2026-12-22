@@ -998,7 +998,8 @@ function pollRuntimeUpdate() {
   ui.runtimeUpdatePolling = true;
   const poll = async () => {
     try {
-      ui.status.update = await request('/runtime/update', { timeout: 4000 });
+      const update = await request('/runtime/update', { timeout: 4000 });
+      ui.status.update = update;
     } catch {
       setTimeout(poll, 1000);
       return;
@@ -1019,7 +1020,8 @@ async function submitRuntimeUpdate(action) {
   ui.runtimeUpdatePending = true;
   renderRuntimeUpdate();
   try {
-    ui.status.update = await request(`/runtime/update/${action}`, { method: 'POST', timeout: 10000 });
+    const update = await request(`/runtime/update/${action}`, { method: 'POST', timeout: 10000 });
+    ui.status.update = update;
     pollRuntimeUpdate();
   } catch (error) {
     toast(error.message);
