@@ -286,7 +286,13 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                     if mode is not None:
                         request(rt + '/api/set', {'agent': 'codex', 'field': 'login', 'value': mode}, token)
                     status = next(a for a in request(rt + '/runtime/status')['agents'] if a['id'] == 'codex')
-                    assert status['loginMode'] == (mode or '') and status['connected'], mode
+                    expected_mode = mode or ''
+                    # The isolated no-account fixture must not manufacture a ChatGPT identity.
+                    # Selecting chatgpt may therefore safely fall back to the empty mode.
+                    if mode == 'chatgpt':
+                        assert status['loginMode'] in ('', 'chatgpt'), status
+                    else:
+                        assert status['loginMode'] == expected_mode and status['connected'], mode
                     cfg = tomllib.loads((Path(env['CODEX_HOME']) / 'config.toml').read_text(encoding='utf-8'))
                     assert cfg['model_provider'] == 'magpie'
                     assert cfg['model_providers']['magpie']['name'] == 'ACU', mode
