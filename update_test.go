@@ -19,7 +19,8 @@ type updateDownloadTransport struct {
 	t            *testing.T
 	content      string
 	calls        []string
-	corruptHosts map[string]bool
+	corruptCDN   bool
+	corruptProxy bool
 	failGitHub   bool
 }
 
@@ -101,7 +102,8 @@ func (transport *updateDownloadTransport) RoundTrip(request *http.Request) (*htt
 		transport.t.Fatal("healthy mirror download must not be limited to 45 seconds")
 	}
 	body := transport.content
-	if transport.corruptHosts[request.URL.Host] {
+	if (transport.corruptCDN && request.URL.Host == "cdn.gh-proxy.com") ||
+		(transport.corruptProxy && request.URL.Host == "gh-proxy.com") {
 		body = "corrupted mirror installer"
 	}
 	status := http.StatusOK
@@ -115,19 +117,22 @@ func (transport *updateDownloadTransport) RoundTrip(request *http.Request) (*htt
 func TestUpdatePrefersAcceleratedDownloadAndFallsBackOnDigestMismatch(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
-		corruptHosts map[string]bool
+		corruptCDN   bool
+		corruptProxy bool
 		failGitHub   bool
 		want         string
 	}{
-		{"website CDN", nil, false, "cdn.gh-proxy.com"},
-		{"GitHub fallback", map[string]bool{"cdn.gh-proxy.com": true}, false, "cdn.gh-proxy.com,github.com"},
-		{"backup proxy", map[string]bool{"cdn.gh-proxy.com": true}, true, "cdn.gh-proxy.com,github.com,gh-proxy.com"},
-		{"legacy mirror", map[string]bool{"cdn.gh-proxy.com": true, "gh-proxy.com": true}, true, "cdn.gh-proxy.com,github.com,gh-proxy.com,ghfast.top"},
+		{name: "website CDN", want: "cdn.gh-proxy.com"},
+		{name: "GitHub fallback", corruptCDN: true, want: "cdn.gh-proxy.com,github.com"},
+		{name: "backup proxy", corruptCDN: true, failGitHub: true, want: "cdn.gh-proxy.com,github.com,gh-proxy.com"},
+		{name: "legacy mirror", corruptCDN: true, corruptProxy: true, failGitHub: true, want: "cdn.gh-proxy.com,github.com,gh-proxy.com,ghfast.top"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := "official installer bytes"
 			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
-			transport := &updateDownloadTransport{t: t, content: content, corruptHosts: tc.corruptHosts, failGitHub: tc.failGitHub}
+			transport := &updateDownloadTransport{
+				t: t, content: content, corruptCDN: tc.corruptCDN, corruptProxy: tc.corruptProxy, failGitHub: tc.failGitHub,
+			}
 			client := &http.Client{Transport: transport}
 			url := updateRepository + "/releases/download/v0.1.99/ACU-Runtime-0.1.99-windows-amd64-Setup.exe"
 			target := filepath.Join(t.TempDir(), "setup.exe")
