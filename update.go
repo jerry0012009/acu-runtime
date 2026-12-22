@@ -24,6 +24,7 @@ const appVersion = "0.1.189"
 const updateRepository = "https://github.com/jerry0012009/acu-runtime"
 const updateAPI = "https://api.github.com/repos/jerry0012009/acu-runtime/releases/latest"
 const updateDownloadCDN = "https://cdn.gh-proxy.com/" // Same mirror as the website installer downloads.
+const updateFallbackProxy = "https://gh-proxy.com/"
 const updateStallTimeout = 15 * time.Second
 
 var releaseVersionPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -187,7 +188,11 @@ func downloadUpdatePackageWithStallTimeout(ctx context.Context, client *http.Cli
 }
 
 func updateDownloadSources(officialURL string) []string {
-	return []string{updateDownloadCDN + officialURL, officialURL, "https://ghfast.top/" + officialURL}
+	sources := []string{updateDownloadCDN + officialURL, officialURL}
+	if strings.HasPrefix(officialURL, updateRepository+"/releases/download/") {
+		sources = append(sources, updateFallbackProxy+officialURL)
+	}
+	return append(sources, "https://ghfast.top/"+officialURL)
 }
 
 func updateProxy(request *http.Request) (*url.URL, error) {
@@ -374,7 +379,7 @@ func (host *server) updates(response http.ResponseWriter, request *http.Request)
 		var err error
 		if action == "check" {
 			var found *updateRelease
-			found, err = checkUpdateWithFallback(ctx, updateClient(15*time.Second), []string{updateAPI, "https://gh-proxy.com/" + updateAPI}, appVersion, runtime.GOOS, runtime.GOARCH)
+			found, err = checkUpdateWithFallback(ctx, updateClient(15*time.Second), []string{updateAPI, updateFallbackProxy + updateAPI}, appVersion, runtime.GOOS, runtime.GOARCH)
 			u.mu.Lock()
 			u.view.Release = found
 			if err == nil {
