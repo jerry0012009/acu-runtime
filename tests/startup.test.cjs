@@ -1658,6 +1658,65 @@ test('release notification waits for Agent installation and is shown after compl
  assert(!posts(instance).some(c=>c.route==='/runtime/update/install'));
 });
 
+test('Windows settings update follows the updater while the full Runtime status is blocked', async () => {
+  const available = { supported: true, phase: 'available', release: { version: '0.1.193' } };
+  const state = { desktop: true, platform: 'windows', ready: true, agents: [codex()], update: available };
+  let finishStatus;
+  let updater = { ...available, phase: 'downloading', downloaded: 0, total: 0 };
+  const instance = await setup(state, async (route, options) => {
+    if (route === '/runtime/status' && finishStatus) await finishStatus.promise;
+    if (route === '/runtime/update/install' && options.method === 'POST') {
+      return { status: 202, body: { ...available, phase: 'downloading' } };
+    }
+    if (route === '/runtime/update') return { body: updater };
+  });
+  instance.run('closeOverlay(); ui.page = "settings"; render()');
+  const updatePanel = instance.elements['settings-runtime-update'] = { innerHTML: '' };
+  const button = { dataset: { action: 'install-update' } };
+  instance.listeners.app.click({ target: { closest: selector => selector === '[data-action]' ? button : null } });
+  assert.match(instance.elements.overlay.innerHTML, /立即更新/);
+  assert.equal(posts(instance).length, 0);
+
+  finishStatus = Promise.withResolvers();
+  const refresh = instance.refresh();
+  const confirm = instance.elements['confirm-action'].onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(posts(instance).filter(call => call.route === '/runtime/update/install').length, 1);
+  assert.match(updatePanel.innerHTML, /正在下载更新/);
+
+  updater = { ...updater, downloaded: 1048576, total: -1 };
+  await instance.timers.at(-1).callback();
+  assert.match(updatePanel.innerHTML, /已下载 1.0 MB/);
+  updater = { ...updater, downloaded: 5, total: 10 };
+  await instance.timers.at(-1).callback();
+  assert.match(updatePanel.innerHTML, /正在下载更新 50%/);
+  updater = { ...updater, phase: 'restarting' };
+  await instance.timers.at(-1).callback();
+  assert.match(updatePanel.innerHTML, /正在更新并重新启动/);
+  updater = { ...updater, phase: 'error', message: '无法启动更新安装程序' };
+  await instance.timers.at(-1).callback();
+  assert.match(updatePanel.innerHTML, /无法启动更新安装程序/);
+  finishStatus.resolve();
+  await Promise.all([confirm, refresh]);
+  assert.match(instance.run('settingsPage()'), /无法启动更新安装程序/);
+});
+
+test('Windows settings update surfaces the current Agent installation conflict', async () => {
+  const instance = await setup({
+    desktop: true, platform: 'windows', ready: true, agents: [codex()],
+    agentInstall: { agent: 'workbuddy', phase: 'downloading' },
+    update: { supported: true, phase: 'available', release: { version: '0.1.193' } },
+  }, async route => route === '/runtime/update/install' ? {
+    ok: false, status: 409, body: { error: '请等待 Agent 安装完成后再更新 Runtime' },
+  } : undefined);
+  instance.run('ui.page = "settings"; render()');
+  const button = { dataset: { action: 'install-update' } };
+  instance.listeners.app.click({ target: { closest: selector => selector === '[data-action]' ? button : null } });
+  assert.match(instance.elements.overlay.innerHTML, /立即更新/);
+  await instance.elements['confirm-action'].onclick();
+  assert.match(instance.elements.toast.textContent, /请等待 Agent 安装完成后再更新 Runtime/);
+});
+
 test('homepage offers only native confirmed Agent updates and labels Codex CLI explicitly',async()=>{
  const instance=await setup({desktop:true,ready:true,agents:[codex(),{id:'claude',name:'Claude Code',detected:true}]},async route=>route==='/runtime/agents/versions'?{body:{agents:{codex:{version:'1',latest:'2',update:true},claude:{version:'2',latest:'2',update:false}}}}:undefined);
  await instance.run('checkAgentVersions()');

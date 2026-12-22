@@ -48,6 +48,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Verify Runtime update controls
+        run: node --test --test-name-pattern 'Windows settings update|Mac manual update|new release notifies|release notification' tests/startup.test.cjs
       - name: Run the Windows WebView2 smoke test
         shell: pwsh
         run: |
