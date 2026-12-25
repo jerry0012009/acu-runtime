@@ -1,6 +1,6 @@
 # ACU Runtime 0.1.194
 
-内置 ACU 内核已升级至 Magpie v0.1.7556。
+内置 ACU 内核已升级至 Magpie v0.1.7558。
 
 # ACU Runtime 0.1.193
 
