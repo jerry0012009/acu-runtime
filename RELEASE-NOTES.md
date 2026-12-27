@@ -1,3 +1,7 @@
+# ACU Runtime 0.1.195
+
+未登录 ACU 或未配置 API Key 时，明确提示「请登录ACU或配置api key」并保留 HTTP 状态码。
+
 # ACU Runtime 0.1.194
 
 内置 ACU 内核已升级至 Magpie v0.1.7559。

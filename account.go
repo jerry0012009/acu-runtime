@@ -216,7 +216,7 @@ func (kernel *kernelState) exchange(ctx context.Context, method, path string, in
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 400 {
-		return fmt.Errorf("本机配置未完成（HTTP %d），请在高级配置中检查", response.StatusCode)
+		return fmt.Errorf("请登录ACU或配置api key（HTTP %d）", response.StatusCode)
 	}
 	encoded, err := io.ReadAll(io.LimitReader(response.Body, 8<<20))
 	if err != nil {

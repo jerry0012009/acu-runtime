@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,21 @@ func TestACUOfficialAddressBoundary(t *testing.T) {
 	}
 	if _, err := accountSite("https://other.acu.best"); err == nil {
 		t.Fatal("unexpected login origin")
+	}
+}
+
+func TestKernelExchangeReportsLoginOrAPIKeyRequirement(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusServiceUnavailable} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			host, _ := testServer(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				response.WriteHeader(status)
+			}))
+			err := host.kernel.exchange(context.Background(), http.MethodGet, "/api/settings", nil, nil)
+			want := fmt.Sprintf("请登录ACU或配置api key（HTTP %d）", status)
+			if err == nil || err.Error() != want {
+				t.Fatalf("exchange error = %v, want %q", err, want)
+			}
+		})
 	}
 }
 
