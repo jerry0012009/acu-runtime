@@ -15,6 +15,9 @@ const icons = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',
   terminal: '<path d="m4 6 5 6-5 6M13 18h7"/>',
+  chat: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>',
+  newChat: '<path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 3a2.1 2.1 0 0 1 3 3L10 16l-4 1 1-4Z"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="2"/><path d="m21 15-5-5L5 21"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/>',
@@ -35,6 +38,7 @@ const nativeViews = new Set(['agents', 'providers', 'settings', 'library', 'usag
 const billing = globalThis.createACUBilling?.({ app, ui, request, navigation, escapeHTML, icon });
 const preferences = globalThis.createACUPreferences?.({ app, ui, request, navigation, escapeHTML });
 const workReview = globalThis.createACUWorkReview?.({ app, ui, request, navigation, escapeHTML, icon });
+const piChat = globalThis.createPiChat?.({ app, ui, request, token, navigation, icon, activeChoice, setupModels, defaultSetupModel });
 const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, escapeHTML, icon, toast, token });
 
 
@@ -147,6 +151,7 @@ async function refreshStatus(rescan, quiet) {
     billing?.syncAccount();
     preferences?.syncAccount();
     workReview?.syncAccount();
+    piChat?.syncAccount();
     if (ui.toolsPending) pollToolPreparation();
     else if (!ui.toolTaskRestored) {
       ui.toolTaskRestored = true;
@@ -228,7 +233,7 @@ async function refreshStatus(rescan, quiet) {
 
 function navigation() {
   return `<aside class="sidebar"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a>
-    <nav aria-label="主导航">${[['overview', 'grid', '工作台'], ['conversation', 'terminal', 'ACU对话'], ['work-review', 'clock', '工作回顾'], ['preferences', 'shield', '我的偏好'], ['usage', 'clock', '用量与费用'], ['routing', 'link', '请求记录'], ['settings', 'settings', '设置']].map(([page, glyph, label]) => `<button class="nav-item ${ui.page === page ? 'active' : ''}" data-page="${page}" ${ui.page === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</nav>
+    <nav aria-label="主导航">${[['overview', 'grid', '工作台'], ['conversation', 'chat', 'ACU对话'], ['work-review', 'clock', '工作回顾'], ['preferences', 'shield', '我的偏好'], ['usage', 'clock', '用量与费用'], ['routing', 'link', '请求记录'], ['settings', 'settings', '设置']].map(([page, glyph, label]) => `<button class="nav-item ${ui.page === page ? 'active' : ''}" data-page="${page}" ${ui.page === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</nav>
     <div class="sidebar-bottom"><span class="sidebar-signature">LESS COST.<br>MORE POSSIBILITY.</span></div></aside>`;
 }
 
@@ -1241,10 +1246,7 @@ function settingsPage() {
 
 function render() {
   if (ui.page !== 'overview' || ui.frame) ui.workbenchPrices = null;
-  if (ui.page === 'conversation') {
-    app.innerHTML = `${navigation()}<div class="main-shell"><main class="content"><h1>ACU对话</h1><nav class="conversation-modes" aria-label="ACU对话子栏目">${[['playground','文本模型'],['image-playground','图片生成'],['video-playground','视频生成']].map(([page,label])=>`<button class="button secondary" data-action="workbench" data-workbench="${page}">${label}</button>`).join('')}</nav></main></div>`;
-    return;
-  }
+  if (ui.page === 'conversation' && piChat) { piChat.render(); return; }
   if (ui.page === 'work-review' && workReview) { workReview.render(); return; }
   if (ui.page === 'preferences' && preferences) { preferences.render(); return; }
   if (ui.page === 'usage' && billing) { billing.render(); return; }

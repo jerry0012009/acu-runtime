@@ -30,6 +30,8 @@ Windows 依赖 Microsoft Edge WebView2 Runtime。macOS 同时提供 `.app.zip`�
 
 ## 已接入
 
+- ACU对话：在主窗口直接使用 PI-Desktop 的本地 Agent，启动时不打开 Electron 或终端。首次进入按需下载对应平台组件，经 SHA-256 校验后运行。默认工作目录在用户配置目录 `ACURuntime/pi-chat/workspace`，可选择其他目录开始新对话。消息和工具结果由 PI-Desktop 写入独立的本机数据目录；对话经 Magpie 调用已连接的 ACU 模型，并非离线推理。文件操作遵循 Pi 的 `ask` 权限模式，工作目录不是系统沙箱。仅手动点击图片或视频入口时打开原有工作台窗口。
+
 - 托盘快捷面板：单击右下角 ACU 图标弹出原生无边框窗口，复用内核的 Agent / 用量 / 路由三页；点外部收起，右键菜单打开主窗口或退出。面板内“打开主窗口”进入对应详情，窗口操作不会发送给原有内核 GUI。
 - 工作台：新用户同时看到三步引导和 Agent 工作台；已有连接直接显示完成状态。登录、Key 选择和连接管理在同一页，账号与手动 Key 管理按需展开。
 - 主界面：导航只保留工作台、用量、请求记录、设置。Agent 状态按原生配置、ACU 路由、应用内选模和重启要求表达；单个 Agent 接入先确认再写入。
@@ -67,6 +69,8 @@ bash scripts/build-macos.sh
 ```
 
 GitHub Actions 在推送 `v版本号` 标签后构建 Windows x64、macOS arm64 / amd64，全部检查通过再发布含 SHA-256 清单的 Release。
+
+PI-Desktop 的无头组件单独构建与测试，发布工作流将对应包的摘要通过 `PI_CHAT_SHA256` 写入桌面程序。开发构建可用 `ACU_PI_CHAT_DIR` 指定自行构建并解压的组件，参见 [源码、许可与替换方式](scripts/PI-Desktop.md)。用 `ACU_PI_TEST_PACKAGE=dist/pi/PI-Chat-0.25.2-linux-amd64.zip go test -run '^TestPi' -v .` 可测试真实组件和模拟网关。无头进程经标准输入输出连接，不开放局域网端口或远程访问。
 
 只构建 Windows 原生应用：
 

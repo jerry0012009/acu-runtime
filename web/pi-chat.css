@@ -1,0 +1,40 @@
+.pi-chat { height:100vh; min-height:0; background:var(--acu-surface); }
+.pi-chat [hidden], .pi-message:empty { display:none; }
+.pi-chat .topbar { flex:none; background:transparent; }
+.pi-chat h1 { font-size:16px; letter-spacing:0; color:var(--ink); }
+.pi-chat nav,.pi-tools,.pi-folder,.pi-info { display:flex; align-items:center; gap:12px; }
+.pi-chat nav button:hover,.pi-folder:hover { color:var(--ink); }
+.pi-welcome { text-align:center; margin:auto 0 30px; }
+.pi-welcome .icon { width:42px; height:42px; color:var(--acu-accent-text); margin-bottom:16px; }
+.pi-welcome h2 { font-size:23px; }
+.pi-log,.pi-bottom { width:min(780px,calc(100% - 48px)); margin-inline:auto; }
+.pi-log { overflow:auto; flex:1; padding:16px 4px; }
+.pi-welcome:not([hidden]) + .pi-log { display:none; }
+.pi-message { font-size:15px; line-height:1.75; white-space:pre-wrap; overflow-wrap:anywhere; margin:14px 0 24px; }
+.pi-user { margin-left:auto; width:fit-content; max-width:85%; background:var(--acu-surface-alt); padding:10px 16px; border-radius:8px; }
+.pi-bottom { flex:none; padding:0 0 28px; }
+.pi-welcome:not([hidden]) ~ .pi-bottom { margin-bottom:auto; }
+.pi-info { flex-wrap:wrap; gap:6px; color:var(--muted); font-size:12px; margin-bottom:8px; }
+.pi-info:has(.pi-state:empty):has(.pi-error:empty):not(:has(button:not([hidden]))) { display:none; }
+.pi-error { color:var(--acu-error); }
+.pi-composer,.pi-requests form { border:1px solid var(--line); border-radius:8px; padding:15px; background:var(--acu-surface); }
+.pi-composer { box-shadow:0 4px 18px var(--acu-shadow-color); }
+.pi-composer:focus-within { border-color:var(--acu-accent-text); }
+.pi-composer textarea { resize:none; width:100%; background:transparent; border:none; font:inherit; font-size:15px; line-height:1.6; outline:none; color:var(--ink); }
+.pi-folder,.pi-tools select { color:var(--muted); font-size:12px; min-width:0; max-width:42%; }
+.pi-folder { gap:6px; padding:3px; }
+.pi-folder span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.pi-tools select { background:var(--acu-surface); border:0; }
+.pi-send { margin-left:auto; width:38px; padding:0; flex:none; }
+.pi-send .icon { transform:rotate(-90deg); width:21px; height:21px; }
+.pi-requests form { background:var(--acu-surface-alt); margin-bottom:10px; max-height:34vh; overflow:auto; }
+.pi-requests pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin-top:0; }
+.pi-requests input { display:block; font:inherit; width:100%; margin:8px 0; padding:6px; }
+@media(max-width:600px) {
+  #app:has(.pi-chat) { display:flex; flex-direction:column; height:100dvh; }
+  #app:has(.pi-chat) .sidebar { flex:none; }
+  .pi-chat { flex:1; height:auto; }
+  .pi-chat nav,.pi-tools { gap:5px; }
+  .pi-log,.pi-bottom { width:calc(100% - 24px); }
+  .pi-bottom { padding-bottom:12px; }
+}

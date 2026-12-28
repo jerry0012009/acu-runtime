@@ -137,6 +137,7 @@ type server struct {
 	videoToolPath          func(context.Context) (string, error)
 	agentInstall           agentInstallState
 	agentVersions          agentVersionCache
+	pi                     piChat
 	tapnow                 tapnowState
 }
 
@@ -740,6 +741,8 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 			return
 		}
 		switch {
+		case host.desktop && request.Method == http.MethodPost && strings.HasPrefix(request.URL.Path, "/runtime/pi/"):
+			host.piAPI(response, request)
 		case strings.HasPrefix(request.URL.Path, "/runtime/tapnow"):
 			host.tapnowAPI(response, request)
 		case host.desktop && (request.Method == http.MethodGet || request.Method == http.MethodPost) && request.URL.Path == "/runtime/startup":
@@ -965,6 +968,15 @@ func main() {
 			shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			service.Shutdown(shutdown)
+			host.pi.mu.Lock()
+			done := host.pi.done
+			host.pi.mu.Unlock()
+			if done != nil {
+				select {
+				case <-done:
+				case <-shutdown.Done():
+				}
+			}
 			kernel.close()
 		})
 	}

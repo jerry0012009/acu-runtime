@@ -167,6 +167,11 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 		Windows:          application.WindowsWindow{Theme: application.SystemDefault},
 	})
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) { event.Cancel(); window.Hide() })
+	host.pi.mu.Lock()
+	host.pi.pick = func() (string, error) {
+		return app.Dialog.OpenFile().AttachToWindow(window).CanChooseFiles(false).CanChooseDirectories(true).SetTitle("选择对话工作目录").PromptForSingleSelection()
+	}
+	host.pi.mu.Unlock()
 	panel := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "acu-panel", Title: "ACU Runtime · 快捷面板", URL: origin + "/panel",
 		Width: 460, Height: 560, MinWidth: 360, MinHeight: 280,

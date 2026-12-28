@@ -11,6 +11,8 @@ on:
 permissions:
   contents: read
 jobs:
+  pi_chat:
+    uses: ./.github/workflows/pi-chat.yml
   browser:
     runs-on: ubuntu-24.04
     steps:
@@ -90,7 +92,7 @@ jobs:
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
   build:
-    needs: workbuddy_install
+    needs: [workbuddy_install, pi_chat]
     strategy:
       fail-fast: false
       matrix:
@@ -113,6 +115,7 @@ jobs:
       - name: Validate version and frontend
         shell: bash
         run: |
+          node --check web/pi-chat.js
           version=$(sed -n 's/^const appVersion = "\([^"]*\)"/\1/p' update.go)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           node --check web/app.js
@@ -212,6 +215,17 @@ jobs:
           name: starfish-screenshots-${{ matrix.platform }}
           path: ${{ runner.temp }}/acu-preference-browser/output/runtime-starfish/*.png
           if-no-files-found: ignore
+      - uses: actions/download-artifact@v4
+        with:
+          name: pi-chat
+          path: dist/pi
+      - name: Pin the tested chat package in this desktop build
+        shell: bash
+        run: |
+          package=$(ls dist/pi/PI-Chat-*-$(go env GOOS)-$(go env GOARCH).zip)
+          digest=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$package")
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          echo "PI_CHAT_SHA256=$digest" >> "$GITHUB_ENV"
       - name: Package Windows installer
         if: runner.os == 'Windows'
         env:
@@ -258,6 +272,8 @@ jobs:
           fi
           go build -o dist/compat-runtime .
           python3 scripts/test-kernel-compatibility.py "$kernel" dist/compat-runtime
+          package=$(ls dist/pi/PI-Chat-*-$(go env GOOS)-$(go env GOARCH).zip)
+          ACU_PI_TEST_PACKAGE="$package" ACU_PI_TEST_KERNEL="$kernel" go test -run '^TestPiDesktopChat$' -v -timeout 3m .
           ACU_MODEL_SYNC_KERNEL="$kernel" go test -run '^TestNativeCatalogManagementSync$' -v -timeout 3m .
           ACU_MODEL_SYNC_KERNEL="$kernel" go test -run '^TestWorkBuddyReenableThroughOfficialKernel$' -v -timeout 3m .
           ACU_MODEL_SYNC_KERNEL="$kernel" go test -run '^TestClaudeCompactNativeReadback$' -v -timeout 3m .
@@ -279,7 +295,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release
-          pattern: "@(windows-amd64|macos-arm64|macos-amd64)"
+          pattern: "@(windows-amd64|macos-arm64|macos-amd64|pi-chat)"
           merge-multiple: true
       - name: Publish complete release
         env:

@@ -1,0 +1,62 @@
+name: PI-Desktop chat
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/pi-chat.yml'
+      - '.github/workflows/release.yml'
+      - 'pi_*.go'
+      - 'scripts/*pi-chat*'
+      - 'scripts/PI-Desktop.md'
+      - 'scripts/test-conversation-navigation.cjs'
+      - 'web/pi-chat.*'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python3 scripts/build-pi-chat.py windows-amd64 darwin-arm64 darwin-amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi-chat
+          path: dist/pi/*
+          compression-level: 0
+          if-no-files-found: error
+  chat:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: pi-chat
+          path: dist/pi
+      - name: Verify native PI-Desktop streaming, file approval and follow-up
+        shell: bash
+        run: |
+          package=$(ls dist/pi/PI-Chat-*-$(go env GOOS)-$(go env GOARCH).zip)
+          ACU_PI_TEST_PACKAGE="$package" go test -count=1 -tags desktop,production -run '^TestPi' -v -timeout 3m .
+  navigation:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright
+          node "$RUNNER_TEMP/browser/node_modules/playwright/cli.js" install --with-deps chromium --only-shell
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/browser/node_modules/playwright" node scripts/test-conversation-navigation.cjs
