@@ -9,7 +9,7 @@ try {
     $kernelDirectory = Join-Path $output 'kernel'
     New-Item -ItemType Directory -Force -Path $kernelDirectory | Out-Null
     $application = Join-Path $output 'ACU Runtime.exe'
-    & $GoExecutable build -tags desktop,production -ldflags '-H windowsgui' -o $application .
+    & $GoExecutable build -tags desktop,production -ldflags "-H windowsgui -X main.piDigest=$env:PI_CHAT_SHA256" -o $application .
     if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed' }
     $release = (& $application --kernel-release-json | Out-String | ConvertFrom-Json)
     if ($release.sha256 -notmatch '^[0-9a-f]{64}$' -or $release.name -ne "magpie-cli-windows-$architecture.exe" -or $release.version -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid kernel manifest' }
