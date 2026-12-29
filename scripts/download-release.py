@@ -27,8 +27,8 @@ def download(repository, tag, name, digest, destination):
 
     def read(url, request_headers):
         request = urllib.request.Request(url, headers=request_headers)
-        with opener.open(request, timeout=45) as response:
-            return response.read(128 * 1024 * 1024 + 1)
+        with opener.open(request, timeout=180) as response:
+            return response.read(512 * 1024 * 1024 + 1)
 
     direct = f"https://github.com/{repository}/releases/download/{tag}/{name}"
     try:
@@ -38,7 +38,7 @@ def download(repository, tag, name, digest, destination):
         release = json.loads(read(f"https://api.github.com/repos/{repository}/releases/tags/{tag}", api_headers))
         asset = next(item for item in release["assets"] if item["name"] == name)
         data = read(asset["url"] + "?download=1", dict(api_headers, Accept="application/octet-stream"))
-    if len(data) > 128 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+    if len(data) > 512 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
         raise ValueError("Release asset SHA-256 mismatch; existing file preserved")
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".download")

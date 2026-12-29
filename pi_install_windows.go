@@ -58,6 +58,9 @@ func installPi(ctx context.Context, archive string) error {
 		return errors.New("无法定位当前用户的应用目录")
 	}
 	parent := filepath.Join(home, "Programs")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return err
+	}
 	stage, err := os.MkdirTemp(parent, ".acu-pi-*")
 	if err != nil {
 		return err

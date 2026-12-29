@@ -292,7 +292,7 @@ func checkUpdate(ctx context.Context, client *http.Client, endpoint, current, pl
 		dmgName := strings.TrimSuffix(name, ".app.zip") + ".dmg"
 		for _, a := range release.Assets {
 			digest := strings.TrimPrefix(a.Digest, "sha256:")
-			if a.Name == dmgName && a.URL == updateRepository+"/releases/download/"+release.Tag+"/"+dmgName && digestPattern.MatchString(digest) && a.Size > 0 && a.Size <= 128<<20 {
+			if a.Name == dmgName && a.URL == updateRepository+"/releases/download/"+release.Tag+"/"+dmgName && digestPattern.MatchString(digest) && a.Size > 0 && a.Size <= 512<<20 {
 				dmgURL, dmgSHA = a.URL, digest
 				break
 			}
@@ -304,7 +304,7 @@ func checkUpdate(ctx context.Context, client *http.Client, endpoint, current, pl
 		}
 		expected := updateRepository + "/releases/download/" + release.Tag + "/" + name
 		digest := strings.TrimPrefix(a.Digest, "sha256:")
-		if !updatePlatformSupported(platform, arch) || a.URL != expected || !digestPattern.MatchString(digest) || a.Size <= 0 || a.Size > 128<<20 {
+		if !updatePlatformSupported(platform, arch) || a.URL != expected || !digestPattern.MatchString(digest) || a.Size <= 0 || a.Size > 512<<20 {
 			if dmgURL != "" {
 				break
 			}
