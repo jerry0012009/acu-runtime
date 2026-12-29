@@ -137,7 +137,7 @@ type server struct {
 	videoToolPath          func(context.Context) (string, error)
 	agentInstall           agentInstallState
 	agentVersions          agentVersionCache
-	pi                     piChat
+	pi                     piDesktop
 	tapnow                 tapnowState
 }
 

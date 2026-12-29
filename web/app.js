@@ -4,7 +4,6 @@ const token = document.querySelector('meta[name="acu-token"]').content;
 const names = { codex: 'Codex', claude: 'Claude Code', workbuddy: 'WorkBuddy', hermes: 'Hermes' };
 const icons = {
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
-  folder: '<path d="M20 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2Z"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
   link: '<path d="M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l2-2"/>',
   models: '<path d="m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"/>',
@@ -16,8 +15,6 @@ const icons = {
   shield: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/>',
   terminal: '<path d="m4 6 5 6-5 6M13 18h7"/>',
   chat: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>',
-  newChat: '<path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M17 3a2.1 2.1 0 0 1 3 3L10 16l-4 1 1-4Z"/>',
-  stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>',
   image: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="2"/><path d="m21 15-5-5L5 21"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z"/>',
@@ -38,7 +35,7 @@ const nativeViews = new Set(['agents', 'providers', 'settings', 'library', 'usag
 const billing = globalThis.createACUBilling?.({ app, ui, request, navigation, escapeHTML, icon });
 const preferences = globalThis.createACUPreferences?.({ app, ui, request, navigation, escapeHTML });
 const workReview = globalThis.createACUWorkReview?.({ app, ui, request, navigation, escapeHTML, icon });
-const piChat = globalThis.createPiChat?.({ app, ui, request, token, navigation, icon, activeChoice, setupModels, defaultSetupModel });
+const piChat = globalThis.createPiChat?.({ app, ui, request, navigation, icon, activeChoice, connectKernel });
 const tapnow = globalThis.createACUTapnow?.({ app, ui, request, render: () => render(), activeChoice, escapeHTML, icon, toast, token });
 
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
@@ -10,22 +9,49 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 )
 
-// Set from the actual platform artifact by the desktop release workflow.
-var piDigest string
-
 const piVersion = "0.25.2"
+const piReleaseURL = "https://github.com/vastsa/PI-Desktop/releases/download/v" + piVersion + "/"
 
-func piPackageName() string {
-	return "PI-Chat-" + piVersion + "-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip"
+func piPackage(platform, arch string) (agentPackage, error) {
+	var name, digest string
+	switch platform + "/" + arch {
+	case "darwin/arm64":
+		name, digest = "PI-Desktop-"+piVersion+"-arm64-mac.zip", "de48cad40927d9df9c0b0dc43a992959cc9efe2881076efb6bf279fd3d90beb5"
+	case "darwin/amd64":
+		name, digest = "PI-Desktop-"+piVersion+"-x64-mac.zip", "dfa39d166fd833aa0a68f2d695f7e441a282d9e42161640fedc63645d9e8736e"
+	case "windows/amd64":
+		name, digest = "PI-Desktop-Setup-"+piVersion+".exe", "b0a6df9c0e071b5a2c59fae91912f9be1a9d149dc7d5df05e63eae27a0036793"
+	default:
+		return agentPackage{}, errors.New("暂不支持在这台设备上自动安装 PI-Desktop")
+	}
+	return agentPackage{piReleaseURL + name, digest, name}, nil
+}
+
+type piApp struct{ executable, core, plugins string }
+
+func findPi(platform string, dirs ...string) piApp {
+	for _, dir := range dirs {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		exe, resources, core := filepath.Join(dir, "PI-Desktop.exe"), filepath.Join(dir, "resources"), "pi-desktop-host-core.exe"
+		if platform == "darwin" {
+			exe, resources, core = filepath.Join(dir, "Contents", "MacOS", "PI-Desktop"), filepath.Join(dir, "Contents", "Resources"), "pi-desktop-host-core"
+		}
+		app := piApp{exe, filepath.Join(resources, "bin", core), filepath.Join(resources, "plugins")}
+		if regularFile(exe) && regularFile(app.core) && regularFile(filepath.Join(resources, "app.asar")) {
+			return app
+		}
+	}
+	return piApp{}
 }
 
 // The digest identifies the bytes across all mirrors, even when their ETags differ.
 func downloadPi(ctx context.Context, client *http.Client, source, target, digest string, progress func(int64, int64)) error {
-	const limit = 128 << 20
+	const limit = 160 << 20
 	partial := target + ".partial"
 	var offset int64
 	if info, err := os.Lstat(partial); err == nil {
@@ -80,87 +106,34 @@ func downloadPi(ctx context.Context, client *http.Client, source, target, digest
 	if err != nil || closeErr != nil || (total > 0 && n+offset < total) {
 		return errors.New("对话组件下载中断")
 	}
-	if n+offset > limit || !verifyKernel(partial, digest) {
+	if n+offset > limit || !verifiedAgentPackage(partial, digest) {
 		os.Remove(partial)
 		return errors.New("对话组件校验失败")
 	}
 	return os.Rename(partial, target)
 }
 
-func extractPi(file, dir string) error {
-	z, err := zip.OpenReader(file)
+func piInstaller(ctx context.Context, progress func(int64, int64)) (string, error) {
+	pkg, err := piPackage(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
-		return err
-	}
-	defer z.Close()
-	remaining := uint64(384 << 20)
-	for _, entry := range z.File {
-		name := filepath.FromSlash(entry.Name)
-		if !filepath.IsLocal(name) || !entry.Mode().IsRegular() || entry.UncompressedSize64 > remaining {
-			return errors.New("对话组件包格式错误")
-		}
-		remaining -= entry.UncompressedSize64
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			return err
-		}
-		mode := os.FileMode(0600)
-		if strings.HasPrefix(entry.Name, "bin/") {
-			mode = 0700
-		}
-		in, err := entry.Open()
-		if err != nil {
-			return err
-		}
-		out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-		if err != nil {
-			in.Close()
-			return err
-		}
-		_, err = io.Copy(out, in)
-		in.Close()
-		closeErr := out.Close()
-		if err != nil || closeErr != nil {
-			return errors.New("无法解压对话组件")
-		}
-	}
-	return nil
-}
-
-func preparePi(ctx context.Context, progress func(int64, int64)) (string, error) {
-	if dir := os.Getenv("ACU_PI_CHAT_DIR"); filepath.IsAbs(dir) {
-		return dir, nil
-	}
-	if !digestPattern.MatchString(piDigest) {
-		return "", errors.New("此构建未提供 PI-Desktop 组件")
+		return "", err
 	}
 	cache, err := agentPackageCache()
 	if err != nil {
 		return "", err
 	}
-	name := piPackageName()
-	archive := filepath.Join(cache, piDigest+".zip")
-	if !verifyKernel(archive, piDigest) {
+	archive := filepath.Join(cache, pkg.Name)
+	if !verifiedAgentPackage(archive, pkg.SHA256) {
 		os.Remove(archive)
-		url := updateRepository + "/releases/download/v" + appVersion + "/" + name
-		for _, source := range updateDownloadSources(url) {
-			err = downloadPi(ctx, updateClient(5*time.Minute), source, archive, piDigest, progress)
+		for _, source := range updateDownloadSources(pkg.URL) {
+			err = downloadPi(ctx, updateClient(10*time.Minute), source, archive, pkg.SHA256, progress)
 			if err == nil || ctx.Err() != nil {
 				break
 			}
 		}
 		if err != nil {
-			return "", errors.New("对话组件下载未完成，请检查网络后重试")
+			return "", errors.New("PI-Desktop 下载或校验未完成，请检查网络后重试")
 		}
 	}
-	// Extract only from a freshly verified archive. Never run a partially installed tree.
-	dir, err := os.MkdirTemp(cache, "pi-*")
-	if err != nil {
-		return "", err
-	}
-	if err := extractPi(archive, dir); err != nil {
-		os.RemoveAll(dir)
-		return "", err
-	}
-	return dir, nil
+	return archive, nil
 }

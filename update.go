@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const appVersion = "0.1.196"
+const appVersion = "0.1.197"
 const updateRepository = "https://github.com/jerry0012009/acu-runtime"
 const updateAPI = "https://api.github.com/repos/jerry0012009/acu-runtime/releases/latest"
 const updateDownloadCDN = "https://cdn.gh-proxy.com/" // Same mirror as the website installer downloads.
@@ -100,7 +100,7 @@ func updateClient(timeout time.Duration) *http.Client {
 		case "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "gh-proxy.com", "ghfast.top":
 			return nil
 		case "cdn.gh-proxy.com", "cdn.gh-proxy.org":
-			if len(via) > 0 && strings.HasPrefix(via[0].URL.String(), updateDownloadCDN+updateRepository+"/releases/download/") && (r.URL.Port() == "" || r.URL.Port() == "443") {
+			if len(via) > 0 && mirroredRelease(via[0].URL.String()) && (r.URL.Port() == "" || r.URL.Port() == "443") {
 				return nil
 			}
 		}
@@ -187,9 +187,13 @@ func downloadUpdatePackageWithStallTimeout(ctx context.Context, client *http.Cli
 	return err
 }
 
+func mirroredRelease(source string) bool {
+	return strings.HasPrefix(source, updateDownloadCDN+updateRepository+"/releases/download/") || strings.HasPrefix(source, updateDownloadCDN+piReleaseURL)
+}
+
 func updateDownloadSources(officialURL string) []string {
 	sources := []string{updateDownloadCDN + officialURL, officialURL}
-	if strings.HasPrefix(officialURL, updateRepository+"/releases/download/") {
+	if mirroredRelease(updateDownloadCDN + officialURL) {
 		sources = append(sources, updateFallbackProxy+officialURL)
 	}
 	return append(sources, "https://ghfast.top/"+officialURL)
@@ -343,7 +347,10 @@ func (host *server) updates(response http.ResponseWriter, request *http.Request)
 		host.agentInstall.mu.Lock()
 		installingAgent := host.agentInstall.running
 		host.agentInstall.mu.Unlock()
-		if installingAgent {
+		host.pi.mu.Lock()
+		installingPi := host.pi.done != nil
+		host.pi.mu.Unlock()
+		if installingAgent || installingPi {
 			u.mu.Unlock()
 			host.json(response, 409, map[string]string{"error": "请等待 Agent 安装完成后再更新 Runtime"})
 			return
