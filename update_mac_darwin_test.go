@@ -68,7 +68,7 @@ func TestMacManualInstallerDownloadsVerifiedDMGWithoutQuitting(t *testing.T) {
 	const payload = "verified disk image fixture"
 	server := &server{quitRequests: make(chan struct{}, 1)}
 	root := t.TempDir()
-	transport := &updateDownloadTransport{t: t, content: payload, corruptCDN: true}
+	transport := &updateDownloadTransport{t: t, content: payload, corruptOSS: true}
 	release := &updateRelease{Version: "0.1.151", DMGURL: updateRepository + "/releases/download/v0.1.151/ACU-Runtime-0.1.151-macos-" + runtime.GOARCH + ".dmg", DMGSHA: fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))}
 	err := server.prepareMacInstaller(context.Background(), release, []string{filepath.Join(root, "unavailable"), root}, &http.Client{Transport: transport}, func(_ context.Context, path string) error {
 		if !strings.HasSuffix(path, ".dmg") || !verifyKernel(path, release.DMGSHA) {
