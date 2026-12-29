@@ -48,7 +48,7 @@ const web = path.resolve(__dirname, '../web');
       assert.equal(await page.locator('textarea').count(),0);
       await page.screenshot({path:`/tmp/acu-conversation-install-${width}.png`,fullPage:true});
       await install.click();
-      await page.getByText('正在准备对话工作区 40%',{exact:false}).waitFor();
+      await page.getByText('正在准备对话组件 40%',{exact:false}).waitFor();
       assert(await install.isDisabled());
       await button('工作台').click();
       await parent.click();
