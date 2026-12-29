@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -215,7 +216,15 @@ func (host *server) runPi(ctx context.Context, action, provider string) (string,
 			message = "已切换到 PI-Desktop。请完全退出后再打开，以同步最新的 ACU 模型。"
 		}
 	} else {
-		if err := withPiCore(ctx, app, dir, func(call piCall) error { return syncPiProvider(call, config) }); err != nil {
+		if err := withPiCore(ctx, app, dir, func(call piCall) error {
+			if err := syncPiProvider(call, config); err != nil {
+				return err
+			}
+			if err := ensureDefaultPiWorkspace(call, home); err != nil {
+				log.Printf("PI-Desktop 默认工作区未设置：%v", err)
+			}
+			return nil
+		}); err != nil {
 			return "", errors.New("未能同步 ACU 模型，请确认 PI-Desktop 已完全退出且版本兼容，再重试")
 		}
 		if os.MkdirAll(filepath.Dir(receipt), 0700) == nil {
@@ -270,7 +279,15 @@ func (host *server) syncInstalledPi(ctx context.Context, provider string) error 
 	if running, err := piRunning(ctx); err != nil || running {
 		return errors.New("PI-Desktop 正在运行")
 	}
-	if err := withPiCore(ctx, app, dir, func(call piCall) error { return syncPiProvider(call, config) }); err != nil {
+	if err := withPiCore(ctx, app, dir, func(call piCall) error {
+		if err := syncPiProvider(call, config); err != nil {
+			return err
+		}
+		if err := ensureDefaultPiWorkspace(call, home); err != nil {
+			log.Printf("PI-Desktop 默认工作区未设置：%v", err)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	data, _ := json.Marshal(config)

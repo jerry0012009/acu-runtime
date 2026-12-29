@@ -93,6 +93,89 @@ func TestPiStorage(t *testing.T) {
 	}
 }
 
+func TestEnsureDefaultPiWorkspace(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		documents        bool
+		workspacePath    string
+		projects         []string
+		wantPath         string
+		wantSet          bool
+		wantProjectCheck bool
+	}{
+		{name: "documents fallback", documents: true, wantPath: "Documents/ACU对话", wantSet: true, wantProjectCheck: true},
+		{name: "home fallback", wantPath: "ACU对话", wantSet: true, wantProjectCheck: true},
+		{name: "existing workspace", workspacePath: "/already-selected", wantSet: false, wantProjectCheck: false},
+		{name: "existing project", projects: []string{"project"}, wantSet: false, wantProjectCheck: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			home := t.TempDir()
+			if test.documents {
+				if err := os.Mkdir(filepath.Join(home, "Documents"), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			workspacePath := test.workspacePath
+			var calls []string
+			call := func(method string, params, result any) error {
+				calls = append(calls, method)
+				var response any
+				switch method {
+				case "workspace.get":
+					if workspacePath != "" {
+						response = map[string]any{"workspace": map[string]string{"path": workspacePath}}
+					}
+				case "projects.list":
+					response = map[string]any{"projects": test.projects}
+				case "workspace.set":
+					workspacePath = params.(map[string]any)["path"].(string)
+				default:
+					t.Fatalf("unexpected method: %s", method)
+				}
+				if result == nil || response == nil {
+					return nil
+				}
+				data, err := json.Marshal(response)
+				if err != nil {
+					return err
+				}
+				return json.Unmarshal(data, result)
+			}
+
+			if err := ensureDefaultPiWorkspace(call, home); err != nil {
+				t.Fatal(err)
+			}
+			if test.wantSet {
+				want := filepath.Join(home, filepath.FromSlash(test.wantPath))
+				if workspacePath != want {
+					t.Fatalf("workspace path = %q, want %q", workspacePath, want)
+				}
+				if info, err := os.Stat(want); err != nil || !info.IsDir() {
+					t.Fatalf("workspace directory missing: %v", err)
+				}
+			} else if workspacePath != test.workspacePath {
+				t.Fatalf("workspace path changed to %q", workspacePath)
+			}
+			if slices.Contains(calls, "workspace.set") != test.wantSet {
+				t.Fatalf("workspace.set calls = %v", calls)
+			}
+			if slices.Contains(calls, "projects.list") != test.wantProjectCheck {
+				t.Fatalf("projects.list calls = %v", calls)
+			}
+
+			if test.wantSet {
+				calls = nil
+				if err := ensureDefaultPiWorkspace(call, home); err != nil {
+					t.Fatal(err)
+				}
+				if slices.Contains(calls, "workspace.set") {
+					t.Fatalf("repeated call reset workspace: %v", calls)
+				}
+			}
+		})
+	}
+}
+
 func TestPiSessionBoundary(t *testing.T) {
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
