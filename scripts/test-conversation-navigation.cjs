@@ -61,7 +61,7 @@ const web = path.resolve(__dirname, '../web');
       await button('打开对话工作区').click();
       await page.getByText('打开失败，请重试').waitFor();
       assert.deepEqual(calls,['install','sync','open']);
-      assert(await button('打开对话工作区').isEnabled());
+      assert(await button('重试并打开对话工作区').isEnabled());
       assert.equal(await nav.getByRole('button', { name: '图片生成', exact: true }).count(), 0);
       const children = page.getByRole('navigation', { name: 'ACU对话子栏目' });
       for (const name of ['图片生成','视频生成']) {
