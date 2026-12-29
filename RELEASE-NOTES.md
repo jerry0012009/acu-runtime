@@ -1,8 +1,12 @@
-# ACU Runtime 0.1.197
+# ACU Runtime 0.1.198
+
+Runtime 安装包内置官方 PI-Desktop v0.25.2。Windows 使用 Portable 包部署，macOS 直接包含对应架构的应用；首次打开无需再次下载或经过第二个安装向导，已有 PI 会话和用户数据继续保留。工作台一键配置会在检测到本机已有 PI 时顺手同步模型配置，不触发下载。
+
+Runtime 与 PI 下载优先使用阿里云 OSS，失败后依次尝试 `cdn.gh-proxy.com`、`gh-proxy.com` 和 GitHub 官方地址；所有线路继续执行固定 SHA-256 校验。
 
 「ACU对话」改为打开原版 PI-Desktop 独立窗口，可拖入 PPT 等文件，使用历史会话、文件树、插件及原版局域网和远控功能。图片生成、视频生成仍在页面顶部。
 
-先在工作台登录 ACU 或配置 API Key，再点击「安装并打开 PI-Desktop」。首次下载约 118–136 MB。Mac 自动安装到用户的“应用程序”目录，不用拖动；Windows 使用官方安装程序。已有安装直接复用，更新或重开 Runtime 不需要重装。
+先在工作台登录 ACU 或配置 API Key，再点击「打开对话工作区」。Runtime 会复用随包提供或已有的 PI-Desktop，更新或重开 Runtime 不需要重装。
 
 启动时自动同步 ACU 模型，不用在 PI-Desktop 再填 Key。已有其他默认模型的用户可在原版窗口选择 ACU。若窗口已打开，切换账号或模型后请先完全退出 PI-Desktop，再从这里打开。旧版内嵌聊天数据留在本机，不自动导入原版客户端。对话和选中的文件内容可能随任务发给模型。
 
@@ -198,3 +202,11 @@ Kimi K3.1 Pro 和 Grok 4.7。GPT-6.1 Sol 退出默认推荐；同产品线旧版
 先接入所有勾选的应用，再按上述规则同步模型并补充工具。一项失败不会撤销已完成的接入。
 
 Mac 0.1.112 及更早版本，或当前版本的应用内更新失败时，请退出旧版，从本次正式版下载对应的 DMG（Apple 芯片选 arm64，Intel 选 amd64），将应用替换到可写的「应用程序」目录后打开。不要直接从 DMG 运行。已保存的 Key 和 Agent 配置不需要重新设置。
+Release **0.1.198** bundles the official PI-Desktop v0.25.2 client into the
+Windows and macOS Runtime packages. The Runtime installer deploys the client
+without a second setup wizard, reuses existing PI data, and the conversation
+workspace is ready to open directly. Homepage setup also performs a best-effort
+local PI model sync when the client is already present; it never downloads PI as
+part of one-click setup. Runtime and PI downloads prefer the Beijing OSS mirror,
+then `cdn.gh-proxy.com`, `gh-proxy.com`, and GitHub, with the same pinned
+SHA-256 verification on every route.

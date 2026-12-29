@@ -66,7 +66,7 @@ func verifyKernel(path, digest string) bool {
 	}
 	defer file.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, io.LimitReader(file, (128<<20)+1)); err != nil {
+	if _, err := io.Copy(hash, io.LimitReader(file, (512<<20)+1)); err != nil {
 		return false
 	}
 	return hex.EncodeToString(hash.Sum(nil)) == digest
@@ -96,7 +96,7 @@ func installKernel(ctx context.Context, client *http.Client, source, target, dig
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("内核下载失败（HTTP %d），请稍后重试", response.StatusCode)
 	}
-	if response.ContentLength > 128<<20 {
+	if response.ContentLength > 512<<20 {
 		return "", errors.New("内核文件超出大小限制")
 	}
 	file, err := os.CreateTemp(filepath.Dir(target), ".download-*")
@@ -107,11 +107,11 @@ func installKernel(ctx context.Context, client *http.Client, source, target, dig
 	defer file.Close()
 	hash := sha256.New()
 	writer := &kernelDownloadWriter{writer: io.MultiWriter(file, hash), total: response.ContentLength, progress: progress}
-	count, copyErr := io.Copy(writer, io.LimitReader(response.Body, (128<<20)+1))
+	count, copyErr := io.Copy(writer, io.LimitReader(response.Body, (512<<20)+1))
 	if copyErr != nil {
 		return "", errors.New("内核下载中断，请重试")
 	}
-	if count > 128<<20 || hex.EncodeToString(hash.Sum(nil)) != digest {
+	if count > 512<<20 || hex.EncodeToString(hash.Sum(nil)) != digest {
 		return "", errors.New("内核文件校验失败，未安装，请重试")
 	}
 	if err := file.Chmod(0755); err != nil {

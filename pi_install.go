@@ -23,11 +23,15 @@ func piPackage(platform, arch string) (agentPackage, error) {
 	case "darwin/amd64":
 		name, digest = "PI-Desktop-"+piVersion+"-x64-mac.zip", "dfa39d166fd833aa0a68f2d695f7e441a282d9e42161640fedc63645d9e8736e"
 	case "windows/amd64":
-		name, digest = "PI-Desktop-Setup-"+piVersion+".exe", "b0a6df9c0e071b5a2c59fae91912f9be1a9d149dc7d5df05e63eae27a0036793"
+		name, digest = "PI-Desktop-Portable-"+piVersion+".zip", "19d4d1a3d84a4b9d01a58c20ce2711f5edbca1366c2788fd847e628d8e44de85"
 	default:
 		return agentPackage{}, errors.New("暂不支持在这台设备上自动安装 PI-Desktop")
 	}
 	return agentPackage{piReleaseURL + name, digest, name}, nil
+}
+
+func piMirrorURL(name string) string {
+	return updateOSS + "pi-desktop/v" + piVersion + "/" + name
 }
 
 type piApp struct{ executable, core, plugins string }
@@ -51,7 +55,7 @@ func findPi(platform string, dirs ...string) piApp {
 
 // The digest identifies the bytes across all mirrors, even when their ETags differ.
 func downloadPi(ctx context.Context, client *http.Client, source, target, digest string, progress func(int64, int64)) error {
-	const limit = 160 << 20
+	const limit = 220 << 20
 	partial := target + ".partial"
 	var offset int64
 	if info, err := os.Lstat(partial); err == nil {
@@ -125,7 +129,8 @@ func piInstaller(ctx context.Context, progress func(int64, int64)) (string, erro
 	archive := filepath.Join(cache, pkg.Name)
 	if !verifiedAgentPackage(archive, pkg.SHA256) {
 		os.Remove(archive)
-		for _, source := range updateDownloadSources(pkg.URL) {
+		sources := []string{piMirrorURL(pkg.Name), updateDownloadCDN + pkg.URL, updateFallbackProxy + pkg.URL, pkg.URL}
+		for _, source := range sources {
 			err = downloadPi(ctx, updateClient(10*time.Minute), source, archive, pkg.SHA256, progress)
 			if err == nil || ctx.Err() != nil {
 				break

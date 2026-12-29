@@ -225,6 +225,15 @@ func (host *server) configureAgent(response http.ResponseWriter, request *http.R
 	if input.Agent == "codex" {
 		result = host.codexDisplayName(ctx, result)
 	}
+	if input.Provider == "acu-runtime" && installedPi().core != "" {
+		// PI is an optional local client. Configuration sync is best effort and
+		// never turns a successful Agent setup into a download or a failure.
+		go func() {
+			if err := host.syncInstalledPi(context.WithoutCancel(ctx), input.Provider); err != nil {
+				log.Printf("PI-Desktop configuration sync skipped: %v", err)
+			}
+		}()
+	}
 	host.json(response, 200, result)
 }
 

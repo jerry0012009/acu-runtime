@@ -21,6 +21,7 @@ type updateDownloadTransport struct {
 	calls        []string
 	corruptCDN   bool
 	corruptProxy bool
+	corruptOSS   bool
 	failGitHub   bool
 }
 
@@ -102,7 +103,8 @@ func (transport *updateDownloadTransport) RoundTrip(request *http.Request) (*htt
 		transport.t.Fatal("healthy mirror download must not be limited to 45 seconds")
 	}
 	body := transport.content
-	if (transport.corruptCDN && request.URL.Host == "cdn.gh-proxy.com") ||
+	if (transport.corruptOSS && request.URL.Host == "acu-runtime-releases.oss-cn-beijing.aliyuncs.com") ||
+		(transport.corruptCDN && request.URL.Host == "cdn.gh-proxy.com") ||
 		(transport.corruptProxy && request.URL.Host == "gh-proxy.com") {
 		body = "corrupted mirror installer"
 	}
@@ -119,19 +121,20 @@ func TestUpdatePrefersAcceleratedDownloadAndFallsBackOnDigestMismatch(t *testing
 		name         string
 		corruptCDN   bool
 		corruptProxy bool
+		corruptOSS   bool
 		failGitHub   bool
 		want         string
 	}{
-		{name: "website CDN", want: "cdn.gh-proxy.com"},
-		{name: "GitHub fallback", corruptCDN: true, want: "cdn.gh-proxy.com,github.com"},
-		{name: "backup proxy", corruptCDN: true, failGitHub: true, want: "cdn.gh-proxy.com,github.com,gh-proxy.com"},
-		{name: "legacy mirror", corruptCDN: true, corruptProxy: true, failGitHub: true, want: "cdn.gh-proxy.com,github.com,gh-proxy.com,ghfast.top"},
+		{name: "OSS", want: "acu-runtime-releases.oss-cn-beijing.aliyuncs.com"},
+		{name: "GitHub fallback", corruptOSS: true, want: "acu-runtime-releases.oss-cn-beijing.aliyuncs.com,cdn.gh-proxy.com"},
+		{name: "backup proxy", corruptOSS: true, corruptCDN: true, want: "acu-runtime-releases.oss-cn-beijing.aliyuncs.com,cdn.gh-proxy.com,gh-proxy.com"},
+		{name: "GitHub fallback", corruptOSS: true, corruptCDN: true, corruptProxy: true, want: "acu-runtime-releases.oss-cn-beijing.aliyuncs.com,cdn.gh-proxy.com,gh-proxy.com,github.com"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := "official installer bytes"
 			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 			transport := &updateDownloadTransport{
-				t: t, content: content, corruptCDN: tc.corruptCDN, corruptProxy: tc.corruptProxy, failGitHub: tc.failGitHub,
+				t: t, content: content, corruptOSS: tc.corruptOSS, corruptCDN: tc.corruptCDN, corruptProxy: tc.corruptProxy, failGitHub: tc.failGitHub,
 			}
 			client := &http.Client{Transport: transport}
 			url := updateRepository + "/releases/download/v0.1.99/ACU-Runtime-0.1.99-windows-amd64-Setup.exe"

@@ -14,7 +14,13 @@ import (
 
 func installedPi() piApp {
 	home, _ := os.UserHomeDir()
-	return findPi("darwin", filepath.Join(home, "Applications", "PI-Desktop.app"), "/Applications/PI-Desktop.app")
+	dirs := []string{filepath.Join(home, "Applications", "PI-Desktop.app"), "/Applications/PI-Desktop.app"}
+	if executable, err := os.Executable(); err == nil {
+		// The signed official client is bundled inside Runtime. Keep it in place
+		// and let PI-Desktop continue owning its own profile under the user's home.
+		dirs = append(dirs, filepath.Join(filepath.Dir(filepath.Dir(executable)), "Resources", "PI-Desktop.app"))
+	}
+	return findPi("darwin", dirs...)
 }
 
 func piRunning(ctx context.Context) (bool, error) {

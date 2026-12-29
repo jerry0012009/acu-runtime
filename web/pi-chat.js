@@ -1,5 +1,5 @@
 globalThis.createPiChat = ({ app, ui, request, navigation, icon, activeChoice, connectKernel }) => {
-  const phases = { checking: '正在检查 ACU 连接', downloading: '正在下载 PI-Desktop', installing: '正在安装 PI-Desktop', syncing: '正在同步 ACU 模型', opening: '正在打开 PI-Desktop' };
+  const phases = { checking: '正在检查 ACU 连接', downloading: '正在准备对话工作区', installing: '正在准备对话工作区', syncing: '正在同步 ACU 模型', opening: '正在打开对话工作区' };
   let state = {}, pending = false, timer;
   const $ = selector => app.querySelector(`.pi-chat ${selector}`);
 
@@ -16,14 +16,14 @@ globalThis.createPiChat = ({ app, ui, request, navigation, icon, activeChoice, c
     const primary = $('.pi-open');
     primary.hidden = !connected && !busy;
     primary.disabled = busy || !state.phase;
-    primary.querySelector('span').textContent = installed ? '打开 PI-Desktop' : '安装并打开 PI-Desktop';
+    primary.querySelector('span').textContent = installed ? '打开对话工作区' : '准备并打开对话工作区';
     $('.pi-sync').hidden = !installed || !connected;
     $('.pi-sync').disabled = $('.pi-check').disabled = busy;
     $('.pi-connect').hidden = connected || busy || !ui.status?.ready;
     $('.pi-start').hidden = ui.status?.ready || busy;
     $('.pi-start').disabled = ui.status?.starting || ui.busy;
     $('.pi-detail').textContent = !ui.status?.ready ? '等待 ACU 内核连接' : !connected ? '请先在工作台登录 ACU 或配置 API Key，并启用模型。' :
-      installed ? `已安装 · ACU 可用模型 ${activeChoice().models.length} 个` : '首次下载约 118–136 MB，只需安装一次。';
+      installed ? `已就绪 · ACU 可用模型 ${activeChoice().models.length} 个` : '对话工作区将在首次使用时准备。';
     let message = phases[phase] || state.message || '';
     if (downloading && total > 0) message += ` ${Math.floor(progress.value * 100)}%（${(downloaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB）`;
     $('.pi-status').textContent = message;
@@ -55,8 +55,8 @@ globalThis.createPiChat = ({ app, ui, request, navigation, icon, activeChoice, c
         <button data-action="workbench" data-workbench="video-playground">视频生成</button>
       </nav></header>
       <section aria-labelledby="pi-title">
-        ${icon('chat','pi-symbol')}<h2 id="pi-title">PI-Desktop</h2>
-        <p>在独立窗口中继续对话，拖入 PPT 或其他文件。</p>
+        ${icon('chat','pi-symbol')}<h2 id="pi-title">对话工作区</h2>
+        <p>在 ACU Runtime 中继续对话，也可以直接处理本地文件。</p>
         <p class="pi-detail"></p>
         <button class="button primary pi-open" disabled><span></span>${icon('arrow')}</button>
         <button class="button primary pi-connect" data-page="overview" hidden>前往工作台连接 ACU ${icon('arrow')}</button>
