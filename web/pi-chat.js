@@ -1,5 +1,5 @@
 globalThis.createPiChat = ({ app, ui, request, navigation, icon, activeChoice, connectKernel }) => {
-  const phases = { checking: '正在检查 ACU 连接', downloading: '正在准备对话工作区', installing: '正在准备对话工作区', syncing: '正在同步 ACU 模型', opening: '正在打开对话工作区' };
+  const phases = { checking: '正在准备对话组件', downloading: '正在准备对话组件', installing: '正在准备对话组件', syncing: '正在同步 ACU 模型', opening: '正在打开对话工作区' };
   let state = {}, pending = false, timer;
   const $ = selector => app.querySelector(`.pi-chat ${selector}`);
 
@@ -16,7 +16,7 @@ globalThis.createPiChat = ({ app, ui, request, navigation, icon, activeChoice, c
     const primary = $('.pi-open');
     primary.hidden = !connected && !busy;
     primary.disabled = busy || !state.phase;
-    primary.querySelector('span').textContent = installed ? '打开对话工作区' : '准备并打开对话工作区';
+    primary.querySelector('span').textContent = phase === 'error' ? '重试并打开对话工作区' : installed ? '打开对话工作区' : '准备并打开对话工作区';
     $('.pi-sync').hidden = !installed || !connected;
     $('.pi-sync').disabled = $('.pi-check').disabled = busy;
     $('.pi-connect').hidden = connected || busy || !ui.status?.ready;
@@ -26,7 +26,7 @@ globalThis.createPiChat = ({ app, ui, request, navigation, icon, activeChoice, c
       installed ? `已就绪 · ACU 可用模型 ${activeChoice().models.length} 个` : '对话工作区将在首次使用时准备。';
     let message = phases[phase] || state.message || '';
     if (downloading && total > 0) message += ` ${Math.floor(progress.value * 100)}%（${(downloaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB）`;
-    $('.pi-status').textContent = message;
+    $('.pi-status').textContent = message || (phase === 'error' ? '准备失败，请重试。' : '');
     $('.pi-status').classList.toggle('pi-error', phase === 'error');
   }
 

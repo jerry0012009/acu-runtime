@@ -8,19 +8,11 @@ version="$(sed -n 's/^const appVersion = "\([^"]*\)"/\1/p' update.go)"
 out="$PWD/dist/darwin-$arch"
 app="$out/ACU Runtime.app"
 mkdir -p "$app/Contents/MacOS/kernel" "$app/Contents/Resources"
-pi_arch="x64"
-[[ "$arch" == arm64 ]] && pi_arch="arm64"
-pi_name="PI-Desktop-0.25.2-$pi_arch-mac.zip"
-if [[ "$pi_arch" == arm64 ]]; then
-    pi_sha="de48cad40927d9df9c0b0dc43a992959cc9efe2881076efb6bf279fd3d90beb5"
-else
-    pi_sha="dfa39d166fd833aa0a68f2d695f7e441a282d9e42161640fedc63645d9e8736e"
-fi
 export CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0
 go build -tags desktop,production -trimpath -o "$app/Contents/MacOS/ACU Runtime" .
 "$app/Contents/MacOS/ACU Runtime" --kernel-release-json > "$out/kernel-release.json"
-python3 - "$out/kernel-release.json" "$app" "$version" "$pi_name" "$pi_sha" <<'PY'
-import json, pathlib, plistlib, sys, zipfile
+python3 - "$out/kernel-release.json" "$app" "$version" <<'PY'
+import json, pathlib, plistlib, sys
 sys.path.insert(0, 'scripts')
 from importlib import import_module
 download = import_module('download-release').download
@@ -29,11 +21,6 @@ app = pathlib.Path(sys.argv[2])
 kernel = app / 'Contents/MacOS/kernel/acu-kernel'
 download('yetone/magpie', manifest['version'], manifest['name'], manifest['sha256'], kernel)
 kernel.chmod(0o755)
-pi_archive = pathlib.Path('/tmp') / sys.argv[4]
-download('vastsa/PI-Desktop', 'v0.25.2', sys.argv[4], sys.argv[5], pi_archive)
-with zipfile.ZipFile(pi_archive) as archive:
-    archive.extractall(app / 'Contents/Resources')
-pi_archive.unlink()
 plist = dict(CFBundleName='ACU Runtime', CFBundleDisplayName='ACU Runtime',
              CFBundleIdentifier='com.acucompute.runtime', CFBundleExecutable='ACU Runtime',
              CFBundlePackageType='APPL', CFBundleShortVersionString=sys.argv[3],
@@ -79,3 +66,6 @@ for attempt in 1 2 3; do
     sleep 3
 done
 hdiutil verify "$image"
+for package in "dist/release/ACU-Runtime-$version-macos-$arch.app.zip" "$image"; do
+    [[ "$(stat -f%z "$package")" -lt $((100 * 1024 * 1024)) ]] || { echo "Release package exceeds the 100 MiB budget: $package" >&2; exit 1; }
+done
