@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -22,10 +23,13 @@ type piStatus struct {
 }
 
 type piDesktop struct {
-	mu     sync.Mutex
-	syncMu sync.Mutex
-	status piStatus
-	done   chan struct{}
+	mu             sync.Mutex
+	syncMu         sync.Mutex
+	status         piStatus
+	done           chan struct{}
+	openAfter      bool
+	queuedProvider string
+	runTask        func(context.Context, string, string) (string, error)
 }
 
 func (host *server) piAPI(w http.ResponseWriter, r *http.Request) {
@@ -44,30 +48,87 @@ func (host *server) piAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	p := &host.pi
 	p.mu.Lock()
+	start := false
 	if p.done == nil {
 		installed := installedPi().core != ""
 		if p.status.Installed != installed || p.status.Phase == "" {
 			p.status = piStatus{Installed: installed, Phase: "idle"}
 		}
 		if action != "status" {
-			p.status = piStatus{Installed: installed, Phase: "checking"}
-			p.done = make(chan struct{})
-			go func() {
-				message, err := host.runPi(host.lifecycle, action, input.Provider)
-				p.mu.Lock()
-				defer p.mu.Unlock()
-				p.status = piStatus{Installed: installedPi().core != "", Phase: "complete", Message: message}
-				if err != nil {
-					p.status.Phase, p.status.Message = "error", err.Error()
-				}
-				close(p.done)
-				p.done = nil
-			}()
+			start = true
+		}
+	} else if action == "open" || action == "install" || action == "sync" {
+		if action != "sync" {
+			p.openAfter = true
+		}
+		if input.Provider != "" {
+			p.queuedProvider = input.Provider
 		}
 	}
 	status := p.status
 	p.mu.Unlock()
+	if start {
+		host.startPiTask(action, input.Provider)
+		p.mu.Lock()
+		status = p.status
+		p.mu.Unlock()
+	}
 	host.json(w, 200, status)
+}
+
+func (host *server) startPiTask(action, provider string) bool {
+	p := &host.pi
+	p.mu.Lock()
+	if p.done != nil {
+		if action == "open" || action == "install" {
+			p.openAfter = true
+		}
+		if provider != "" {
+			p.queuedProvider = provider
+		}
+		p.mu.Unlock()
+		return false
+	}
+	p.status = piStatus{Installed: installedPi().core != "", Phase: "checking"}
+	p.done = make(chan struct{})
+	p.openAfter = action == "open" || action == "install"
+	p.queuedProvider = provider
+	done := p.done
+	p.mu.Unlock()
+	go func() {
+		ctx := host.lifecycle
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		run := host.runPi
+		p.mu.Lock()
+		if p.runTask != nil {
+			run = p.runTask
+		}
+		p.mu.Unlock()
+		message, err := run(ctx, action, provider)
+		p.mu.Lock()
+		queuedProvider, queuedOpen := p.queuedProvider, p.openAfter
+		p.mu.Unlock()
+		if err == nil && queuedProvider != "" && provider == "" {
+			followup := "sync"
+			if queuedOpen {
+				followup = "open"
+			}
+			message, err = run(ctx, followup, queuedProvider)
+		}
+		p.mu.Lock()
+		p.status = piStatus{Installed: installedPi().core != "", Phase: "complete", Message: message}
+		if err != nil {
+			p.status.Phase, p.status.Message = "error", err.Error()
+		}
+		close(done)
+		p.done = nil
+		p.openAfter = false
+		p.queuedProvider = ""
+		p.mu.Unlock()
+	}()
+	return true
 }
 
 func (host *server) runPi(ctx context.Context, action, provider string) (string, error) {
@@ -75,11 +136,8 @@ func (host *server) runPi(ctx context.Context, action, provider string) (string,
 	phase := func(name string) { p.mu.Lock(); p.status.Phase = name; p.mu.Unlock() }
 	app := installedPi()
 	if app.core == "" {
-		if action != "install" {
+		if action != "install" && action != "prepare" && action != "sync" && action != "open" {
 			return "", errors.New("未找到 PI-Desktop，请先安装")
-		}
-		if _, err := host.piConfig(ctx, provider); err != nil {
-			return "", err
 		}
 		phase("downloading")
 		archive, err := piInstaller(ctx, func(done, total int64) {
@@ -104,6 +162,20 @@ func (host *server) runPi(ctx context.Context, action, provider string) (string,
 			}
 		}
 	}
+	host.pi.mu.Lock()
+	wantOpen := action == "open" || action == "install"
+	if host.pi.queuedProvider != "" {
+		provider = host.pi.queuedProvider
+	}
+	if host.pi.openAfter {
+		wantOpen = true
+	}
+	host.pi.mu.Unlock()
+	if provider == "" {
+		return "对话工作区已准备", nil
+	}
+	host.pi.syncMu.Lock()
+	defer host.pi.syncMu.Unlock()
 	phase("syncing")
 	config, err := host.piConfig(ctx, provider)
 	if err != nil {
@@ -153,8 +225,20 @@ func (host *server) runPi(ctx context.Context, action, provider string) (string,
 			return "ACU 模型已同步", nil
 		}
 	}
+	if !wantOpen {
+		return "ACU 模型已同步", nil
+	}
 	phase("opening")
 	return message, openPi(ctx, app)
+}
+
+func (host *server) preparePiInBackground() {
+	if !host.desktop || os.Getenv("ACU_PI_PREINSTALL") == "0" || os.Getenv("ACU_NATIVE_LOGIN_SMOKE") == "1" || slices.ContainsFunc(os.Args, func(arg string) bool { return strings.HasPrefix(arg, "-test.") }) {
+		return
+	}
+	if installedPi().core == "" {
+		host.startPiTask("prepare", "")
+	}
 }
 
 // syncInstalledPi updates only the local PI provider. It deliberately refuses

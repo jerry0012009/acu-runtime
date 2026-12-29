@@ -27,9 +27,6 @@ func installedPi() piApp {
 		}
 	}
 	dirs = append(dirs, filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "PI-Desktop"), filepath.Join(os.Getenv("ProgramFiles"), "PI-Desktop"))
-	if executable, err := os.Executable(); err == nil {
-		dirs = append(dirs, filepath.Join(filepath.Dir(executable), "pi-desktop"))
-	}
 	return findPi("windows", dirs...)
 }
 
