@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -98,6 +99,42 @@ func piDataDir(home, configDir string) (string, error) {
 }
 
 type piCall func(method string, params, result any) error
+
+func ensureDefaultPiWorkspace(call piCall, home string) error {
+	var workspace struct {
+		Workspace *struct {
+			Path string
+		}
+	}
+	if err := call("workspace.get", map[string]any{}, &workspace); err != nil {
+		return err
+	}
+	if workspace.Workspace != nil && strings.TrimSpace(workspace.Workspace.Path) != "" {
+		return nil
+	}
+	var listed struct {
+		Projects []json.RawMessage
+	}
+	if err := call("projects.list", map[string]any{}, &listed); err != nil {
+		return err
+	}
+	if len(listed.Projects) > 0 {
+		return nil
+	}
+	base := home
+	documents := filepath.Join(home, "Documents")
+	if info, err := os.Stat(documents); err == nil && info.IsDir() {
+		base = documents
+	}
+	target := filepath.Join(base, "ACU对话")
+	if err := os.MkdirAll(target, 0755); err != nil {
+		return err
+	}
+	if err := call("workspace.set", map[string]any{"path": target}, nil); err != nil {
+		return err
+	}
+	return nil
+}
 
 // Use the installed client's own protocol and secret store. Close stdin and
 // wait for the writer to exit before handing the profile back to Electron.
