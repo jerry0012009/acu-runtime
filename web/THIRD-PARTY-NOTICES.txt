@@ -1,11 +1,8 @@
 ACU Runtime — third-party notices
 
-Optional local chat uses PI-Desktop 0.25.2 (LGPL-3.0) in a separate process.
+Optional chat opens the separately installed, unmodified PI-Desktop client (LGPL-3.0).
+Official downloads: https://github.com/vastsa/PI-Desktop/releases/tag/v0.25.2
 https://github.com/vastsa/PI-Desktop/tree/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e
-The component includes GPL/LGPL texts, Node and TypeBox licenses and NOTICE.txt.
-Corresponding sources: PI-Desktop-0.25.2-source.tar.gz in the same release,
-and scripts/pi-chat.mjs and scripts/build-pi-chat.py in the Runtime source tag.
-https://github.com/jerry0012009/acu-runtime/releases
 
 Optional video reading uses the independent acu-video-mcp 0.1.0 distribution.
 Source: https://github.com/jerry0012009/acu-video-mcp

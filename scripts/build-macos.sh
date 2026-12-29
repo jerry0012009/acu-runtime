@@ -9,7 +9,7 @@ out="$PWD/dist/darwin-$arch"
 app="$out/ACU Runtime.app"
 mkdir -p "$app/Contents/MacOS/kernel" "$app/Contents/Resources"
 export CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=12.0
-go build -tags desktop,production -trimpath -ldflags "-X main.piDigest=${PI_CHAT_SHA256:-}" -o "$app/Contents/MacOS/ACU Runtime" .
+go build -tags desktop,production -trimpath -o "$app/Contents/MacOS/ACU Runtime" .
 "$app/Contents/MacOS/ACU Runtime" --kernel-release-json > "$out/kernel-release.json"
 python3 - "$out/kernel-release.json" "$app" "$version" <<'PY'
 import json, pathlib, plistlib, sys

@@ -11,8 +11,6 @@ on:
 permissions:
   contents: read
 jobs:
-  pi_chat:
-    uses: ./.github/workflows/pi-chat.yml
   browser:
     runs-on: ubuntu-24.04
     steps:
@@ -92,7 +90,7 @@ jobs:
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
   build:
-    needs: [workbuddy_install, pi_chat]
+    needs: workbuddy_install
     strategy:
       fail-fast: false
       matrix:
@@ -215,17 +213,6 @@ jobs:
           name: starfish-screenshots-${{ matrix.platform }}
           path: ${{ runner.temp }}/acu-preference-browser/output/runtime-starfish/*.png
           if-no-files-found: ignore
-      - uses: actions/download-artifact@v4
-        with:
-          name: pi-chat
-          path: dist/pi
-      - name: Pin the tested chat package in this desktop build
-        shell: bash
-        run: |
-          package=$(ls dist/pi/PI-Chat-*-$(go env GOOS)-$(go env GOARCH).zip)
-          digest=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$package")
-          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
-          echo "PI_CHAT_SHA256=$digest" >> "$GITHUB_ENV"
       - name: Package Windows installer
         if: runner.os == 'Windows'
         env:
@@ -272,8 +259,6 @@ jobs:
           fi
           go build -o dist/compat-runtime .
           python3 scripts/test-kernel-compatibility.py "$kernel" dist/compat-runtime
-          package=$(ls dist/pi/PI-Chat-*-$(go env GOOS)-$(go env GOARCH).zip)
-          ACU_PI_TEST_PACKAGE="$package" ACU_PI_TEST_KERNEL="$kernel" go test -run '^TestPiDesktopChat$' -v -timeout 3m .
           ACU_MODEL_SYNC_KERNEL="$kernel" go test -run '^TestNativeCatalogManagementSync$' -v -timeout 3m .
           ACU_MODEL_SYNC_KERNEL="$kernel" go test -run '^TestWorkBuddyReenableThroughOfficialKernel$' -v -timeout 3m .
           ACU_MODEL_SYNC_KERNEL="$kernel" go test -run '^TestClaudeCompactNativeReadback$' -v -timeout 3m .
@@ -295,7 +280,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release
-          pattern: "@(windows-amd64|macos-arm64|macos-amd64|pi-chat)"
+          pattern: "@(windows-amd64|macos-arm64|macos-amd64)"
           merge-multiple: true
       - name: Publish complete release
         env:
