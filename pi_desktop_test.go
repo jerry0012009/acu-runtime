@@ -16,7 +16,7 @@ import (
 )
 
 func TestPiPackage(t *testing.T) {
-	for _, tc := range []struct{ platform, arch, suffix string }{{"windows", "amd64", "Setup-0.25.2.exe"}, {"darwin", "amd64", "x64-mac.zip"}, {"darwin", "arm64", "arm64-mac.zip"}} {
+	for _, tc := range []struct{ platform, arch, suffix string }{{"windows", "amd64", "Portable-0.25.2.zip"}, {"darwin", "amd64", "x64-mac.zip"}, {"darwin", "arm64", "arm64-mac.zip"}} {
 		pkg, err := piPackage(tc.platform, tc.arch)
 		if err != nil || !strings.HasSuffix(pkg.Name, tc.suffix) || !digestPattern.MatchString(pkg.SHA256) || len(updateDownloadSources(pkg.URL)) != 4 {
 			t.Fatal(pkg, err)

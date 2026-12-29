@@ -32,6 +32,8 @@ var setupKernelVersion string
 var setupKernelName string
 var setupKernelSHA256 string
 var setupAppSHA256 string
+var setupPiPackage string
+var setupPiSHA256 string
 var setupWorkBuddyPackage string
 var setupChatGPTPackage string
 
@@ -82,7 +84,7 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 		return nil, fmt.Errorf("创建临时安装目录失败: %w", err)
 	}
 	defer os.RemoveAll(staging)
-	if err := verifyPayload(staging, payload, setupAppSHA256, setupKernelSHA256); err != nil {
+	if err := verifyPayload(staging, payload, setupAppSHA256, setupKernelSHA256, setupPiPackage, setupPiSHA256); err != nil {
 		return nil, fmt.Errorf("验证安装包失败: %w", err)
 	}
 	if verifyOnly {
@@ -132,6 +134,16 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 		}
 		return nil
 	}
+	if setupPiPackage != "" {
+		piTarget := filepath.Join(target, "pi-desktop")
+		if _, err := os.Stat(piTarget); os.IsNotExist(err) {
+			if err := extractPiPackage(filepath.Join(staging, "pi-desktop", setupPiPackage), piTarget); err != nil {
+				return nil, fmt.Errorf("部署 PI-Desktop 失败: %w", err)
+			}
+		} else if err != nil {
+			return nil, fmt.Errorf("无法检查 PI-Desktop 安装目录: %w", err)
+		}
+	}
 	if err := installfiles.InstallAndStart(staging, target, "acu-kernel.exe", nil, replaceExecutable, start); err != nil {
 		return nil, installerCommandError("安装 Runtime 文件失败", err, nil)
 	}
@@ -173,14 +185,21 @@ func waitForRuntime(waitPID int) error {
 	return nil
 }
 
-func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) error {
+func verifyPayload(staging string, data []byte, appDigest, kernelDigest string, pi ...string) error {
+	piName, piDigest := "", ""
+	if len(pi) == 2 {
+		piName, piDigest = pi[0], pi[1]
+	}
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return err
 	}
 	allowed := map[string]bool{"ACU Runtime.exe": true, "kernel/acu-kernel.exe": true, "THIRD-PARTY-NOTICES.txt": true}
+	if piName != "" {
+		allowed["pi-desktop/"+piName] = true
+	}
 	for _, entry := range archive.File {
-		if !allowed[entry.Name] || !entry.Mode().IsRegular() || entry.UncompressedSize64 > 160<<20 {
+		if !allowed[entry.Name] || !entry.Mode().IsRegular() || entry.UncompressedSize64 > 240<<20 {
 			return fmt.Errorf("无效的安装包内容")
 		}
 		delete(allowed, entry.Name)
@@ -197,7 +216,7 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 			input.Close()
 			return err
 		}
-		written, copyErr := io.Copy(output, io.LimitReader(input, (160<<20)+1))
+		written, copyErr := io.Copy(output, io.LimitReader(input, (240<<20)+1))
 		closeErr := output.Close()
 		input.Close()
 		if copyErr != nil {
@@ -218,6 +237,52 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 	}
 	if !verifyFile(filepath.Join(staging, "kernel", "acu-kernel.exe"), kernelDigest) {
 		return fmt.Errorf("安装包内核校验失败")
+	}
+	if piName != "" && !verifyFile(filepath.Join(staging, "pi-desktop", piName), piDigest) {
+		return fmt.Errorf("PI-Desktop 安装包校验失败")
+	}
+	return nil
+}
+
+func extractPiPackage(archive, target string) error {
+	reader, err := zip.OpenReader(archive)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	for _, entry := range reader.File {
+		name := filepath.Clean(filepath.FromSlash(entry.Name))
+		if name == "." || filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+			return errors.New("PI-Desktop 压缩包路径无效")
+		}
+		path := filepath.Join(target, name)
+		if entry.FileInfo().IsDir() {
+			if err := os.MkdirAll(path, 0700); err != nil {
+				return err
+			}
+			continue
+		}
+		if !entry.Mode().IsRegular() || entry.UncompressedSize64 > 500<<20 {
+			return errors.New("PI-Desktop 压缩包内容无效")
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return err
+		}
+		in, err := entry.Open()
+		if err != nil {
+			return err
+		}
+		out, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0700)
+		if err == nil {
+			_, err = io.Copy(out, io.LimitReader(in, 500<<20+1))
+			if closeErr := out.Close(); err == nil {
+				err = closeErr
+			}
+		}
+		in.Close()
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -23,6 +23,7 @@ type piStatus struct {
 
 type piDesktop struct {
 	mu     sync.Mutex
+	syncMu sync.Mutex
 	status piStatus
 	done   chan struct{}
 }
@@ -154,4 +155,44 @@ func (host *server) runPi(ctx context.Context, action, provider string) (string,
 	}
 	phase("opening")
 	return message, openPi(ctx, app)
+}
+
+// syncInstalledPi updates only the local PI provider. It deliberately refuses
+// to install or open the client, so homepage setup never downloads a package
+// or adds a second window to the user's flow.
+func (host *server) syncInstalledPi(ctx context.Context, provider string) error {
+	host.pi.syncMu.Lock()
+	defer host.pi.syncMu.Unlock()
+	app := installedPi()
+	if app.core == "" {
+		return errors.New("PI-Desktop 未就绪")
+	}
+	config, err := host.piConfig(ctx, provider)
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return err
+	}
+	dir, err := piDataDir(home, root)
+	if err != nil {
+		return err
+	}
+	if running, err := piRunning(ctx); err != nil || running {
+		return errors.New("PI-Desktop 正在运行")
+	}
+	if err := withPiCore(ctx, app, dir, func(call piCall) error { return syncPiProvider(call, config) }); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(config)
+	receipt := filepath.Join(root, "ACURuntime", "pi-desktop.sha256")
+	if os.MkdirAll(filepath.Dir(receipt), 0700) == nil {
+		_ = os.WriteFile(receipt, []byte(fmt.Sprintf("%x", sha256.Sum256(append(data, dir...)))), 0600)
+	}
+	return nil
 }

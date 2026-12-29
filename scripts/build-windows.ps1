@@ -23,10 +23,19 @@ try {
         python scripts/download-release.py yetone/magpie $release.version $release.name $release.sha256 $kernel
         if ($LASTEXITCODE -ne 0) { throw 'Kernel download or checksum failed' }
     }
+    $piDirectory = Join-Path $output 'pi-desktop'
+    New-Item -ItemType Directory -Force -Path $piDirectory | Out-Null
+    $piName = 'PI-Desktop-Portable-0.25.2.zip'
+    $piSHA256 = '19d4d1a3d84a4b9d01a58c20ce2711f5edbca1366c2788fd847e628d8e44de85'
+    $piArchive = Join-Path $piDirectory $piName
+    if (!(Test-Path -LiteralPath $piArchive) -or (Get-FileHash -LiteralPath $piArchive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $piSHA256) {
+        python scripts/download-release.py vastsa/PI-Desktop v0.25.2 $piName $piSHA256 $piArchive
+        if ($LASTEXITCODE -ne 0) { throw 'PI-Desktop download or checksum failed' }
+    }
     $payload = Join-Path $root 'cmd/setup/payload.zip'
-    Compress-Archive -LiteralPath $application, $kernelDirectory, (Join-Path $root 'web/THIRD-PARTY-NOTICES.txt') -DestinationPath $payload -Force
+    Compress-Archive -LiteralPath $application, $kernelDirectory, $piDirectory, (Join-Path $root 'web/THIRD-PARTY-NOTICES.txt') -DestinationPath $payload -Force
     $installer = Join-Path $output 'ACU Runtime Setup.exe'
-    $setupLinker = "-H windowsgui -X main.setupKernelVersion=$($release.version) -X main.setupKernelName=$($release.name) -X main.setupKernelSHA256=$($release.sha256) -X main.setupAppSHA256=$appSHA256 -X main.setupWorkBuddyPackage=$($agents.workbuddy.Name) -X main.setupChatGPTPackage=$($agents.chatgpt.Name)"
+    $setupLinker = "-H windowsgui -X main.setupKernelVersion=$($release.version) -X main.setupKernelName=$($release.name) -X main.setupKernelSHA256=$($release.sha256) -X main.setupAppSHA256=$appSHA256 -X main.setupPiPackage=$piName -X main.setupPiSHA256=$piSHA256 -X main.setupWorkBuddyPackage=$($agents.workbuddy.Name) -X main.setupChatGPTPackage=$($agents.chatgpt.Name)"
     & $GoExecutable build -tags setup -ldflags $setupLinker -o $installer ./cmd/setup
     if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
     $verifyOutput = Join-Path $output 'installer-verify.stdout.log'

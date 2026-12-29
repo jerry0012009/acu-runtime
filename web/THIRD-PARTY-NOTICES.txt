@@ -1,6 +1,8 @@
 ACU Runtime — third-party notices
 
-Optional chat opens the separately installed, unmodified PI-Desktop client (LGPL-3.0).
+ACU Runtime bundles and opens the unmodified PI-Desktop v0.25.2 client as a
+separate executable boundary (LGPL-3.0). PI-Desktop retains its own profile,
+updates and local data; Runtime only uses its documented host-core protocol.
 Official downloads: https://github.com/vastsa/PI-Desktop/releases/tag/v0.25.2
 https://github.com/vastsa/PI-Desktop/tree/b24bb2ab77b6e69bc15be2bae28c7218ed73fe8e
 

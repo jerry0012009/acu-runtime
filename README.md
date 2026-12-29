@@ -30,7 +30,7 @@ Windows 依赖 Microsoft Edge WebView2 Runtime。macOS 同时提供 `.app.zip`�
 
 ## 已接入
 
-- ACU对话：打开原版 [PI-Desktop](https://github.com/vastsa/PI-Desktop/releases/tag/v0.25.2) 独立窗口。首次点击安装时下载并校验官方包，之后复用已有安装。macOS 识别 `/Applications` 和 `~/Applications`，新安装放入后者；Windows 使用官方当前用户安装程序。原版的文件拖放、历史会话、文件树、插件和远控设置均由 PI-Desktop 管理。顶部另有图片、视频生成入口。
+- ACU对话：打开随 Runtime 提供的原版 [PI-Desktop](https://github.com/vastsa/PI-Desktop/releases/tag/v0.25.2) 对话工作区。Windows 和 macOS 构建包已包含官方客户端，首次打开直接部署并复用已有安装与会话数据，不弹出第二个安装向导。原版的文件拖放、历史会话、文件树、插件和远控设置均由 PI-Desktop 管理。顶部另有图片、视频生成入口。
 
 - 托盘快捷面板：单击右下角 ACU 图标弹出原生无边框窗口，复用内核的 Agent / 用量 / 路由三页；点外部收起，右键菜单打开主窗口或退出。面板内“打开主窗口”进入对应详情，窗口操作不会发送给原有内核 GUI。
 - 工作台：新用户同时看到三步引导和 Agent 工作台；已有连接直接显示完成状态。登录、Key 选择和连接管理在同一页，账号与手动 Key 管理按需展开。
@@ -70,7 +70,7 @@ bash scripts/build-macos.sh
 
 GitHub Actions 在推送 `v版本号` 标签后构建 Windows x64、macOS arm64 / amd64，全部检查通过再发布含 SHA-256 清单的 Release。
 
-PI-Desktop v0.25.2（LGPL-3.0）不随 Runtime 分发。启动前通过已安装客户端的 `pi-desktop-host-core` 协议 11 同步专属 ACU 服务及可用模型，不直接写 SQLite，不复制云端 Key。默认数据目录为 `~/.pi-desktop`，也识别原版设置迁移后的目录。已经运行时只唤起窗口，不并发启动第二个写入进程；要更新模型列表，请完全退出客户端后再打开。`ACU_PI_TEST_CORE=/path/to/pi-desktop-host-core go test -run '^TestPi' -v .` 使用临时数据目录验证配置和会话保留。仅在一次性干净的 Windows / Mac 测试机上用 `ACU_PI_INSTALL_SMOKE=1` 测试实际安装。
+PI-Desktop v0.25.2（LGPL-3.0）作为独立可执行边界随 Runtime 安装包提供。Runtime 通过客户端的 `pi-desktop-host-core` 协议 11 同步专属 ACU 服务及可用模型，不直接写 SQLite，不复制云端 Key。默认数据目录为 `~/.pi-desktop`，也识别原版设置迁移后的目录。已经运行时只唤起窗口，不并发启动第二个写入进程；要更新模型列表，请完全退出客户端后再打开。`ACU_PI_TEST_CORE=/path/to/pi-desktop-host-core go test -run '^TestPi' -v .` 使用临时数据目录验证配置和会话保留。
 
 可选的 Linux 真窗口测试：解包官方 `.deb`，设置 `ACU_PI_TEST_DESKTOP` 指向其中的 `opt/PI-Desktop`，`ACU_PI_TEST_KERNEL` 指向 Magpie CLI（均为绝对路径）。在临时目录安装 `playwright` 和 `pptxgenjs`，设置 `NODE_PATH` 为其 `node_modules`，`PLAYWRIGHT_MODULE=playwright`，运行 `xvfb-run -a go test -count=1 -run '^TestPiDesktopWindow$' .`。测试将示例 PPT 拖入原版窗口，经真实本地网关请求模拟上游并检查回复。
 
@@ -119,7 +119,7 @@ node scripts/test-native-login.cjs
 需求与分工见上层 `ACU-Runtime-开发文档-v1.19.md`。开源许可见安装目录中的 `THIRD-PARTY-NOTICES.txt`。
 
 
-应用更新网络：版本信息优先读取 GitHub 官方发布记录，不可用时尝试公开代理 gh-proxy.com。安装包从 0.1.134 起优先走与官网相同的 cdn.gh-proxy.com，当前的回退顺序为 GitHub 原址、gh-proxy.com、ghfast.top。每个镜像最多可下载五分钟，保留 SHA-256 与随包内核校验。旧版本可通过官网下载新版安装包覆盖安装。
+应用更新网络：版本信息优先读取 GitHub 官方发布记录，不可用时尝试公开代理 gh-proxy.com。Runtime 安装包优先走阿里云 OSS，再回退 `cdn.gh-proxy.com`、`gh-proxy.com` 和 GitHub 原址。每个镜像最多可下载五分钟，保留 SHA-256 与随包内核校验。旧版本可通过官网下载新版安装包覆盖安装。
 
 ## 图片与搜索一键配置
 

@@ -20,9 +20,10 @@ import (
 	"time"
 )
 
-const appVersion = "0.1.197"
+const appVersion = "0.1.198"
 const updateRepository = "https://github.com/jerry0012009/acu-runtime"
 const updateAPI = "https://api.github.com/repos/jerry0012009/acu-runtime/releases/latest"
+const updateOSS = "https://acu-runtime-releases.oss-cn-beijing.aliyuncs.com/"
 const updateDownloadCDN = "https://cdn.gh-proxy.com/" // Same mirror as the website installer downloads.
 const updateFallbackProxy = "https://gh-proxy.com/"
 const updateStallTimeout = 15 * time.Second
@@ -99,6 +100,11 @@ func updateClient(timeout time.Duration) *http.Client {
 		switch h {
 		case "github.com", "api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "gh-proxy.com", "ghfast.top":
 			return nil
+		case "acu-runtime-releases.oss-cn-beijing.aliyuncs.com":
+			if len(via) > 0 && via[0].URL.Hostname() == h {
+				return nil
+			}
+			return errors.New("OSS 更新重定向地址不受信任")
 		case "cdn.gh-proxy.com", "cdn.gh-proxy.org":
 			if len(via) > 0 && mirroredRelease(via[0].URL.String()) && (r.URL.Port() == "" || r.URL.Port() == "443") {
 				return nil
@@ -192,11 +198,16 @@ func mirroredRelease(source string) bool {
 }
 
 func updateDownloadSources(officialURL string) []string {
-	sources := []string{updateDownloadCDN + officialURL, officialURL}
-	if mirroredRelease(updateDownloadCDN + officialURL) {
-		sources = append(sources, updateFallbackProxy+officialURL)
+	if strings.HasPrefix(officialURL, updateRepository+"/releases/download/") {
+		asset := strings.TrimPrefix(officialURL, updateRepository+"/releases/download/")
+		version, name, ok := strings.Cut(asset, "/")
+		if ok && version != "" && name != "" && !strings.Contains(name, "/") {
+			return []string{updateOSS + "acu-runtime/v" + strings.TrimPrefix(version, "v") + "/" + name,
+				updateDownloadCDN + officialURL, updateFallbackProxy + officialURL, officialURL}
+		}
 	}
-	return append(sources, "https://ghfast.top/"+officialURL)
+	return []string{updateOSS + "pi-desktop/" + "v" + piVersion + "/" + filepath.Base(officialURL),
+		updateDownloadCDN + officialURL, updateFallbackProxy + officialURL, officialURL}
 }
 
 func updateProxy(request *http.Request) (*url.URL, error) {
