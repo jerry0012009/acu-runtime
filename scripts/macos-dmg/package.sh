@@ -33,7 +33,6 @@ disk_image create -size "${image_mb}m" -fs HFS+ -volname "$volume" -type UDIF "$
 disk_image attach -noautoopen -nobrowse -mountpoint "$mount" "$work/stage.dmg"
 mounted=true
 ditto "$app" "$mount/$volume.app"
-SetFile -a E "$mount/$volume.app"
 ln -s /Applications "$mount/Applications"
 mkdir "$mount/.background"
 cp "$base/Finder.tiff" "$mount/.background/layout.tiff"

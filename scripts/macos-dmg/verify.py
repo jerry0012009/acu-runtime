@@ -46,10 +46,11 @@ def verify(root, source):
     assert os.readlink(root / 'Applications') == '/Applications'
     app = root / 'ACU Runtime.app'
     assert app.is_dir() and not app.is_symlink()
-    assert subprocess.check_output(['GetFileInfo', '-ae', app]).strip() == b'1'
     subprocess.run(['diff', '-r', source, app], check=True)
     subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
-    print('Read-only:', root, visible, 'Applications -> /Applications; signed bundle matches build')
+    # Finder hides the .app extension for bundles natively; do not mutate the
+    # signed application with SetFile/FinderInfo just to duplicate that UI.
+    print('Read-only:', root, visible, 'Applications -> /Applications; signed bundle matches build; bundle extension native')
     verify_layout(root)
 
 
