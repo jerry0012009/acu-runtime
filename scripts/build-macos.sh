@@ -47,25 +47,8 @@ plutil -lint "$app/Contents/Info.plist"
 bash scripts/smoke-macos.sh "$app" "$version"
 mkdir -p dist/release
 ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/ACU-Runtime-$version-macos-$arch.app.zip"
-stage="$out/dmg"
-mkdir -p "$stage"
-ditto "$app" "$stage/ACU Runtime.app"
-ln -sfn /Applications "$stage/Applications"
 image="dist/release/ACU-Runtime-$version-macos-$arch.dmg"
-# Automatic sizing can underestimate compressed third-party CLI contents.
-# Reserve room from actual staged bytes, with filesystem metadata headroom.
-stage_kb="$(du -sk "$stage" | awk '{print $1}')"
-image_mb="$(( (stage_kb * 2 + 1023) / 1024 + 64 ))"
-# DiskImages can briefly report EBUSY on shared CI hosts. Retry the same
-# output without weakening signing, startup checks or packaging failures.
-for attempt in 1 2 3; do
-    if hdiutil create -size "${image_mb}m" -volname 'ACU Runtime' -srcfolder "$stage" -ov -format UDZO "$image"; then
-        break
-    fi
-    [[ "$attempt" -lt 3 ]] || exit 1
-    sleep 3
-done
-hdiutil verify "$image"
+bash scripts/macos-dmg/package.sh "$app" "$image"
 for package in "dist/release/ACU-Runtime-$version-macos-$arch.app.zip" "$image"; do
     [[ "$(stat -f%z "$package")" -lt $((100 * 1024 * 1024)) ]] || { echo "Release package exceeds the 100 MiB budget: $package" >&2; exit 1; }
 done

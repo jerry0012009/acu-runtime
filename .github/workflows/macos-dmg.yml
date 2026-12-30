@@ -1,0 +1,43 @@
+name: macOS DMG
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-dmg.yml'
+      - 'scripts/build-macos.sh'
+      - 'scripts/macos-dmg/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build native app and verify compressed DMG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/build-macos.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Inspect mounted DMG and capture Finder when available
+        run: |
+          python3 -m pip install ds-store==1.3.4 mac-alias==2.2.4
+          arch=$(go env GOARCH)
+          python3 scripts/macos-dmg/verify.py dist/release/*.dmg "dist/darwin-$arch/ACU Runtime.app" dist/Finder.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-${{ matrix.os }}
+          path: |
+            dist/release/*.dmg
+            dist/Finder.png
+          if-no-files-found: error
+          retention-days: 7
