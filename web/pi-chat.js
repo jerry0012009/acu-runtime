@@ -157,7 +157,7 @@ globalThis.createPiChat = ({app,ui,request,navigation,icon,activeChoice,connectK
       defaults();if(thread)model.value=thread.model;
       box.value=draft;chips();if(current)refresh();else box.focus();
     }
-    history.onchange=()=>{if(history.value)select(history.value);else menu();};
+    history.onchange=()=>{if(history.value){attachments=[];draft='';select(history.value);}else menu();};
     $('.oc-new').onclick=()=>{attachments=[];draft='';select('');};
     $('.oc-output').onclick=()=>api('folder').catch(e=>{note.textContent=e.message;});
     defaults();menu();box.value=draft;chips();

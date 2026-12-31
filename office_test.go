@@ -79,7 +79,11 @@ func TestOfficeRoundTrip(t *testing.T) {
 	if len(send(`{"action":"list","provider":"acu-demo"}`)["threads"].([]any)) != 2 {
 		t.Fatal("lost history")
 	}
-	files, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "ACURuntime", "office-v1", "*", "work", "*", "附件-*", "1-会议.txt"))
+	home, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, _ := filepath.Glob(filepath.Join(home, "ACURuntime", "office-v1", "*", "work", "*", "附件-*", "1-会议.txt"))
 	if len(files) != 4 {
 		t.Fatal(files)
 	}

@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 export DO_NOT_TRACK=1 MAGPIE_NO_STATS=1 DISABLE_TELEMETRY=1
 tmp=$(mktemp -d)
 cleanup(){
-  if [[ -n "${model:-}" ]];then kill "$model" || true;fi
-  if [[ -n "${gateway:-}" ]];then kill "$gateway" || true;fi
+  if [[ -n "${model:-}" ]];then kill "$model" || true; wait "$model" || true;fi
+  if [[ -n "${gateway:-}" ]];then kill "$gateway" || true; wait "$gateway" || true;fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -24,3 +24,5 @@ kill -0 "$gateway"
 ACU_OFFICE_FIXTURE=1 "$tmp/office.test" -test.v -test.run '^TestOffice' -test.timeout 150s
 grep -q '/v1/responses gpt-5.4 true true' "$tmp/model.log"
 grep -q '/v1/messages claude-sonnet-4-6 true true' "$tmp/model.log"
+sort "$tmp/model.log" | uniq -c
+test "$(grep -c '^POST ' "$tmp/model.log")" -eq 4

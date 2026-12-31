@@ -27,5 +27,5 @@ cp office/package*.json dist/preview/office/
 
 1. 运行 `go test -short .` 和 `PLAYWRIGHT_MODULE=playwright node scripts/test-conversation-navigation.cjs`。后者使用模拟的 Runtime 接口。测试覆盖 390 和 1440 像素视口、未登录、附件、发送、历史和原有媒体入口。
 2. Linux 隔离环境可运行 `bash scripts/test-office-local.sh`。需传入绝对路径 ACU_KERNEL_PATH 和 ACU_OFFICE_DIR，后者包含 worker.mjs、node_modules、bin/node、bin/codex 和 Claude SDK 原生程序。测试使用本机模拟模型和管理端，真实 Magpie、Paseo、Claude Code、Codex，禁止使用生产账户。
-3. 在干净的 Windows 和 macOS 电脑测试启动、无额外下载、中文路径、拒绝工具授权、停止任务、关闭重启、切换账号、打开生成文件。用已授权的测试账号各执行一次真实文档任务，核对路由、余额和账单。Paseo 可能为摘要等额外调用模型，核查用量后再开放商用。
+3. 在干净的 Windows 和 macOS 电脑测试启动、无额外下载、中文路径、拒绝工具授权、停止任务、关闭重启、切换账号、打开生成文件。用已授权的测试账号各执行一次真实文档任务，核对路由、余额和账单。先创建会话、再发送首条消息，以免自动生成工作区标题产生额外调用。测试要求两种助手各两轮共四次模型 POST。工具、多步任务和重试仍可能增加调用。
 4. 另行验证签名公证、更新、回滚和包体积。手机联动需要配对、撤销、权限和跨设备鉴权测试。本版未开放网络入口。

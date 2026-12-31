@@ -33,3 +33,11 @@ jobs:
           path: dist/release/*office-preview*.dmg
           if-no-files-found: error
           retention-days: 7
+      - name: Verify packaged agents against loopback fixtures
+        shell: bash
+        run: |
+          app="$PWD/dist/darwin-$(go env GOARCH)/ACU Runtime.app/Contents"
+          export ACU_KERNEL_PATH="$app/MacOS/kernel/acu-kernel"
+          export ACU_OFFICE_DIR="$app/Resources/office"
+          export MAGPIE_NO_KEYCHAIN=1
+          bash scripts/test-office-local.sh
