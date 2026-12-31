@@ -37,7 +37,7 @@ stage="$PWD/office/stage.mjs"
 (
     cd "$target"
     unset GH_TOKEN GITHUB_TOKEN
-    npm ci --ignore-scripts --no-audit --no-fund
+    npm ci --ignore-scripts --no-bin-links --no-audit --no-fund
     node "$stage" darwin "$arch"
     ./bin/node --version
     ./bin/codex --version
@@ -54,6 +54,11 @@ for size in 16 32 128 256 512; do
     sips -z "$double" "$double" acu-runtime-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
+unexpected_entries="$(find "$app" ! -type f ! -type d -print)"
+if [[ -n "$unexpected_entries" ]]; then
+    printf 'Mac update package contains links or special files:\n%s\n' "$unexpected_entries" >&2
+    exit 1
+fi
 # Ad-hoc signatures allow Apple Silicon execution; these are not Developer ID notarization.
 codesign --force --sign - "$app/Contents/MacOS/kernel/acu-kernel"
 codesign --force --sign - "$app"
