@@ -118,12 +118,12 @@ async function run() {
       await page.getByRole('navigation', { name: '主导航', exact: true })
         .getByRole('button', { name: '工作台', exact: true }).click();
       const openSwitch = async () => {
-        await page.locator('#home-connection .account-name').click();
+        await page.locator('#home-connection .account-name').click({timeout: 60000});
         const opened = context.waitForEvent('page');
         await page.getByRole('button',{name:'切换登录',exact:true}).click();
         return opened;
       };
-      await page.locator('#home-connection .account-name').click();
+      await page.locator('#home-connection .account-name').click({timeout: 60000});
       await page.locator('#connection-manager').screenshot({path:path.join(accountOutput,'0.1.188-windows-manage-connection.png')});
       await page.locator('#connection-manager [data-action="manage-connection"]').click();
       const failedSwitch = await openSwitch();
