@@ -192,7 +192,11 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 		if name == "." || strings.HasPrefix(name, "../") || name == ".." || strings.Contains(name, "/../") || strings.HasPrefix(name, "/") || rawName != name || (!allowed[rawName] && rawName != "kernel" && rawName != "office" && !strings.HasPrefix(name, "office/")) {
 			return fmt.Errorf("无效的安装包内容")
 		}
-		if entry.Mode().IsDir() {
+		// Compress-Archive can emit root directory entries without a trailing
+		// slash or DOS directory mode. Their names are still constrained above,
+		// so recognize only the two expected sidecar roots as directories.
+		isDirectory := entry.Mode().IsDir() || rawName == "kernel" || rawName == "office"
+		if isDirectory {
 			if err := os.MkdirAll(filepath.Join(staging, filepath.FromSlash(name)), 0700); err != nil {
 				return err
 			}
