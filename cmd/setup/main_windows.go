@@ -183,7 +183,7 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 	// limit. Keep the archive bomb guard above the 512 MiB download limit while
 	// the published executable remains capped separately by build-windows.ps1
 	// and the updater.
-	const payloadUncompressedLimit = 768 << 20
+	const payloadUncompressedLimit = 2 << 30
 	const payloadEntryLimit = 384 << 20
 	var total uint64
 	for _, entry := range archive.File {

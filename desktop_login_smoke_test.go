@@ -84,6 +84,11 @@ func TestNativeLoginSmoke(t *testing.T) {
 			json.NewEncoder(response).Encode(map[string]any{"providers": providers})
 		case "/api/provider/key":
 			io.WriteString(response, `{"key":"fixture-model-key"}`)
+		case "/api/settings":
+			if request.Method != http.MethodGet {
+				t.Errorf("unexpected settings mutation: %s", request.URL.Path)
+			}
+			io.WriteString(response, `{"agentSuffix":{"codex":"on"},"plainNames":false,"plainOwnNames":false}`)
 		case "/api/state":
 			io.WriteString(response, `{"agents":[{"id":"codex","fields":[]},{"id":"claude","fields":[]},{"id":"workbuddy","fields":[]},{"id":"hermes","fields":[]}]}`)
 		case "/api/groups", "/api/agents/cli", "/api/agent-models/codex", "/api/agent-models/claude", "/api/agent-models/workbuddy", "/api/agent-models/hermes":
