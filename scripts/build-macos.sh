@@ -30,6 +30,21 @@ plist = dict(CFBundleName='ACU Runtime', CFBundleDisplayName='ACU Runtime',
 with (app / 'Contents/Info.plist').open('wb') as output:
     plistlib.dump(plist, output)
 PY
+target="$app/Contents/Resources/office"
+mkdir -p "$target"
+cp office/package*.json "$target/"
+stage="$PWD/office/stage.mjs"
+(
+    cd "$target"
+    unset GH_TOKEN GITHUB_TOKEN
+    npm ci --ignore-scripts --no-audit --no-fund
+    node "$stage" darwin "$arch"
+    ./bin/node --version
+    ./bin/codex --version
+    node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/claude --version
+    node --check paseo.mjs
+    test -f node_modules/@getpaseo/server/dist/server/web-ui/index.html
+)
 cp web/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 icons="$out/AppIcon.iconset"
 mkdir -p "$icons"
@@ -50,5 +65,5 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/ACU-Runtime-$versi
 image="dist/release/ACU-Runtime-$version-macos-$arch.dmg"
 bash scripts/macos-dmg/package.sh "$app" "$image"
 for package in "dist/release/ACU-Runtime-$version-macos-$arch.app.zip" "$image"; do
-    [[ "$(stat -f%z "$package")" -lt $((100 * 1024 * 1024)) ]] || { echo "Release package exceeds the 100 MiB budget: $package" >&2; exit 1; }
+    [[ "$(stat -f%z "$package")" -lt $((512 * 1024 * 1024)) ]] || { echo "Release package exceeds the 512 MiB update limit: $package" >&2; exit 1; }
 done

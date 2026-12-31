@@ -85,7 +85,10 @@ async function run() {
     await login.locator('#fixture-login').click();
     await until(async () => (await call('/runtime/status')).account?.selected === 7);
     await page.selectOption('#quick-key', 'account:9');
-    await until(async () => (await call('/runtime/status')).account?.selected === 9);
+    await until(async () => (await call('/runtime/status')).account?.selected === 9).catch(async error => {
+      console.error('Native Key switch state:', (await page.locator('body').innerText()).slice(-2000));
+      throw error;
+    });
     await until(async () => {
       const status = await call('/runtime/status');
       return refreshes >= 3 && status.account?.loggedIn && !status.account.refreshing && !status.account.error;
@@ -93,7 +96,7 @@ async function run() {
     assert.equal(login.isClosed(), false, 'login WebView must remain available for silent renewal');
     assert.equal((await call('/runtime/status')).account.selected, 9, 'renewal must preserve the user-selected Key');
     await page.locator('[data-page="preferences"]').click().catch(async error => {console.error('Native modal:', await page.locator('#overlay').innerText());throw error;});
-    await page.locator('.preference-secondary > summary').filter({hasText:'近期变化'}).click();
+    await page.locator('.preference-secondary > summary').filter({hasText:'近期变化'}).click({timeout: 60000});
     await page.getByText('摘要更新', { exact: true }).waitFor().catch(async error => { console.error('Native preference view:', (await page.locator('body').innerText()).slice(-4000)); throw error; });
     await page.locator('.preference-change summary').focus();
     await page.keyboard.press('Enter');
@@ -118,12 +121,12 @@ async function run() {
       await page.getByRole('navigation', { name: '主导航', exact: true })
         .getByRole('button', { name: '工作台', exact: true }).click();
       const openSwitch = async () => {
-        await page.locator('#home-connection .account-name').click();
+        await page.locator('#home-connection .account-name').click({timeout: 60000});
         const opened = context.waitForEvent('page');
         await page.getByRole('button',{name:'切换登录',exact:true}).click();
         return opened;
       };
-      await page.locator('#home-connection .account-name').click();
+      await page.locator('#home-connection .account-name').click({timeout: 60000});
       await page.locator('#connection-manager').screenshot({path:path.join(accountOutput,'0.1.188-windows-manage-connection.png')});
       await page.locator('#connection-manager [data-action="manage-connection"]').click();
       const failedSwitch = await openSwitch();

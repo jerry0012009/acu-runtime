@@ -26,6 +26,10 @@ type piConfig struct {
 }
 
 func (host *server) piConfig(ctx context.Context, provider string) (piConfig, error) {
+	return host.gatewayConfig(ctx, provider, nil)
+}
+
+func (host *server) gatewayConfig(ctx context.Context, provider string, masked *string) (piConfig, error) {
 	a := host.account.snapshot()
 	if a.ConnectingKey || a.KeyRequired || provider == "" {
 		return piConfig{}, errors.New("请先在工作台登录 ACU 或配置 API Key")
@@ -38,6 +42,9 @@ func (host *server) piConfig(ctx context.Context, provider string) (piConfig, er
 	for _, choice := range view.Choices {
 		if choice.ID != provider {
 			continue
+		}
+		if masked != nil {
+			*masked = choice.Masked
 		}
 		for _, model := range choice.Models {
 			id := provider + "/" + model

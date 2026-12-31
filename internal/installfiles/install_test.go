@@ -37,3 +37,32 @@ func TestLaunchFailureRestoresInstallation(t *testing.T) {
 	}
 	check("old")
 }
+
+func TestSidecarIsInstalledAndRestoredOnLaunchFailure(t *testing.T) {
+	source, target := t.TempDir(), t.TempDir()
+	for dir, data := range map[string]string{source: "new", target: "old"} {
+		if err := os.Mkdir(filepath.Join(dir, "kernel"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"ACU Runtime.exe", filepath.Join("kernel", "acu-kernel.exe"), "THIRD-PARTY-NOTICES.txt"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(dir, "office", "bin"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "office", "bin", "node.exe"), []byte(data), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := InstallAndStartWithSidecars(source, target, "acu-kernel.exe", nil, Replace, func() error {
+		return errors.New("launch denied")
+	}, "office")
+	if err == nil {
+		t.Fatal("expected launch failure")
+	}
+	if got, readErr := os.ReadFile(filepath.Join(target, "office", "bin", "node.exe")); readErr != nil || string(got) != "old" {
+		t.Fatalf("sidecar was not restored: %q (%v)", got, readErr)
+	}
+}

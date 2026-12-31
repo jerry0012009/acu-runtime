@@ -18,7 +18,14 @@ import (
 func TestPayloadVerifiedWithoutExecutingStagedApp(t *testing.T) {
 	var data bytes.Buffer
 	archive := zip.NewWriter(&data)
-	for _, name := range []string{"ACU Runtime.exe", "kernel/acu-kernel.exe", "THIRD-PARTY-NOTICES.txt"} {
+	// PowerShell Compress-Archive may emit these roots without a directory
+	// mode bit. The validator must still create them before extracting files.
+	for _, name := range []string{"kernel", "office"} {
+		if _, err := archive.Create(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"ACU Runtime.exe", "kernel/acu-kernel.exe", "THIRD-PARTY-NOTICES.txt", "office/paseo.mjs", "office/bin/node.exe", "office/bin/codex.exe"} {
 		entry, err := archive.Create(name)
 		if err != nil {
 			t.Fatal(err)

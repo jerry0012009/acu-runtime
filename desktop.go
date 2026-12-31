@@ -321,7 +321,6 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 	}()
 	app.Event.RegisterApplicationEventHook(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		host.restoreAccount()
-		host.preparePiInBackground()
 	})
 	log.Printf("ACU Runtime native desktop v%s starting", appVersion)
 	return app.Run()

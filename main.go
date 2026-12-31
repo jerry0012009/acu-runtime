@@ -99,6 +99,7 @@ type kernelState struct {
 }
 
 type server struct {
+	office                 officeBridge
 	kernel                 *kernelState
 	token                  string
 	host                   string
@@ -741,6 +742,8 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 			return
 		}
 		switch {
+		case request.Method == http.MethodPost && request.URL.Path == "/runtime/office":
+			host.officeAPI(response, request)
 		case host.desktop && request.Method == http.MethodPost && strings.HasPrefix(request.URL.Path, "/runtime/pi/"):
 			host.piAPI(response, request)
 		case strings.HasPrefix(request.URL.Path, "/runtime/tapnow"):
@@ -851,6 +854,8 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 }
 
 func main() {
+	os.Setenv("DO_NOT_TRACK", "1")
+	os.Setenv("MAGPIE_NO_STATS", "1")
 	if len(os.Args) == 3 && os.Args[1] == "--apply-mac-update" {
 		if err := applyMacUpdate(os.Args[2]); err != nil {
 			log.Fatal(err)
@@ -968,6 +973,7 @@ func main() {
 			shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			service.Shutdown(shutdown)
+			host.office.close()
 			host.pi.mu.Lock()
 			done := host.pi.done
 			host.pi.mu.Unlock()
