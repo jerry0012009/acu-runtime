@@ -18,7 +18,7 @@ import (
 func TestPayloadVerifiedWithoutExecutingStagedApp(t *testing.T) {
 	var data bytes.Buffer
 	archive := zip.NewWriter(&data)
-	for _, name := range []string{"ACU Runtime.exe", "kernel/acu-kernel.exe", "THIRD-PARTY-NOTICES.txt"} {
+	for _, name := range []string{"ACU Runtime.exe", "kernel/acu-kernel.exe", "THIRD-PARTY-NOTICES.txt", "office/paseo.mjs", "office/bin/node.exe", "office/bin/codex.exe"} {
 		entry, err := archive.Create(name)
 		if err != nil {
 			t.Fatal(err)

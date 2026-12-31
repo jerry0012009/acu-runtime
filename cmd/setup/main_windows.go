@@ -132,7 +132,7 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 		}
 		return nil
 	}
-	if err := installfiles.InstallAndStart(staging, target, "acu-kernel.exe", nil, replaceExecutable, start); err != nil {
+	if err := installfiles.InstallAndStartWithSidecars(staging, target, "acu-kernel.exe", nil, replaceExecutable, start, "office"); err != nil {
 		return nil, installerCommandError("安装 Runtime 文件失败", err, nil)
 	}
 	var warnings []error
@@ -179,10 +179,29 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 		return err
 	}
 	allowed := map[string]bool{"ACU Runtime.exe": true, "kernel/acu-kernel.exe": true, "THIRD-PARTY-NOTICES.txt": true}
+	// Office contains native agent runtimes larger than the old 128 MiB sidecar
+	// limit. Keep the archive bomb guard above the 512 MiB download limit while
+	// the published executable remains capped separately by build-windows.ps1
+	// and the updater.
+	const payloadUncompressedLimit = 768 << 20
+	const payloadEntryLimit = 384 << 20
+	var total uint64
 	for _, entry := range archive.File {
-		if !allowed[entry.Name] || !entry.Mode().IsRegular() || entry.UncompressedSize64 > 128<<20 {
+		rawName := strings.TrimSuffix(entry.Name, "/")
+		name := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rawName)))
+		if name == "." || strings.HasPrefix(name, "../") || name == ".." || strings.Contains(name, "/../") || strings.HasPrefix(name, "/") || rawName != name || (!allowed[rawName] && rawName != "kernel" && rawName != "office" && !strings.HasPrefix(name, "office/")) {
 			return fmt.Errorf("无效的安装包内容")
 		}
+		if entry.Mode().IsDir() {
+			if err := os.MkdirAll(filepath.Join(staging, filepath.FromSlash(name)), 0700); err != nil {
+				return err
+			}
+			continue
+		}
+		if !entry.Mode().IsRegular() || entry.UncompressedSize64 > payloadEntryLimit || total > payloadUncompressedLimit-entry.UncompressedSize64 {
+			return fmt.Errorf("无效的安装包内容")
+		}
+		total += entry.UncompressedSize64
 		delete(allowed, entry.Name)
 		target := filepath.Join(staging, filepath.FromSlash(entry.Name))
 		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
@@ -197,7 +216,7 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 			input.Close()
 			return err
 		}
-		written, copyErr := io.Copy(output, io.LimitReader(input, (128<<20)+1))
+		written, copyErr := io.Copy(output, io.LimitReader(input, payloadEntryLimit+1))
 		closeErr := output.Close()
 		input.Close()
 		if copyErr != nil {
@@ -208,6 +227,11 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 		}
 		if uint64(written) != entry.UncompressedSize64 {
 			return fmt.Errorf("安装包文件大小不一致: %s", entry.Name)
+		}
+	}
+	for _, required := range []string{"office/paseo.mjs", "office/bin/node.exe", "office/bin/codex.exe"} {
+		if _, err := os.Stat(filepath.Join(staging, filepath.FromSlash(required))); err != nil {
+			return fmt.Errorf("安装包内容不完整: %s", required)
 		}
 	}
 	if len(allowed) != 0 {

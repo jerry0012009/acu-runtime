@@ -79,12 +79,26 @@ func Install(source, target, kernelName string, legacyNotices fs.FS) error {
 // Only verified Setup may supply a process-aware replacement for executables.
 // Backups remain available through the launch check. Restoring never stops processes.
 func InstallAndStart(source, target, kernelName string, legacyNotices fs.FS, replaceExe func(string, string) error, start func() error) error {
+	return InstallAndStartWithSidecars(source, target, kernelName, legacyNotices, replaceExe, start)
+}
+
+// InstallAndStartWithSidecars installs verified directories alongside the
+// Runtime executable. Sidecars are replaced and rolled back with the core
+// files so an update cannot leave a mixed Office runtime behind.
+func InstallAndStartWithSidecars(source, target, kernelName string, legacyNotices fs.FS, replaceExe func(string, string) error, start func() error, sidecars ...string) error {
 	if !filepath.IsAbs(target) || filepath.Clean(source) == filepath.Clean(target) {
 		return errors.New("无效的安装目录")
+	}
+	for _, sidecar := range sidecars {
+		if sidecar == "" || filepath.IsAbs(sidecar) || filepath.Clean(sidecar) != sidecar || filepath.Base(sidecar) != sidecar {
+			return errors.New("无效的附带目录")
+		}
 	}
 	const notice = "THIRD-PARTY-NOTICES.txt"
 	files := []string{"ACU Runtime.exe", filepath.Join("kernel", kernelName), notice}
 	backups := make([]string, len(files))
+	sidecarBackups := make([]string, len(sidecars))
+	sidecarTouched := make([]bool, len(sidecars))
 	keepBackups := false
 	defer func() {
 		if !keepBackups {
@@ -93,8 +107,62 @@ func InstallAndStart(source, target, kernelName string, legacyNotices fs.FS, rep
 					_ = os.Remove(name)
 				}
 			}
+			for _, name := range sidecarBackups {
+				if name != "" {
+					_ = os.RemoveAll(name)
+				}
+			}
 		}
 	}()
+	restoreSidecars := func() []error {
+		var errs []error
+		for i := len(sidecars) - 1; i >= 0; i-- {
+			if !sidecarTouched[i] {
+				continue
+			}
+			targetPath := filepath.Join(target, sidecars[i])
+			if err := os.RemoveAll(targetPath); err != nil {
+				errs = append(errs, err)
+			}
+			if sidecarBackups[i] != "" {
+				if err := os.Rename(sidecarBackups[i], targetPath); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
+		return errs
+	}
+	backupSidecars := func() error {
+		for i, sidecar := range sidecars {
+			sidecarTouched[i] = true
+			targetPath := filepath.Join(target, sidecar)
+			if _, err := os.Lstat(targetPath); os.IsNotExist(err) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			backup, err := os.MkdirTemp(filepath.Dir(targetPath), ".acu-update-backup-sidecar-*")
+			if err != nil {
+				return err
+			}
+			if err := os.Remove(backup); err != nil {
+				return err
+			}
+			if err := os.Rename(targetPath, backup); err != nil {
+				return err
+			}
+			sidecarBackups[i] = backup
+		}
+		return nil
+	}
+	copySidecar := func(sidecar string) error {
+		sourcePath := filepath.Join(source, sidecar)
+		info, err := os.Lstat(sourcePath)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("附带目录不存在或无效: %s", sidecar)
+		}
+		return copyTree(sourcePath, filepath.Join(target, sidecar))
+	}
 	for i, name := range files {
 		path := filepath.Join(target, name)
 		if _, err := os.Stat(path); err == nil {
@@ -133,8 +201,17 @@ func InstallAndStart(source, target, kernelName string, legacyNotices fs.FS, rep
 		if i < len(files) {
 			stage = "写入 " + files[i]
 			err = copyFile(i, files[i])
-		} else if start != nil {
-			err = start()
+		} else {
+			if err = backupSidecars(); err == nil {
+				for _, sidecar := range sidecars {
+					if err = copySidecar(sidecar); err != nil {
+						break
+					}
+				}
+			}
+			if err == nil && start != nil {
+				err = start()
+			}
 		}
 		if err != nil {
 			var rollbackErrors []error
@@ -149,6 +226,7 @@ func InstallAndStart(source, target, kernelName string, legacyNotices fs.FS, rep
 					rollbackErrors = append(rollbackErrors, removeErr)
 				}
 			}
+			rollbackErrors = append(rollbackErrors, restoreSidecars()...)
 			if len(rollbackErrors) != 0 {
 				keepBackups = true
 				return fmt.Errorf("安装失败且无法完整恢复；请保留 .acu-update-backup-* 文件: %w", errors.Join(append([]error{err}, rollbackErrors...)...))
@@ -157,4 +235,35 @@ func InstallAndStart(source, target, kernelName string, legacyNotices fs.FS, rep
 		}
 	}
 	return nil
+}
+
+func copyTree(source, target string) error {
+	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		destination := target
+		if relative != "." {
+			destination = filepath.Join(target, relative)
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return errors.New("附带目录不能包含符号链接")
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(destination, 0700)
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("附带目录包含不支持的文件: %s", relative)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		mode := info.Mode().Perm() | 0600
+		return copyWith(path, destination, mode, Replace)
+	})
 }

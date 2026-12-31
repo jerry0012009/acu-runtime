@@ -114,6 +114,7 @@ jobs:
         shell: bash
         run: |
           node --check web/pi-chat.js
+          node --check office/paseo.mjs
           version=$(sed -n 's/^const appVersion = "\([^"]*\)"/\1/p' update.go)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
           node --check web/app.js
@@ -225,6 +226,15 @@ jobs:
           $version = [regex]::Match((Get-Content update.go -Raw), 'const appVersion = "([^"]+)"').Groups[1].Value
           New-Item -ItemType Directory -Force dist/release | Out-Null
           Copy-Item -LiteralPath 'dist/windows-amd64/ACU Runtime Setup.exe' -Destination "dist/release/ACU-Runtime-$version-windows-amd64-Setup.exe"
+      - name: Verify packaged Office runtime on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $office = 'dist/windows-amd64/office'
+          foreach ($required in @('paseo.mjs', 'bin/node.exe', 'bin/codex.exe', 'node_modules/@getpaseo/server/dist/server/web-ui/index.html')) {
+            if (!(Test-Path -LiteralPath (Join-Path $office $required) -PathType Leaf)) { throw "Missing packaged Office file: $required" }
+          }
+          if (!(Get-ChildItem -LiteralPath "$office/node_modules/@anthropic-ai" -Filter 'claude.exe' -File -Recurse | Select-Object -First 1)) { throw 'Missing packaged Claude Code executable' }
       - name: Verify ChatGPT first installation on clean Windows
         if: runner.os == 'Windows'
         env:
@@ -236,6 +246,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/build-macos.sh
+      - name: Verify packaged Office runtime on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          arch=$(go env GOARCH)
+          app="$PWD/dist/darwin-$arch/ACU Runtime.app/Contents"
+          test -x "$app/Resources/office/bin/node"
+          test -x "$app/Resources/office/bin/codex"
+          test -x "$app/Resources/office/node_modules/@anthropic-ai/claude-agent-sdk-darwin-$([[ "$arch" == arm64 ]] && echo arm64 || echo x64)/claude"
+          export ACU_KERNEL_PATH="$app/MacOS/kernel/acu-kernel"
+          export ACU_OFFICE_DIR="$app/Resources/office"
+          export MAGPIE_NO_KEYCHAIN=1
+          bash scripts/test-office-local.sh
       - name: Verify Mac in-app update handoff and rollback
         if: runner.os == 'macOS'
         run: |

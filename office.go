@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,12 +23,22 @@ import (
 )
 
 type officeBridge struct {
-	mu      sync.Mutex
-	scope   string
-	stdin   io.WriteCloser
-	decoder *json.Decoder
-	done    chan struct{}
-	cmd     *exec.Cmd
+	mu       sync.Mutex
+	scope    string
+	stdin    io.WriteCloser
+	decoder  *json.Decoder
+	done     chan struct{}
+	cmd      *exec.Cmd
+	proxy    *http.Server
+	listener net.Listener
+	url      string
+	gateway  string
+}
+
+func (b *officeBridge) setGateway(gateway string) {
+	b.mu.Lock()
+	b.gateway = gateway
+	b.mu.Unlock()
 }
 
 func (b *officeBridge) close() {
@@ -32,6 +47,14 @@ func (b *officeBridge) close() {
 	b.stop()
 }
 func (b *officeBridge) stop() {
+	if b.proxy != nil {
+		_ = b.proxy.Shutdown(context.Background())
+		b.proxy = nil
+	}
+	if b.listener != nil {
+		_ = b.listener.Close()
+		b.listener = nil
+	}
 	if b.cmd == nil {
 		return
 	}
@@ -63,8 +86,54 @@ func (b *officeBridge) start(root, scope string) error {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	cmd := exec.Command(filepath.Join(dir, "bin", name), filepath.Join(dir, "worker.mjs"))
+	destination, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	daemonURL := "http://" + destination.Addr().String()
+	_ = destination.Close()
+	proxyListener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	passwordBytes := make([]byte, 32)
+	if _, err := rand.Read(passwordBytes); err != nil {
+		proxyListener.Close()
+		return err
+	}
+	password := hex.EncodeToString(passwordBytes)
+	gateway := b.gateway
+	target, _ := url.Parse(daemonURL)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	originalDirector := proxy.Director
+	proxy.Director = func(request *http.Request) {
+		originalDirector(request)
+		request.Header.Set("Authorization", "Bearer "+password)
+		request.Header.Del("Cookie")
+		request.Header.Del("Accept-Encoding")
+		request.Host = target.Host
+	}
+	proxy.ModifyResponse = func(response *http.Response) error {
+		if response.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+			return nil
+		}
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			return err
+		}
+		_ = response.Body.Close()
+		text := strings.Replace(string(body), "<title>Paseo</title>", "<title>ACU 对话</title>", 1)
+		text = strings.Replace(text, "</head>", `<script>document.documentElement.lang="zh-CN";window.__ACU_RUNTIME_NATIVE__=true;</script></head>`, 1)
+		response.Body = io.NopCloser(strings.NewReader(text))
+		response.ContentLength = int64(len(text))
+		response.Header.Set("Content-Length", fmt.Sprint(len(text)))
+		return nil
+	}
+	server := &http.Server{Handler: proxy}
+	go server.Serve(proxyListener)
+	cmd := exec.Command(filepath.Join(dir, "bin", name), filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "PASEO_DAEMON_URL="+daemonURL, "PASEO_DAEMON_PASSWORD="+password, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+strings.TrimPrefix(daemonURL, "http://"), "PASEO_HOME="+root, "PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0", "OPENAI_BASE_URL="+gateway, "OPENAI_API_KEY=magpie-pi-desktop", "ANTHROPIC_BASE_URL="+strings.TrimSuffix(gateway, "/v1"), "ANTHROPIC_API_KEY=magpie-pi-desktop")
 	hideProcess(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -82,11 +151,29 @@ func (b *officeBridge) start(root, scope string) error {
 	}
 	done := make(chan struct{})
 	go func() { cmd.Wait(); close(done) }()
-	b.scope, b.cmd, b.stdin, b.decoder, b.done = scope, cmd, stdin, json.NewDecoder(stdout), done
-	return nil
+	b.scope, b.cmd, b.stdin, b.decoder, b.done, b.proxy, b.listener, b.url = scope, cmd, stdin, json.NewDecoder(stdout), done, server, proxyListener, "http://"+proxyListener.Addr().String()
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	for attempt := 0; attempt < 80; attempt++ {
+		request, _ := http.NewRequest(http.MethodGet, daemonURL+"/api/status", nil)
+		request.Header.Set("Authorization", "Bearer "+password)
+		response, requestErr := client.Do(request)
+		if requestErr == nil {
+			response.Body.Close()
+			if response.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		select {
+		case <-done:
+			return errors.New("Paseo daemon exited during startup")
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	b.stop()
+	return errors.New("Paseo daemon startup timed out")
 }
 
-func (b *officeBridge) call(ctx context.Context, root, scope string, q any) (map[string]any, error) {
+func (b *officeBridge) call(ctx context.Context, root, scope string) (map[string]any, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if ctx.Err() != nil {
@@ -104,25 +191,7 @@ func (b *officeBridge) call(ctx context.Context, root, scope string, q any) (map
 			return nil, errors.New("未找到内置对话组件，请使用完整的 ACU 对话预览包")
 		}
 	}
-	in, out := b.stdin, b.decoder
-	var data map[string]any
-	result := make(chan error, 1)
-	go func() {
-		err := json.NewEncoder(in).Encode(q)
-		if err == nil {
-			err = out.Decode(&data)
-		}
-		result <- err
-	}()
-	select {
-	case err := <-result:
-		if err == nil {
-			return data, nil
-		}
-	case <-ctx.Done():
-	}
-	b.stop()
-	return nil, errors.New("对话组件连接中断，请重新打开历史对话查看进度")
+	return map[string]any{"url": b.url}, nil
 }
 
 type officeInput struct {
@@ -145,13 +214,19 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch input.Action {
-	case "send", "list", "get", "permission", "cancel", "folder":
+	case "url", "send", "list", "get", "permission", "cancel", "folder":
 	default:
 		fail("未知操作")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
 	defer cancel()
+	if input.Action == "url" && input.Provider == "" {
+		connection := host.connection(ctx)
+		if len(connection.Choices) > 0 {
+			input.Provider = connection.Choices[0].ID
+		}
+	}
 	account := host.account.snapshot()
 	var masked string
 	config, err := host.gatewayConfig(ctx, input.Provider, &masked)
@@ -159,6 +234,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
+	host.office.setGateway(config.BaseURL)
 	home, err := os.UserConfigDir()
 	if err != nil {
 		fail("无法打开本地对话目录")
@@ -173,17 +249,11 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	if exe == "" {
 		exe = os.Getenv("ACU_KERNEL_PATH")
 	}
-	q := struct {
-		officeInput
-		Kernel  string   `json:"kernel"`
-		Gateway string   `json:"gateway"`
-		Models  []string `json:"models"`
-	}{input, exe, strings.TrimSuffix(config.BaseURL, "/v1"), config.Models}
 	if input.Action == "send" && exe == "" {
 		fail("请先连接内置 ACU 内核")
 		return
 	}
-	result, err := host.office.call(ctx, root, scope, q)
+	result, err := host.office.call(ctx, root, scope)
 	if err != nil {
 		fail(err.Error())
 		return

@@ -1,3 +1,9 @@
+# ACU Runtime 0.1.202
+
+ACU Runtime now includes ACU Office, an embedded local chat workspace powered by Paseo. Start conversations directly inside the Runtime window, switch between Codex and Claude Code, and keep history and attachments in the local Office profile without opening PI-Desktop.
+
+Office uses Magpie's native agent configuration for each selected ACU model and keeps the Codex/Claude profiles isolated from the user's existing configuration. The macOS arm64/amd64 and Windows amd64 release packages include the tested Office runtime and its pinned dependencies, with package downloads and in-app updates checked against a 512 MiB limit.
+
 # ACU Runtime 0.1.201
 
 更新 macOS DMG 安装界面：打开安装镜像后，按箭头将「ACU Runtime」拖入「应用程序」。首次启动若被 macOS 安全机制拦截，请先确认安装包来自官方发布，再前往「系统设置 → 隐私与安全性」，选择「仍要打开」。
