@@ -20,5 +20,5 @@ globalThis.createPiChat = ({app,request,navigation}) => {
       if (frame) frame.textContent = error.message || 'ACU 对话组件未启动';
     } finally { loading = false; }
   };
-  return {render, syncAccount: render};
+  return {render, syncAccount: () => { if (ui.page === 'conversation') render(); }};
 };
