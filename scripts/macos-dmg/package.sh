@@ -37,7 +37,24 @@ ln -s /Applications "$mount/Applications"
 mkdir "$mount/.background"
 cp "$base/Finder.tiff" "$mount/.background/layout.tiff"
 python3 "$base/layout.py" "$mount" "$volume"
-disk_image detach "$mount"
+if [[ "${ACU_OFFICE_PREVIEW:-0}" == 1 ]]; then
+    # The larger preview can outlast Disk Arbitration's detach timeout.
+    # Only accept a late success once the exact staging image is gone.
+    sync
+    if ! disk_image detach "$mount"; then
+        hdiutil info -plist > "$work/attached.plist"
+        python3 - "$work/attached.plist" "$work/stage.dmg" <<'PYEND'
+from pathlib import Path
+import plistlib, sys
+images = plistlib.loads(Path(sys.argv[1]).read_bytes())['images']
+target = Path(sys.argv[2]).resolve()
+if any(Path(image['image-path']).resolve() == target for image in images):
+    raise SystemExit("Staging image remains attached")
+PYEND
+    fi
+else
+    disk_image detach "$mount"
+fi
 mounted=false
 disk_image convert "$work/stage.dmg" -format UDZO -ov -o "$image"
 hdiutil verify "$image"

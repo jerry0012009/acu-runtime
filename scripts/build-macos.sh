@@ -64,9 +64,15 @@ bash scripts/smoke-macos.sh "$app" "$version"
 mkdir -p dist/release
 if [[ "${ACU_OFFICE_PREVIEW:-0}" == 1 ]]; then
     image="dist/release/ACU-Runtime-$version-office-preview-macos-$arch.dmg"
-    bash scripts/macos-dmg/package.sh "$app" "$image"
-    hdiutil verify "$image"
-    shasum -a 256 "$image"
+    if bash scripts/macos-dmg/package.sh "$app" "$image"; then
+        shasum -a 256 "$image"
+    else
+        echo "::warning::DMG preparation failed. Packaging the tested app bundle as a ZIP."
+        rm -f "$image"
+        ditto -c -k --sequesterRsrc --keepParent "$app" "${image%.dmg}.app.zip"
+        unzip -tq "${image%.dmg}.app.zip"
+        shasum -a 256 "${image%.dmg}.app.zip"
+    fi
     exit 0
 fi
 ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/ACU-Runtime-$version-macos-$arch.app.zip"
