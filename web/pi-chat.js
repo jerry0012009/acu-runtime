@@ -1,5 +1,5 @@
 // ACU Office hosts Paseo's complete native Web UI in the Runtime window.
-globalThis.createPiChat = ({app,request,navigation}) => {
+globalThis.createPiChat = ({app,request,navigation,ui}) => {
   let loading = false;
   const render = async () => {
     if (loading || app.querySelector('.pi-chat')) return;
