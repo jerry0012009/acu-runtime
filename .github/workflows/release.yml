@@ -263,7 +263,10 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           arch=$(go env GOARCH)
-          ACU_MAC_UPDATE_BUNDLE="$PWD/dist/darwin-$arch/ACU Runtime.app" go test -run '^TestMacNativeUpdateHandoffAndRollback$' -v -timeout 6m .
+          version=$(sed -n 's/^const appVersion = "\([^"]*\)"/\1/p' update.go)
+          export ACU_MAC_UPDATE_ARCHIVE="$PWD/dist/release/ACU-Runtime-$version-macos-$arch.app.zip"
+          zipinfo -t "$ACU_MAC_UPDATE_ARCHIVE"
+          go test -run '^TestMacNativeUpdateHandoffAndRollback$' -v -timeout 6m .
       - name: Verify published Runtime upgrade and matching kernel on clean Windows
         if: runner.os == 'Windows'
         shell: pwsh
