@@ -79,6 +79,7 @@ func (host *server) forgetAccount() {
 }
 
 func (host *server) forgetAccountLocked(keepTicket bool) {
+	host.office.close()
 	host.accountFileMu.Lock()
 	defer host.accountFileMu.Unlock()
 	host.account.mu.Lock()

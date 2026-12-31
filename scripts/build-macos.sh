@@ -30,6 +30,22 @@ plist = dict(CFBundleName='ACU Runtime', CFBundleDisplayName='ACU Runtime',
 with (app / 'Contents/Info.plist').open('wb') as output:
     plistlib.dump(plist, output)
 PY
+if [[ "${ACU_OFFICE_PREVIEW:-0}" == 1 ]]; then
+    target="$app/Contents/Resources/office"
+    mkdir -p "$target"
+    cp office/package*.json "$target/"
+    stage="$PWD/office/stage.mjs"
+    (
+        cd "$target"
+        unset GH_TOKEN GITHUB_TOKEN
+        npm ci --ignore-scripts --no-audit --no-fund
+        node "$stage"
+        ./bin/node --version
+        ./bin/codex --version
+        node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/claude --version
+        printf '%s\n' '{"action":"list"}' | ./bin/node worker.mjs | grep -F '"threads"'
+    )
+fi
 cp web/THIRD-PARTY-NOTICES.txt "$app/Contents/Resources/"
 icons="$out/AppIcon.iconset"
 mkdir -p "$icons"
@@ -46,6 +62,13 @@ codesign --verify --deep --strict --verbose=2 "$app"
 plutil -lint "$app/Contents/Info.plist"
 bash scripts/smoke-macos.sh "$app" "$version"
 mkdir -p dist/release
+if [[ "${ACU_OFFICE_PREVIEW:-0}" == 1 ]]; then
+    image="dist/release/ACU-Runtime-$version-office-preview-macos-$arch.dmg"
+    bash scripts/macos-dmg/package.sh "$app" "$image"
+    hdiutil verify "$image"
+    shasum -a 256 "$image"
+    exit 0
+fi
 ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/ACU-Runtime-$version-macos-$arch.app.zip"
 image="dist/release/ACU-Runtime-$version-macos-$arch.dmg"
 bash scripts/macos-dmg/package.sh "$app" "$image"
