@@ -68,7 +68,7 @@ macOS 原生应用、DMG 与 ZIP（在对应架构 Mac 上运行，需要 Xcode 
 bash scripts/build-macos.sh
 ```
 
-GitHub Actions 在推送 `v版本号` 标签后构建 Windows x64、macOS arm64 / amd64，全部检查通过再发布含 SHA-256 清单的 Release。Runtime Office 包含 Paseo、Codex 和 Claude Code 的固定依赖，安装包与应用内更新均拒绝超过 512 MiB 的文件。
+GitHub Actions 在推送 `v版本号` 标签后构建 Windows x64、macOS arm64 / amd64，全部检查通过再发布含 SHA-256 清单的 Release。Runtime Office 包含 Paseo、Codex 和 Claude Code 的固定依赖。安装包下载上限为 512 MiB；macOS 应用内更新 ZIP 解压后最多 2 GiB、单个文件最多 512 MiB，且最多包含 100,000 个条目。
 
 PI-Desktop v0.25.2（LGPL-3.0）作为独立可执行边界由 Runtime 在后台下载并安装。Runtime 通过客户端的 `pi-desktop-host-core` 协议 11 同步专属 ACU 服务及可用模型，不直接写 SQLite，不复制云端 Key。默认数据目录为 `~/.pi-desktop`，也识别原版设置迁移后的目录。已经运行时只唤起窗口，不并发启动第二个写入进程；要更新模型列表，请完全退出客户端后再打开。`ACU_PI_TEST_CORE=/path/to/pi-desktop-host-core go test -run '^TestPi' -v .` 使用临时数据目录验证配置和会话保留。
 

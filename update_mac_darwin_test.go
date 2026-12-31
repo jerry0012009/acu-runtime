@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -114,6 +115,33 @@ func TestMacUpdateArchiveRejectsUnsafePathsAndLinks(t *testing.T) {
 	}
 }
 
+func TestMacUpdateArchiveLimits(t *testing.T) {
+	packageFile := func(size uint64) *zip.File {
+		file := &zip.File{FileHeader: zip.FileHeader{Name: "ACU Runtime.app/Contents/Resources/office/node_modules/file", UncompressedSize64: size}}
+		file.SetMode(0600)
+		return file
+	}
+	fullBundle := slices.Repeat([]*zip.File{packageFile(512 << 20)}, 4)
+	largeTree := slices.Repeat([]*zip.File{packageFile(0)}, 100_000)
+	for _, test := range []struct {
+		name  string
+		files []*zip.File
+		ok    bool
+	}{
+		{"2 GiB bundle", fullBundle, true},
+		{"bundle too large", append(fullBundle, packageFile(1)), false},
+		{"file too large", []*zip.File{packageFile((512 << 20) + 1)}, false},
+		{"100000 entries", largeTree, true},
+		{"too many entries", append(largeTree, packageFile(0)), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := validateMacUpdateArchive(test.files); (err == nil) != test.ok {
+				t.Fatalf("validateMacUpdateArchive() = %v, want accepted: %t", err, test.ok)
+			}
+		})
+	}
+}
+
 func TestMacUpdateHelperProcess(t *testing.T) {
 	if path := os.Getenv("ACU_MAC_UPDATE_HELPER_PLAN"); path != "" {
 		launch := launchUpdatedMac
@@ -134,9 +162,9 @@ func TestMacUpdateHelperProcess(t *testing.T) {
 }
 
 func TestMacNativeUpdateHandoffAndRollback(t *testing.T) {
-	bundle := os.Getenv("ACU_MAC_UPDATE_BUNDLE")
-	if bundle == "" {
-		t.Skip("native packaged application required")
+	archive := os.Getenv("ACU_MAC_UPDATE_ARCHIVE")
+	if archive == "" {
+		t.Skip("native update archive required")
 	}
 	version := appVersion
 	for _, fail := range []bool{false, true} {
@@ -160,18 +188,11 @@ func TestMacNativeUpdateHandoffAndRollback(t *testing.T) {
 			listener.Close()
 			t.Setenv("MAGPIE_ADDR", address)
 			target := filepath.Join(root, "ACU Runtime.app")
-			if err := exec.Command("/usr/bin/ditto", bundle, target).Run(); err != nil {
-				t.Fatal(err)
-			}
 			workspace, err := os.MkdirTemp(root, ".acu-runtime-update-")
 			if err != nil {
 				t.Fatal(err)
 			}
 			stage := filepath.Join(workspace, "unpacked", "ACU Runtime.app")
-			archive := filepath.Join(workspace, "update.zip")
-			if err = exec.Command("/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", bundle, archive).Run(); err != nil {
-				t.Fatal(err)
-			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			if err = extractMacUpdate(ctx, archive, filepath.Dir(stage)); err != nil {
@@ -179,6 +200,9 @@ func TestMacNativeUpdateHandoffAndRollback(t *testing.T) {
 			}
 			kernel, err := validateMacBundle(ctx, stage, version)
 			if err != nil {
+				t.Fatal(err)
+			}
+			if err := exec.CommandContext(ctx, "/usr/bin/ditto", stage, target).Run(); err != nil {
 				t.Fatal(err)
 			}
 			config := filepath.Join(root, "CODEX_HOME", "config.toml")

@@ -21,6 +21,12 @@ import (
 	"time"
 )
 
+const (
+	macUpdateUncompressedLimit = 2 << 30
+	macUpdateEntrySizeLimit    = 512 << 20
+	macUpdateEntryCountLimit   = 100_000
+)
+
 func (host *server) installOrPrepareMacUpdate(ctx context.Context, release *updateRelease) error {
 	var autoErr error
 	if release.URL != "" {
@@ -183,8 +189,24 @@ func extractMacUpdate(ctx context.Context, archive, destination string) error {
 		return errors.New("更新包 ZIP 无法读取")
 	}
 	defer reader.Close()
+	if err := validateMacUpdateArchive(reader.File); err != nil {
+		return err
+	}
+	if err := os.Mkdir(destination, 0700); err != nil {
+		return err
+	}
+	if err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", archive, destination).Run(); err != nil {
+		return errors.New("更新包解压失败，当前安装未变更")
+	}
+	return nil
+}
+
+func validateMacUpdateArchive(files []*zip.File) error {
+	if len(files) > macUpdateEntryCountLimit {
+		return errors.New("更新包解压条目数超限")
+	}
 	var size uint64
-	for _, file := range reader.File {
+	for _, file := range files {
 		name := strings.TrimSuffix(file.Name, "/")
 		if name == "" || filepath.IsAbs(name) || strings.Contains(name, "\\") || filepath.Clean(name) != name || strings.HasPrefix(name, "../") || (!strings.HasPrefix(name, "ACU Runtime.app/") && name != "ACU Runtime.app" && !strings.HasPrefix(name, "__MACOSX/")) {
 			return errors.New("更新包包含不安全路径")
@@ -192,16 +214,10 @@ func extractMacUpdate(ctx context.Context, archive, destination string) error {
 		if file.Mode()&os.ModeSymlink != 0 || (!file.Mode().IsRegular() && !file.FileInfo().IsDir()) {
 			return errors.New("更新包包含链接或特殊文件")
 		}
-		if file.UncompressedSize64 > 512<<20 || size > (512<<20)-file.UncompressedSize64 {
+		if file.UncompressedSize64 > macUpdateEntrySizeLimit || size > macUpdateUncompressedLimit-file.UncompressedSize64 {
 			return errors.New("更新包解压体积超限")
 		}
 		size += file.UncompressedSize64
-	}
-	if err := os.Mkdir(destination, 0700); err != nil {
-		return err
-	}
-	if err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", archive, destination).Run(); err != nil {
-		return errors.New("更新包解压失败，当前安装未变更")
 	}
 	return nil
 }
