@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -50,4 +53,104 @@ func TestOfficeNativeBridge(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "ACU 对话") || !strings.Contains(string(data), "__ACU_RUNTIME_NATIVE__") {
 		t.Fatalf("Paseo UI compatibility layer missing: %v", err)
 	}
+}
+
+func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
+	if os.Getenv("ACU_OFFICE_NATIVE_FIXTURE") != "1" {
+		t.Skip("requires staged Paseo runtime")
+	}
+	bridge := officeBridge{}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"version":1,"app":{"baseUrl":"https://acu.example.invalid"},"daemon":{"listen":"127.0.0.1:1","relay":{"enabled":true},"mcp":{"enabled":true}},"features":{"webUi":{"enabled":false}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.start(root, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if got := officeEnvValue(bridge.cmd.Env, "HOME"); got != root {
+		t.Fatalf("Paseo HOME is not isolated: %q", got)
+	}
+	if got := officeEnvValue(bridge.cmd.Env, "USERPROFILE"); got != root {
+		t.Fatalf("Paseo USERPROFILE is not isolated: %q", got)
+	}
+	if got := officeEnvValue(bridge.cmd.Env, "CODEX_HOME"); got != filepath.Join(root, ".codex") {
+		t.Fatalf("Codex HOME is not isolated: %q", got)
+	}
+	if got := officeEnvValue(bridge.cmd.Env, "CLAUDE_CONFIG_DIR"); got != filepath.Join(root, ".claude") {
+		t.Fatalf("Claude config dir is not isolated: %q", got)
+	}
+	first := readOfficeConfig(t, root)
+	bridge.stop()
+	if err := bridge.start(root, "second"); err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.close()
+	second := readOfficeConfig(t, root)
+	if first["daemon"].(map[string]any)["listen"] == second["daemon"].(map[string]any)["listen"] {
+		t.Fatal("second Paseo start reused the old daemon port")
+	}
+	if second["app"].(map[string]any)["baseUrl"] != "https://acu.example.invalid" {
+		t.Fatal("second Paseo start discarded persisted state")
+	}
+	if second["daemon"].(map[string]any)["relay"].(map[string]any)["enabled"] != false || second["daemon"].(map[string]any)["mcp"].(map[string]any)["enabled"] != false {
+		t.Fatal("Paseo compatibility flags were not refreshed")
+	}
+	if second["features"].(map[string]any)["webUi"].(map[string]any)["enabled"] != true {
+		t.Fatal("Paseo Web UI was not enabled")
+	}
+}
+
+func TestOfficeNativePlaywright(t *testing.T) {
+	if os.Getenv("ACU_OFFICE_NATIVE_PLAYWRIGHT") != "1" {
+		t.Skip("requires staged Paseo runtime and Playwright")
+	}
+	bridge := officeBridge{}
+	root := t.TempDir()
+	if err := bridge.start(root, "native-playwright"); err != nil {
+		t.Fatal(err)
+	}
+	defer bridge.close()
+	module := os.Getenv("PLAYWRIGHT_MODULE")
+	if module == "" {
+		t.Fatal("PLAYWRIGHT_MODULE is required")
+	}
+	runNativePlaywright := func() {
+		command := exec.Command("node", "scripts/test-native-paseo.cjs")
+		command.Env = append(os.Environ(), "PASEO_NATIVE_URL="+bridge.url, "PLAYWRIGHT_MODULE="+module, "PASEO_NATIVE_SCREENSHOT=/tmp/acu-paseo-native-verify.png")
+		command.Stdout = os.Stdout
+		command.Stderr = os.Stderr
+		if err := command.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runNativePlaywright()
+	bridge.stop()
+	if err := bridge.start(root, "native-playwright"); err != nil {
+		t.Fatal(err)
+	}
+	runNativePlaywright()
+}
+
+func readOfficeConfig(t *testing.T, root string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func officeEnvValue(env []string, name string) string {
+	prefix := name + "="
+	result := ""
+	for _, value := range env {
+		if strings.HasPrefix(value, prefix) {
+			result = strings.TrimPrefix(value, prefix)
+		}
+	}
+	return result
 }

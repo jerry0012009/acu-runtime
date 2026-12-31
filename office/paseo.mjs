@@ -8,7 +8,20 @@ import killTree from 'tree-kill'
 const root=process.env.PASEO_HOME||process.cwd()
 const cli=join(import.meta.dirname,'node_modules/@getpaseo/cli/dist/index.js')
 await fs.mkdir(root,{recursive:true})
-await fs.writeFile(join(root,'config.json'),JSON.stringify({version:1,daemon:{listen:process.env.PASEO_LISTEN,mcp:{enabled:false,injectIntoAgents:false},relay:{enabled:false}},features:{webUi:{enabled:true}}},null,2),{flag:'wx'}).catch(error=>{if(error.code!=='EEXIST')throw error})
+const configPath=join(root,'config.json')
+let config={version:1}
+try {
+  config=JSON.parse(await fs.readFile(configPath,'utf8'))
+} catch(error) {
+  if(error.code!=='ENOENT') throw error
+}
+config.version??=1
+config.daemon={...(config.daemon||{}),listen:process.env.PASEO_LISTEN,mcp:{...(config.daemon?.mcp||{}),enabled:false},relay:{...(config.daemon?.relay||{}),enabled:false}}
+config.daemon.mcp.injectIntoAgents=false
+config.features={...(config.features||{}),webUi:{...(config.features?.webUi||{}),enabled:true}}
+const temporaryConfig=`${configPath}.${process.pid}.tmp`
+await fs.writeFile(temporaryConfig,JSON.stringify(config,null,2)+'\n',{mode:0o600})
+await fs.rename(temporaryConfig,configPath)
 const daemon=spawn(process.execPath,[cli,'daemon','run'],{
   cwd:root,
   env:{...process.env,PASEO_HOME:root,PASEO_WEB_UI_ENABLED:'1',PASEO_RELAY_ENABLED:'0',PASEO_MCP_ENABLED:'0'},

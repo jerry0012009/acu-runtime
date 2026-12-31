@@ -35,6 +35,61 @@ type officeBridge struct {
 	gateway  string
 }
 
+const paseoCompatibilityInjection = `<script>
+(() => {
+  const settingsKey = "@paseo:app-settings";
+  try {
+    const stored = JSON.parse(localStorage.getItem(settingsKey) || "{}");
+    if (!stored.language || stored.language === "system") {
+      stored.language = "zh-CN";
+      localStorage.setItem(settingsKey, JSON.stringify(stored));
+    }
+  } catch (_) {
+    localStorage.setItem(settingsKey, JSON.stringify({language: "zh-CN"}));
+  }
+  document.documentElement.lang = "zh-CN";
+  window.__ACU_RUNTIME_NATIVE__ = true;
+  window.__PASEO_INITIAL_DAEMON_CONNECTION__ = {listen: window.location.host, useTls: window.location.protocol === "https:"};
+  let branding = false;
+  const brand = () => {
+    if (branding) return;
+    branding = true;
+    document.title = "ACU 对话";
+    for (const node of document.querySelectorAll("[aria-label], [title]")) {
+      for (const attr of ["aria-label", "title"]) {
+        const value = node.getAttribute(attr);
+        if (value && /paseo/i.test(value)) node.setAttribute(attr, value.replace(/paseo/gi, "ACU"));
+      }
+    }
+    if (document.body) {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (/paseo/i.test(node.nodeValue || "")) node.nodeValue = node.nodeValue.replace(/paseo/gi, "ACU");
+      }
+      const geek = /服务器|主机|host|daemon|relay|配对|二维码|mcp|api\s*key|api密钥/i;
+      for (const node of document.querySelectorAll("button, a, [role=button], [role=menuitem], label")) {
+        const value = (node.innerText || "") + " " + (node.getAttribute("aria-label") || "") + " " + (node.getAttribute("title") || "");
+        if (geek.test(value)) node.setAttribute("data-acu-geek-hidden", "true");
+      }
+    }
+    branding = false;
+  };
+  new MutationObserver(() => requestAnimationFrame(brand)).observe(document.documentElement, {subtree: true, childList: true, characterData: true});
+  brand();
+})();
+</script>
+<style id="acu-runtime-compat">
+/* Paseo remains the complete native application; only infrastructure controls are removed. */
+[data-testid*="host" i], [data-testid*="server" i], [data-testid*="relay" i],
+[data-testid*="pair" i], [data-testid*="mcp" i], [data-testid*="api-key" i],
+[aria-label*="server" i], [aria-label*="host" i], [aria-label*="relay" i],
+[aria-label*="pair" i], [aria-label*="mcp" i], [aria-label*="api key" i],
+[title*="server" i], [title*="host" i], [title*="relay" i],
+[title*="pair" i], [title*="mcp" i], [title*="api key" i],
+[data-acu-geek-hidden="true"] { display: none !important; }
+</style>`
+
 func (b *officeBridge) setGateway(gateway string) {
 	b.mu.Lock()
 	b.gateway = gateway
@@ -112,9 +167,10 @@ func (b *officeBridge) start(root, scope string) error {
 		request.Header.Del("Cookie")
 		request.Header.Del("Accept-Encoding")
 		request.Host = target.Host
+		request.Header.Set("Origin", target.Scheme+"://"+target.Host)
 	}
 	proxy.ModifyResponse = func(response *http.Response) error {
-		if response.Header.Get("Content-Type") != "text/html; charset=utf-8" {
+		if !strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/html") {
 			return nil
 		}
 		body, err := io.ReadAll(response.Body)
@@ -123,7 +179,7 @@ func (b *officeBridge) start(root, scope string) error {
 		}
 		_ = response.Body.Close()
 		text := strings.Replace(string(body), "<title>Paseo</title>", "<title>ACU 对话</title>", 1)
-		text = strings.Replace(text, "</head>", `<script>document.documentElement.lang="zh-CN";window.__ACU_RUNTIME_NATIVE__=true;</script></head>`, 1)
+		text = strings.Replace(text, "</head>", paseoCompatibilityInjection+"</head>", 1)
 		response.Body = io.NopCloser(strings.NewReader(text))
 		response.ContentLength = int64(len(text))
 		response.Header.Set("Content-Length", fmt.Sprint(len(text)))
@@ -133,7 +189,7 @@ func (b *officeBridge) start(root, scope string) error {
 	go server.Serve(proxyListener)
 	cmd := exec.Command(filepath.Join(dir, "bin", name), filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PASEO_DAEMON_URL="+daemonURL, "PASEO_DAEMON_PASSWORD="+password, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+strings.TrimPrefix(daemonURL, "http://"), "PASEO_HOME="+root, "PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0", "OPENAI_BASE_URL="+gateway, "OPENAI_API_KEY=magpie-pi-desktop", "ANTHROPIC_BASE_URL="+strings.TrimSuffix(gateway, "/v1"), "ANTHROPIC_API_KEY=magpie-pi-desktop")
+	cmd.Env = append(os.Environ(), "HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"), "CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"), "PASEO_DAEMON_URL="+daemonURL, "PASEO_DAEMON_PASSWORD="+password, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+strings.TrimPrefix(daemonURL, "http://"), "PASEO_HOME="+root, "PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0", "OPENAI_BASE_URL="+gateway, "OPENAI_API_KEY=magpie-pi-desktop", "ANTHROPIC_BASE_URL="+strings.TrimSuffix(gateway, "/v1"), "ANTHROPIC_API_KEY=magpie-pi-desktop")
 	hideProcess(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -153,7 +209,7 @@ func (b *officeBridge) start(root, scope string) error {
 	go func() { cmd.Wait(); close(done) }()
 	b.scope, b.cmd, b.stdin, b.decoder, b.done, b.proxy, b.listener, b.url = scope, cmd, stdin, json.NewDecoder(stdout), done, server, proxyListener, "http://"+proxyListener.Addr().String()
 	client := &http.Client{Timeout: 500 * time.Millisecond}
-	for attempt := 0; attempt < 80; attempt++ {
+	for attempt := 0; attempt < 200; attempt++ {
 		request, _ := http.NewRequest(http.MethodGet, daemonURL+"/api/status", nil)
 		request.Header.Set("Authorization", "Bearer "+password)
 		response, requestErr := client.Do(request)
@@ -188,7 +244,7 @@ func (b *officeBridge) call(ctx context.Context, root, scope string) (map[string
 	}
 	if b.cmd == nil || b.scope != scope {
 		if err := b.start(root, scope); err != nil {
-			return nil, errors.New("未找到内置对话组件，请使用完整的 ACU 对话预览包")
+			return nil, errors.New("未找到内置 ACU 对话组件，请检查安装包完整性")
 		}
 	}
 	return map[string]any{"url": b.url}, nil
