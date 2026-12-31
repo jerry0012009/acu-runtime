@@ -85,7 +85,10 @@ async function run() {
     await login.locator('#fixture-login').click();
     await until(async () => (await call('/runtime/status')).account?.selected === 7);
     await page.selectOption('#quick-key', 'account:9');
-    await until(async () => (await call('/runtime/status')).account?.selected === 9);
+    await until(async () => (await call('/runtime/status')).account?.selected === 9).catch(async error => {
+      console.error('Native Key switch state:', (await page.locator('body').innerText()).slice(-2000));
+      throw error;
+    });
     await until(async () => {
       const status = await call('/runtime/status');
       return refreshes >= 3 && status.account?.loggedIn && !status.account.refreshing && !status.account.error;
