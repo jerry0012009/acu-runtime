@@ -41,9 +41,20 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
     current.started = true;
     current.error = null;
     current.controller = new AbortController();
-    const timeout = setTimeout(() => current.controller.abort(), 80000);
+    let timeout;
     try {
-      const result = await request('/runtime/office', {method:'POST', signal:current.controller.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'url', provider:current.provider})});
+      let result;
+      while (current === session) {
+        timeout = setTimeout(() => current.controller.abort(), 80000);
+        result = await request('/runtime/office', {method:'POST', signal:current.controller.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'url', provider:current.provider})});
+        clearTimeout(timeout);
+        if (current !== session) return;
+        if (!result.preparing) break;
+        const loading = slot()?.querySelector('.paseo-loading');
+        const progress = result.total > 0 ? ` ${Math.floor(result.downloaded * 100 / result.total)}%` : '';
+        if (loading) loading.textContent = `正在准备 ACU 对话组件…${progress}`;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
       if (current !== session) return;
       if (!result.url) throw new Error('ACU 对话本地服务未返回地址');
       const iframe = current.iframe = document.createElement('iframe');

@@ -221,12 +221,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          ./scripts/build-windows.ps1
+          ./scripts/build-windows.ps1 -ReleasePackages
           go test -tags setup ./cmd/setup
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = [regex]::Match((Get-Content update.go -Raw), 'const appVersion = "([^"]+)"').Groups[1].Value
-          New-Item -ItemType Directory -Force dist/release | Out-Null
-          Copy-Item -LiteralPath 'dist/windows-amd64/ACU Runtime Setup.exe' -Destination "dist/release/ACU-Runtime-$version-windows-amd64-Setup.exe"
       - name: Verify packaged Office runtime on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -249,7 +246,18 @@ jobs:
         if: runner.os == 'macOS'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/build-macos.sh
+        run: bash scripts/build-macos.sh --release
+      - name: Verify the compact build's pinned Office download and native startup
+        shell: bash
+        run: |
+          archive=(dist/release/ACU-Office-*.zip)
+          export ACU_OFFICE_ARCHIVE="${archive[0]}"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export ACU_COMPACT_APP='dist/windows-amd64/update/ACU Runtime.exe'
+          else
+            export ACU_COMPACT_APP="dist/darwin-$(go env GOARCH)/update/ACU Runtime.app/Contents/MacOS/ACU Runtime"
+          fi
+          go test -count=1 -run '^TestOfficeReleasePackage$' -v -timeout 6m .
       - name: Verify packaged Office runtime on macOS
         if: runner.os == 'macOS'
         shell: bash
@@ -274,9 +282,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python scripts/download-release.py jerry0012009/acu-runtime v0.1.210 ACU-Runtime-0.1.210-windows-amd64-Setup.exe f6967974cdc9af9c1b7958d97b851dbdbe2978c37ea6fcf1594f0e013c828bfd dist/previous-setup.exe
+          python scripts/download-release.py jerry0012009/acu-runtime v0.1.196 ACU-Runtime-0.1.196-windows-amd64-Setup.exe 32600ef586488e9bd7f18eb2133379762ee53f4545432c99d02bfc5525fea5ec dist/previous-setup.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -PreviousInstaller 'dist/previous-setup.exe' -PreviousVersion '0.1.210'
+          New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'Programs') | Out-Null
+          $setup = (Get-Item 'dist/release/ACU-Runtime-*-windows-amd64-Setup.exe').FullName
+          ./scripts/smoke-windows-install.ps1 -Installer $setup -PreviousInstaller 'dist/previous-setup.exe' -PreviousVersion '0.1.196'
       - name: Verify packaged kernel, Magpie sidebar and Runtime API compatibility
         env:
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/acu-preference-browser/node_modules/playwright
@@ -322,4 +332,10 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cp ../RELEASE-NOTES.md INSTALL.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "ACU Runtime ${GITHUB_REF_NAME#v}" --notes-file ../RELEASE-NOTES.md --draft ./*
+          # The release host mirrors the draft, with the checksum list last.
+          # Give it a head start before the website caches its first lookup.
+          oss="https://acu-runtime-releases.oss-cn-beijing.aliyuncs.com/acu-runtime/$GITHUB_REF_NAME"
+          if ! timeout 180 curl -fsS --retry 36 --retry-all-errors --retry-delay 5 "$oss/SHA256SUMS.txt" | cmp - SHA256SUMS.txt; then
+            echo '::warning::Beijing mirror not yet confirmed; GitHub and proxy downloads remain available.'
+          fi
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

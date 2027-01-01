@@ -231,7 +231,7 @@ func TestCheckUpdateSelectsExactPlatformInstallerAndDigest(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"tag_name": "v0.1.15", "assets": []any{map[string]any{
-			"name": name, "browser_download_url": updateRepository + "/releases/download/v0.1.15/" + name, "digest": "sha256:" + digest, "size": 10,
+			"name": name, "browser_download_url": updateRepository + "/releases/download/v0.1.15/" + name, "digest": "sha256:" + digest, "size": 640 << 20,
 		}}})
 	}))
 	defer server.Close()

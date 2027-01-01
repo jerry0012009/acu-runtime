@@ -1,4 +1,4 @@
-param([string]$GoExecutable = 'go')
+param([string]$GoExecutable = 'go', [switch]$ReleasePackages)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location $root
@@ -17,7 +17,6 @@ try {
     foreach ($name in @($agents.workbuddy.Name, $agents.chatgpt.Name)) {
         if ($name -and $name -notmatch '^[a-zA-Z0-9._-]+$') { throw 'Invalid agent package name' }
     }
-    $appSHA256 = (Get-FileHash -LiteralPath $application -Algorithm SHA256).Hash.ToLowerInvariant()
     $kernel = Join-Path $kernelDirectory 'acu-kernel.exe'
     if (!(Test-Path -LiteralPath $kernel) -or (Get-FileHash -LiteralPath $kernel -Algorithm SHA256).Hash.ToLowerInvariant() -ne $release.sha256) {
         python scripts/download-release.py yetone/magpie $release.version $release.name $release.sha256 $kernel
@@ -39,22 +38,39 @@ try {
     }
     $claude = Get-ChildItem -LiteralPath (Join-Path $office 'node_modules/@anthropic-ai') -Filter 'claude.exe' -File -Recurse | Select-Object -First 1
     if (!$claude) { throw 'Missing staged Claude Code executable' }
-    $payload = Join-Path $root 'cmd/setup/payload.zip'
-    Compress-Archive -LiteralPath $application, $kernelDirectory, $office, (Join-Path $root 'web/THIRD-PARTY-NOTICES.txt') -DestinationPath $payload -Force
-    $installer = Join-Path $output 'ACU Runtime Setup.exe'
-    $setupLinker = "-H windowsgui -X main.setupKernelVersion=$($release.version) -X main.setupKernelName=$($release.name) -X main.setupKernelSHA256=$($release.sha256) -X main.setupAppSHA256=$appSHA256 -X main.setupWorkBuddyPackage=$($agents.workbuddy.Name) -X main.setupChatGPTPackage=$($agents.chatgpt.Name)"
-    & $GoExecutable build -tags setup -ldflags $setupLinker -o $installer ./cmd/setup
-    if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
-    $verifyOutput = Join-Path $output 'installer-verify.stdout.log'
-    $verifyError = Join-Path $output 'installer-verify.stderr.log'
-    $verification = Start-Process -FilePath $installer -ArgumentList '--verify-only' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $verifyOutput -RedirectStandardError $verifyError
-    if (Test-Path -LiteralPath $verifyOutput) { Get-Content -LiteralPath $verifyOutput -Encoding utf8 }
-    if ($verification.ExitCode -ne 0) {
-        $detail = Get-Content -LiteralPath $verifyError -Encoding utf8 -Raw
-        throw "Embedded installer payload validation failed: $detail"
+    function Build-Setup($app, $installer, [switch]$Compact) {
+        $payload = Join-Path $root 'cmd/setup/payload.zip'
+        $files = @($app, $kernelDirectory, (Join-Path $root 'web/THIRD-PARTY-NOTICES.txt'))
+        if (!$Compact) { $files += $office }
+        Compress-Archive -LiteralPath $files -DestinationPath $payload -Force
+        $appSHA256 = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
+        $setupLinker = "-H windowsgui -X main.setupKernelVersion=$($release.version) -X main.setupKernelName=$($release.name) -X main.setupKernelSHA256=$($release.sha256) -X main.setupAppSHA256=$appSHA256 -X main.setupWorkBuddyPackage=$($agents.workbuddy.Name) -X main.setupChatGPTPackage=$($agents.chatgpt.Name)"
+        if ($Compact) { $setupLinker += ' -X main.setupOfficeDownload=true' }
+        & $GoExecutable build -tags setup -ldflags $setupLinker -o $installer ./cmd/setup
+        if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+        $verifyOutput = Join-Path $output 'installer-verify.stdout.log'
+        $verifyError = Join-Path $output 'installer-verify.stderr.log'
+        $verification = Start-Process -FilePath $installer -ArgumentList '--verify-only' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $verifyOutput -RedirectStandardError $verifyError
+        if (Test-Path -LiteralPath $verifyOutput) { Get-Content -LiteralPath $verifyOutput -Encoding utf8 }
+        if ($verification.ExitCode -ne 0) {
+            $detail = Get-Content -LiteralPath $verifyError -Encoding utf8 -Raw
+            throw "Embedded installer payload validation failed: $detail"
+        }
+        Write-Output "Installer: $installer"
     }
-    if ((Get-Item -LiteralPath $installer).Length -ge 512MB) { throw 'Installer exceeds the 512 MiB update limit' }
-    Write-Output "Installer: $installer"
+    $full = Join-Path $output 'ACU Runtime Setup.exe'
+    Build-Setup $application $full
+    if ($ReleasePackages) {
+        $version = [regex]::Match((Get-Content update.go -Raw), 'const appVersion = "([^"]+)"').Groups[1].Value
+        $prefix = Join-Path $root "dist/release/ACU-Runtime-$version-windows-$architecture"
+        $digest = python scripts/package-office.py $office "dist/release/ACU-Office-$version-windows-$architecture.zip"
+        if ($LASTEXITCODE -ne 0 -or $digest -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid Office package' }
+        Copy-Item -LiteralPath $full -Destination "$prefix-Offline-Setup.exe"
+        $compact = Join-Path $output 'update/ACU Runtime.exe'
+        & $GoExecutable build -tags desktop,production -ldflags "-H windowsgui -X main.officePackageSHA=$digest" -o $compact .
+        if ($LASTEXITCODE -ne 0) { throw 'Compact desktop build failed' }
+        Build-Setup $compact "$prefix-Setup.exe" -Compact
+    }
 } finally {
     Pop-Location
 }

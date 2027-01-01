@@ -65,9 +65,20 @@ codesign --verify --deep --strict --verbose=2 "$app"
 plutil -lint "$app/Contents/Info.plist"
 bash scripts/smoke-macos.sh "$app" "$version"
 mkdir -p dist/release
+if [[ "${1:-}" == --release ]]; then
+    ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/ACU-Runtime-$version-macos-$arch-Offline.app.zip"
+    digest=$(python3 scripts/package-office.py "$target" "dist/release/ACU-Office-$version-darwin-$arch.zip")
+    [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+    full="$app"
+    app="$out/update/ACU Runtime.app"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp "$full/Contents/Info.plist" "$app/Contents/"
+    cp "$full/Contents/Resources/"{AppIcon.icns,THIRD-PARTY-NOTICES.txt} "$app/Contents/Resources/"
+    ditto "$full/Contents/MacOS/kernel" "$app/Contents/MacOS/kernel"
+    go build -tags desktop,production -trimpath -ldflags "-X main.officePackageSHA=$digest" -o "$app/Contents/MacOS/ACU Runtime" .
+    codesign --force --sign - "$app"
+    codesign --verify --deep --strict --verbose=2 "$app"
+fi
 ditto -c -k --sequesterRsrc --keepParent "$app" "dist/release/ACU-Runtime-$version-macos-$arch.app.zip"
 image="dist/release/ACU-Runtime-$version-macos-$arch.dmg"
 bash scripts/macos-dmg/package.sh "$app" "$image"
-for package in "dist/release/ACU-Runtime-$version-macos-$arch.app.zip" "$image"; do
-    [[ "$(stat -f%z "$package")" -lt $((512 * 1024 * 1024)) ]] || { echo "Release package exceeds the 512 MiB update limit: $package" >&2; exit 1; }
-done

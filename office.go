@@ -153,6 +153,13 @@ func officeDir() string {
 	if dir := os.Getenv("ACU_OFFICE_DIR"); filepath.IsAbs(dir) {
 		return dir
 	}
+	if officePackageSHA != "" {
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(cache, "ACURuntime", "office", officePackageSHA)
+	}
 	exe, _ := os.Executable()
 	if runtime.GOOS == "darwin" {
 		return filepath.Join(filepath.Dir(exe), "..", "Resources", "office")
@@ -487,6 +494,9 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	case "url", "send", "list", "get", "permission", "cancel", "folder":
 	default:
 		fail("未知操作")
+		return
+	}
+	if host.prepareOffice(w) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)

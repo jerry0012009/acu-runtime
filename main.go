@@ -100,6 +100,7 @@ type kernelState struct {
 
 type server struct {
 	office                 officeBridge
+	officePackage          officeDownload
 	kernel                 *kernelState
 	token                  string
 	host                   string
@@ -993,6 +994,7 @@ func main() {
 	serviceErrors := make(chan error, 1)
 	go func() { serviceErrors <- service.Serve(listener) }()
 	if !*webMode {
+		host.prepareOffice(nil)
 		go host.maintainTapnowNative(ctx)
 		if err := initializeStartup(); err != nil {
 			log.Printf("开机自启动设置未完成：%v", err)

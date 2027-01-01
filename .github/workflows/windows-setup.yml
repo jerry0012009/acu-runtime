@@ -9,6 +9,7 @@ on:
       - 'office_test.go'
       - 'office/**'
       - 'scripts/*windows*.ps1'
+      - 'scripts/package-office.py'
       - 'scripts/windows-chat-fixture.py'
       - '.github/workflows/windows-setup.yml'
   workflow_dispatch:
@@ -41,7 +42,7 @@ jobs:
         if: matrix.package != 'published'
         shell: pwsh
         run: |
-          ./scripts/build-windows.ps1
+          ./scripts/build-windows.ps1 -ReleasePackages:('${{ matrix.package }}' -eq 'restricted-temp')
       - name: Capture dark Setup during a running 209 update
         if: matrix.package == 'upgrade-209'
         shell: pwsh
@@ -113,7 +114,8 @@ jobs:
             $blocked = $false
             try { Start-Process -FilePath $probe -NoNewWindow -Wait -ErrorAction Stop } catch { $blocked = $true }
             if (!$blocked) { throw 'Fixture should prevent execution from the installer staging directory' }
-            ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe'
+            $setup = (Get-Item 'dist/release/ACU-Runtime-*-windows-amd64-Setup.exe').FullName
+            ./scripts/smoke-windows-install.ps1 -Installer $setup
           } finally {
             $env:TEMP = $originalTemp
           }

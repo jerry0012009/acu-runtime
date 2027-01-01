@@ -12,7 +12,7 @@ Wails 原生应用 + 独立内核服务，不需要浏览器。关闭窗口驻�
 
 一键配置、换模型和断开调用ACU内核原生接口。先完成各应用的接入，再补充推荐模型和工具，单项失败不撤销已完成的接入。已运行的客户端可能在下次打开时才读取新的模型列表。
 
-从 [GitHub Releases](https://github.com/jerry0012009/acu-runtime/releases/latest) 下载对应平台安装包。完整安装说明见 [RELEASE-NOTES.md](RELEASE-NOTES.md)。
+官网下载：[Windows x64](https://acu.best/api/acu-runtime/download/windows)、[Mac Apple Silicon](https://acu.best/api/acu-runtime/download/mac-arm)、[Mac Intel](https://acu.best/api/acu-runtime/download/mac-intel)。官网优先使用北京阿里云 OSS。[GitHub Releases](https://github.com/jerry0012009/acu-runtime/releases/latest) 同时提供备用下载和文件名带 `Offline` 的完整包。完整安装说明见 [RELEASE-NOTES.md](RELEASE-NOTES.md)。
 
 | 平台 | 安装包 | 安装 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ Windows 依赖 Microsoft Edge WebView2 Runtime。macOS 同时提供 `.app.zip`�
 
 ## 已接入
 
-- ACU对话：在 Runtime 内打开随包提供的 Paseo 工作区，复用 Magpie 管理的 Codex CLI 或 Claude Code，保留本地会话与附件。顶部另有图片、视频生成入口。
+- ACU对话：在 Runtime 内打开 Paseo 工作区，复用 Magpie 管理的 Codex CLI 或 Claude Code，保留本地会话与附件。顶部另有图片、视频生成入口。
 
 - 托盘快捷面板：单击右下角 ACU 图标弹出原生无边框窗口，复用内核的 Agent / 用量 / 路由三页；点外部收起，右键菜单打开主窗口或退出。面板内“打开主窗口”进入对应详情，窗口操作不会发送给原有内核 GUI。
 - 工作台：新用户同时看到三步引导和 Agent 工作台；已有连接直接显示完成状态。登录、Key 选择和连接管理在同一页，账号与手动 Key 管理按需展开。
@@ -68,7 +68,9 @@ macOS 原生应用、DMG 与 ZIP（在对应架构 Mac 上运行，需要 Xcode 
 bash scripts/build-macos.sh
 ```
 
-GitHub Actions 在推送 `v版本号` 标签后构建 Windows x64、macOS arm64 / amd64，全部检查通过再发布含 SHA-256 清单的 Release。Runtime Office 包含 Paseo 和 Claude Code 的固定依赖，Codex 复用 Magpie 管理的本机 CLI。安装包下载上限为 512 MiB；macOS 应用内更新 ZIP 解压后最多 2 GiB、单个文件最多 512 MiB，且最多包含 100,000 个条目。
+GitHub Actions 在推送 `v版本号` 标签后构建 Windows x64、macOS arm64 / amd64，全部检查通过再发布含 SHA-256 清单的 Release。推送新标签时在发布主机运行 `python3 scripts/mirror-release.py v版本号`，用本机同步工具在草稿阶段优先上传官网安装器、更新 ZIP 和对话组件到北京 OSS，最后同步 `SHA256SUMS.txt`。工作流最多给镜像三分钟，超时仍提供 GitHub 和代理下载。不要将离线包改成标准文件名：旧版更新器只接受标准文件名，且会把超过 128 MiB 的包误报成摘要缺失。
+
+标准安装包和更新 ZIP 包含 Runtime 与配套内核。启动后自动从北京 OSS 或备用源下载对应平台的 `ACU-Office` 包，按主程序内置的 SHA-256 验证并缓存，准备期间工作台可正常使用。`Offline` 安装器和 Mac 应用 ZIP 包含完整对话组件。Office 包含 Paseo 和 Claude Code 的固定依赖，Codex 复用 Magpie 管理的本机 CLI。
 
 PI-Desktop v0.25.2（LGPL-3.0）作为独立可执行边界由 Runtime 在后台下载并安装。Runtime 通过客户端的 `pi-desktop-host-core` 协议 11 同步专属 ACU 服务及可用模型，不直接写 SQLite，不复制云端 Key。默认数据目录为 `~/.pi-desktop`，也识别原版设置迁移后的目录。已经运行时只唤起窗口，不并发启动第二个写入进程；要更新模型列表，请完全退出客户端后再打开。`ACU_PI_TEST_CORE=/path/to/pi-desktop-host-core go test -run '^TestPi' -v .` 使用临时数据目录验证配置和会话保留。
 
