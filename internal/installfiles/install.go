@@ -82,9 +82,8 @@ func InstallAndStart(source, target, kernelName string, legacyNotices fs.FS, rep
 	return InstallAndStartWithSidecars(source, target, kernelName, legacyNotices, replaceExe, start)
 }
 
-// InstallAndStartWithSidecars installs verified directories alongside the
-// Runtime executable. Sidecars are replaced and rolled back with the core
-// files so an update cannot leave a mixed Office runtime behind.
+// InstallAndStartWithSidecars moves verified directories from staging on the
+// installation volume and rolls them back with the core files on failure.
 func InstallAndStartWithSidecars(source, target, kernelName string, legacyNotices fs.FS, replaceExe func(string, string) error, start func() error, sidecars ...string) error {
 	if !filepath.IsAbs(target) || filepath.Clean(source) == filepath.Clean(target) {
 		return errors.New("无效的安装目录")
@@ -132,36 +131,38 @@ func InstallAndStartWithSidecars(source, target, kernelName string, legacyNotice
 		}
 		return errs
 	}
-	backupSidecars := func() error {
+	moveSidecars := func() error {
 		for i, sidecar := range sidecars {
-			sidecarTouched[i] = true
-			targetPath := filepath.Join(target, sidecar)
-			if _, err := os.Lstat(targetPath); os.IsNotExist(err) {
-				continue
-			} else if err != nil {
-				return err
-			}
-			backup, err := os.MkdirTemp(filepath.Dir(targetPath), ".acu-update-backup-sidecar-*")
+			sourcePath := filepath.Join(source, sidecar)
+			info, err := os.Lstat(sourcePath)
 			if err != nil {
 				return err
 			}
-			if err := os.Remove(backup); err != nil {
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return fmt.Errorf("附带目录无效: %s", sidecar)
+			}
+			targetPath := filepath.Join(target, sidecar)
+			if _, err := os.Lstat(targetPath); err == nil {
+				backup, err := os.MkdirTemp(target, ".acu-update-backup-sidecar-*")
+				if err != nil {
+					return err
+				}
+				if err := os.Remove(backup); err != nil {
+					return err
+				}
+				if err := Replace(targetPath, backup); err != nil {
+					return err
+				}
+				sidecarBackups[i] = backup
+			} else if !os.IsNotExist(err) {
 				return err
 			}
-			if err := os.Rename(targetPath, backup); err != nil {
+			sidecarTouched[i] = true
+			if err := Replace(sourcePath, targetPath); err != nil {
 				return err
 			}
-			sidecarBackups[i] = backup
 		}
 		return nil
-	}
-	copySidecar := func(sidecar string) error {
-		sourcePath := filepath.Join(source, sidecar)
-		info, err := os.Lstat(sourcePath)
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("附带目录不存在或无效: %s", sidecar)
-		}
-		return copyTree(sourcePath, filepath.Join(target, sidecar))
 	}
 	for i, name := range files {
 		path := filepath.Join(target, name)
@@ -202,13 +203,7 @@ func InstallAndStartWithSidecars(source, target, kernelName string, legacyNotice
 			stage = "写入 " + files[i]
 			err = copyFile(i, files[i])
 		} else {
-			if err = backupSidecars(); err == nil {
-				for _, sidecar := range sidecars {
-					if err = copySidecar(sidecar); err != nil {
-						break
-					}
-				}
-			}
+			err = moveSidecars()
 			if err == nil && start != nil {
 				err = start()
 			}
@@ -235,35 +230,4 @@ func InstallAndStartWithSidecars(source, target, kernelName string, legacyNotice
 		}
 	}
 	return nil
-}
-
-func copyTree(source, target string) error {
-	return filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(source, path)
-		if err != nil {
-			return err
-		}
-		destination := target
-		if relative != "." {
-			destination = filepath.Join(target, relative)
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			return errors.New("附带目录不能包含符号链接")
-		}
-		if entry.IsDir() {
-			return os.MkdirAll(destination, 0700)
-		}
-		if !entry.Type().IsRegular() {
-			return fmt.Errorf("附带目录包含不支持的文件: %s", relative)
-		}
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		mode := info.Mode().Perm() | 0600
-		return copyWith(path, destination, mode, Replace)
-	})
 }

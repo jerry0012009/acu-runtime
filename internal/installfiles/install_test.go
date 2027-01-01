@@ -57,6 +57,12 @@ func TestSidecarIsInstalledAndRestoredOnLaunchFailure(t *testing.T) {
 		}
 	}
 	err := InstallAndStartWithSidecars(source, target, "acu-kernel.exe", nil, Replace, func() error {
+		if _, err := os.Stat(filepath.Join(source, "office")); !os.IsNotExist(err) {
+			t.Fatalf("Office should move from staging: %v", err)
+		}
+		if got, err := os.ReadFile(filepath.Join(target, "office", "bin", "node.exe")); err != nil || string(got) != "new" {
+			t.Fatalf("Office should be installed before launch: %q (%v)", got, err)
+		}
 		return errors.New("launch denied")
 	}, "office")
 	if err == nil {

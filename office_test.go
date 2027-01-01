@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -36,8 +38,8 @@ func TestOfficeNativeBridge(t *testing.T) {
 		t.Skip("requires staged Paseo runtime")
 	}
 	bridge := officeBridge{}
-	root := t.TempDir()
-	if err := bridge.start(root, "native-fixture"); err != nil {
+	root := filepath.Join(t.TempDir(), "对话 profile")
+	if err := bridge.start(t.Context(), root, "native-fixture"); err != nil {
 		t.Fatal(err)
 	}
 	defer bridge.close()
@@ -64,7 +66,7 @@ func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"version":1,"app":{"baseUrl":"https://acu.example.invalid"},"daemon":{"listen":"127.0.0.1:1","relay":{"enabled":true},"mcp":{"enabled":true}},"features":{"webUi":{"enabled":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := bridge.start(root, "first"); err != nil {
+	if err := bridge.start(t.Context(), root, "first"); err != nil {
 		t.Fatal(err)
 	}
 	if got := officeEnvValue(bridge.cmd.Env, "HOME"); got != root {
@@ -81,7 +83,7 @@ func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
 	}
 	first := readOfficeConfig(t, root)
 	bridge.stop()
-	if err := bridge.start(root, "second"); err != nil {
+	if err := bridge.start(t.Context(), root, "second"); err != nil {
 		t.Fatal(err)
 	}
 	defer bridge.close()
@@ -106,7 +108,7 @@ func TestOfficeNativePlaywright(t *testing.T) {
 	}
 	bridge := officeBridge{}
 	root := t.TempDir()
-	if err := bridge.start(root, "native-playwright"); err != nil {
+	if err := bridge.start(t.Context(), root, "native-playwright"); err != nil {
 		t.Fatal(err)
 	}
 	defer bridge.close()
@@ -125,10 +127,35 @@ func TestOfficeNativePlaywright(t *testing.T) {
 	}
 	runNativePlaywright()
 	bridge.stop()
-	if err := bridge.start(root, "native-playwright"); err != nil {
+	if err := bridge.start(t.Context(), root, "native-playwright"); err != nil {
 		t.Fatal(err)
 	}
 	runNativePlaywright()
+}
+
+func TestOfficeMissingExecutablePreservesStartupError(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ACU_OFFICE_DIR", dir)
+	var bridge officeBridge
+	if _, err := bridge.call(context.Background(), t.TempDir(), "fixture"); !errors.Is(err, os.ErrNotExist) ||
+		!strings.Contains(err.Error(), "启动 ACU 对话运行环境失败") || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("underlying launch error missing: %v", err)
+	}
+	if bridge.cmd != nil || bridge.listener != nil {
+		t.Fatal("failed launch retained a process or listener")
+	}
+}
+
+func TestOfficeStartupOutputRetainsCauseAndRedactsPassword(t *testing.T) {
+	var output officeStartupOutput
+	output.Write([]byte(strings.Repeat("a", 15<<10)))
+	output.Write([]byte("Error: open EBADF\nfixture-password"))
+	cause := errors.New("Paseo exited")
+	err := output.failure(cause, "fixture-password")
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "Error: open EBADF") ||
+		strings.Contains(err.Error(), "fixture-password") || len(err.Error()) > 13<<10 {
+		t.Fatalf("unexpected diagnostic contents or size: %d bytes", len(err.Error()))
+	}
 }
 
 func readOfficeConfig(t *testing.T, root string) map[string]any {

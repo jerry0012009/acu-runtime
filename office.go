@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -26,7 +28,6 @@ type officeBridge struct {
 	mu       sync.Mutex
 	scope    string
 	stdin    io.WriteCloser
-	decoder  *json.Decoder
 	done     chan struct{}
 	cmd      *exec.Cmd
 	proxy    *http.Server
@@ -117,7 +118,8 @@ func (b *officeBridge) stop() {
 	select {
 	case <-b.done:
 	case <-time.After(4 * time.Second):
-		b.cmd.Process.Kill()
+		_ = b.cmd.Process.Kill()
+		<-b.done
 	}
 	b.cmd = nil
 }
@@ -131,10 +133,40 @@ func officeDir() string {
 	}
 	return filepath.Join(filepath.Dir(exe), "office")
 }
-func (b *officeBridge) start(root, scope string) error {
+
+type officeStartupOutput struct {
+	mu   sync.Mutex
+	tail bytes.Buffer
+}
+
+func (output *officeStartupOutput) Write(data []byte) (int, error) {
+	const limit = 12 << 10
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	if len(data) >= limit {
+		output.tail.Reset()
+		output.tail.Write(data[len(data)-limit:])
+	} else {
+		output.tail.Next(max(0, output.tail.Len()+len(data)-limit))
+		output.tail.Write(data)
+	}
+	return len(data), nil
+}
+
+func (output *officeStartupOutput) failure(cause error, password string) error {
+	output.mu.Lock()
+	defer output.mu.Unlock()
+	detail := strings.TrimSpace(strings.ToValidUTF8(output.tail.String(), "�"))
+	if detail == "" {
+		return cause
+	}
+	return fmt.Errorf("%w\n%s", cause, strings.ReplaceAll(detail, password, "[redacted]"))
+}
+
+func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	b.stop()
 	if err := os.MkdirAll(root, 0700); err != nil {
-		return err
+		return fmt.Errorf("创建 ACU 对话工作区失败: %w", err)
 	}
 	dir := officeDir()
 	name := "node"
@@ -143,18 +175,24 @@ func (b *officeBridge) start(root, scope string) error {
 	}
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return fmt.Errorf("分配 ACU 对话服务端口失败: %w", err)
 	}
 	daemonURL := "http://" + destination.Addr().String()
 	_ = destination.Close()
 	proxyListener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return fmt.Errorf("打开 ACU 对话本地代理失败: %w", err)
 	}
+	started := false
+	defer func() {
+		if !started {
+			b.stop()
+			_ = proxyListener.Close()
+		}
+	}()
 	passwordBytes := make([]byte, 32)
 	if _, err := rand.Read(passwordBytes); err != nil {
-		proxyListener.Close()
-		return err
+		return fmt.Errorf("初始化 ACU 对话本地认证失败: %w", err)
 	}
 	password := hex.EncodeToString(passwordBytes)
 	gateway := b.gateway
@@ -186,47 +224,66 @@ func (b *officeBridge) start(root, scope string) error {
 		return nil
 	}
 	server := &http.Server{Handler: proxy}
-	go server.Serve(proxyListener)
 	cmd := exec.Command(filepath.Join(dir, "bin", name), filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"), "CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"), "PASEO_DAEMON_URL="+daemonURL, "PASEO_DAEMON_PASSWORD="+password, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+strings.TrimPrefix(daemonURL, "http://"), "PASEO_HOME="+root, "PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0", "OPENAI_BASE_URL="+gateway, "OPENAI_API_KEY=magpie-pi-desktop", "ANTHROPIC_BASE_URL="+strings.TrimSuffix(gateway, "/v1"), "ANTHROPIC_API_KEY=magpie-pi-desktop")
+	cmd.Env = append(cmd.Environ(),
+		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"),
+		"CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"),
+		"PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PASEO_HOME="+root, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+destination.Addr().String(),
+		"PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0",
+		"OPENAI_BASE_URL="+gateway, "OPENAI_API_KEY="+piToken,
+		"ANTHROPIC_BASE_URL="+strings.TrimSuffix(gateway, "/v1"), "ANTHROPIC_API_KEY="+piToken,
+	)
+	var output officeStartupOutput
+	cmd.Stdout, cmd.Stderr = &output, &output
+	cmd.WaitDelay = time.Second
 	hideProcess(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		stdin.Close()
-		return err
+		return fmt.Errorf("打开 ACU 对话进程输入失败: %w", err)
 	}
 	if err = cmd.Start(); err != nil {
 		stdin.Close()
-		stdout.Close()
-		return err
+		return fmt.Errorf("启动 ACU 对话运行环境失败: %w", err)
 	}
 	done := make(chan struct{})
-	go func() { cmd.Wait(); close(done) }()
-	b.scope, b.cmd, b.stdin, b.decoder, b.done, b.proxy, b.listener, b.url = scope, cmd, stdin, json.NewDecoder(stdout), done, server, proxyListener, "http://"+proxyListener.Addr().String()
+	var exitErr error
+	go func() {
+		exitErr = cmd.Wait()
+		close(done)
+	}()
+	b.scope, b.cmd, b.stdin, b.done = scope, cmd, stdin, done
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
 	client := &http.Client{Timeout: 500 * time.Millisecond}
-	for attempt := 0; attempt < 200; attempt++ {
-		request, _ := http.NewRequest(http.MethodGet, daemonURL+"/api/status", nil)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	var probeErr error
+	for {
+		request, _ := http.NewRequestWithContext(ctx, http.MethodGet, daemonURL+"/api/status", nil)
 		request.Header.Set("Authorization", "Bearer "+password)
 		response, requestErr := client.Do(request)
 		if requestErr == nil {
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK {
+				b.proxy, b.listener, b.url = server, proxyListener, "http://"+proxyListener.Addr().String()
+				go server.Serve(proxyListener)
+				started = true
 				return nil
 			}
+			probeErr = fmt.Errorf("本地状态接口返回 HTTP %d", response.StatusCode)
+		} else if ctx.Err() == nil {
+			probeErr = requestErr
 		}
 		select {
 		case <-done:
-			return errors.New("Paseo daemon exited during startup")
-		case <-time.After(100 * time.Millisecond):
+			return output.failure(errors.Join(errors.New("Paseo 服务在启动期间退出"), exitErr), password)
+		case <-ctx.Done():
+			return output.failure(fmt.Errorf("等待 Paseo 本地服务就绪失败: %w", errors.Join(ctx.Err(), probeErr)), password)
+		case <-ticker.C:
 		}
 	}
-	b.stop()
-	return errors.New("Paseo daemon startup timed out")
 }
 
 func (b *officeBridge) call(ctx context.Context, root, scope string) (map[string]any, error) {
@@ -243,8 +300,8 @@ func (b *officeBridge) call(ctx context.Context, root, scope string) (map[string
 		}
 	}
 	if b.cmd == nil || b.scope != scope {
-		if err := b.start(root, scope); err != nil {
-			return nil, errors.New("未找到内置 ACU 对话组件，请检查安装包完整性")
+		if err := b.start(ctx, root, scope); err != nil {
+			return nil, fmt.Errorf("ACU 对话启动失败: %w", err)
 		}
 	}
 	return map[string]any{"url": b.url}, nil
@@ -293,7 +350,9 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	host.office.setGateway(config.BaseURL)
 	home, err := os.UserConfigDir()
 	if err != nil {
-		fail("无法打开本地对话目录")
+		detail := fmt.Sprintf("无法打开本地对话目录: %v", err)
+		log.Print(detail)
+		fail(detail)
 		return
 	}
 	// Login identity distinguishes sessions. Manual-key accounts have no cloud identity.
@@ -311,7 +370,8 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := host.office.call(ctx, root, scope)
 	if err != nil {
-		fail(err.Error())
+		log.Print(err)
+		host.json(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
 	if account.Identity != host.account.snapshot().Identity {

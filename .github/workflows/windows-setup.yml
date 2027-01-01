@@ -5,6 +5,9 @@ on:
       - 'cmd/setup/**'
       - 'install*.go'
       - 'internal/installfiles/**'
+      - 'office.go'
+      - 'office_test.go'
+      - 'office/**'
       - 'scripts/*windows*.ps1'
       - 'scripts/windows-chat-fixture.py'
       - '.github/workflows/windows-setup.yml'
@@ -49,7 +52,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -v -run '^TestSetupWithLockedInstalledFile$' .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe'
+          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -CheckProgress
+          $env:ACU_OFFICE_DIR = Join-Path $env:LOCALAPPDATA 'Programs/ACU Runtime/office'
+          $env:ACU_OFFICE_NATIVE_FIXTURE = '1'
+          go test -count=1 -run '^TestOffice(NativeBridge|PaseoConfigRefreshesPort)$' -v -timeout 3m .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise running 0.1.178 handoff, external lock and rollback
         if: matrix.package == 'hot-upgrade'
         shell: pwsh
