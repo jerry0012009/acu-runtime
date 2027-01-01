@@ -1,11 +1,15 @@
 // Keep the full Paseo daemon alive behind Runtime's authenticated local proxy.
-import {spawn} from 'node:child_process'
 import {join} from 'node:path'
+import {createInterface} from 'node:readline'
 import * as fs from 'node:fs/promises'
-import killTree from 'tree-kill'
 
 const root=process.env.PASEO_HOME||process.cwd()
-const cli=join(import.meta.dirname,'node_modules/@getpaseo/cli/dist/index.js')
+const input=createInterface({input:process.stdin})
+const {value:password}=await input[Symbol.asyncIterator]().next()
+if(!/^[a-f0-9]{64}$/.test(password)) throw new Error('Missing local authentication')
+for(const name of Object.keys(process.env)) {
+  if(/^PASEO_(RELAY_|APP_BASE_URL$|PASSWORD$|WEB_UI_DIST_DIR$)/i.test(name)) delete process.env[name]
+}
 await fs.mkdir(root,{recursive:true})
 const configPath=join(root,'config.json')
 let config={version:1}
@@ -21,10 +25,14 @@ if(defaultWorkspace) {
   config.worktrees={...(config.worktrees||{})}
   if(!config.worktrees.root) config.worktrees.root=defaultWorkspace
 }
-config.daemon={...(config.daemon||{}),listen:process.env.PASEO_LISTEN,mcp:{...(config.daemon?.mcp||{}),enabled:false},relay:{...(config.daemon?.relay||{}),enabled:false}}
+// Every new Runtime session starts offline. Leave the live switch to Paseo;
+// a launch override (even "0") would lock it in the Devices panel.
+config.daemon={...config.daemon,listen:process.env.PASEO_LISTEN,
+  mcp:{...config.daemon?.mcp,enabled:false,injectIntoAgents:false},
+  mcpServer:{...config.daemon?.mcpServer,enabled:false},
+  relay:{...config.daemon?.relay,enabled:false,requireProtectedSecurity:true}}
 config.daemon.tools={...(config.daemon.tools||{}),enabled:config.daemon.tools?.enabled??true,groups:{...(config.daemon.tools?.groups||{})}}
 for(const name of ['orchestration','schedules','changeRequests','browser']) config.daemon.tools.groups[name]??=true
-config.daemon.mcp.injectIntoAgents=false
 config.agents={...(config.agents||{}),skills:{...(config.agents?.skills||{})}}
 config.agents.skills.selection??={mode:'all'}
 config.features={...(config.features||{}),webUi:{...(config.features?.webUi||{}),enabled:true}}
@@ -32,37 +40,21 @@ config.features.dictation??={enabled:false}
 const temporaryConfig=`${configPath}.${process.pid}.tmp`
 await fs.writeFile(temporaryConfig,JSON.stringify(config,null,2)+'\n',{mode:0o600})
 await fs.rename(temporaryConfig,configPath)
-const daemon=spawn(process.execPath,[cli,'daemon','run'],{
-  cwd:root,
-  env:{...process.env,PASEO_HOME:root,PASEO_WEB_UI_ENABLED:'1',PASEO_RELAY_ENABLED:'0',PASEO_MCP_ENABLED:'0'},
-  // Paseo's CLI reads process.stdout while loading. Give the hidden Windows
-  // process writable pipes and forward both streams to Runtime diagnostics.
-  stdio:['ignore','pipe','pipe'],
-  detached:process.platform!=='win32',
-  windowsHide:true,
-})
-daemon.stdout.pipe(process.stdout,{end:false})
-daemon.stderr.pipe(process.stderr,{end:false})
+// Give only Paseo's configuration loader the password, never a terminal or agent.
+const {createPaseoDaemon,createRootLogger,loadConfig}=await import('@getpaseo/server')
+const settings=loadConfig(root,{env:{...process.env,PASEO_PASSWORD:password}})
+if(!settings.auth?.managedByEnv || settings.relayEnabled) throw new Error('Invalid local startup policy')
+const logger=createRootLogger({log:settings.log},{paseoHome:root,file:false})
+const daemon=await createPaseoDaemon(settings,logger)
 let stopping=false
-const stop=()=>{
+const stop=async()=>{
   if(stopping)return
   stopping=true
-  if(daemon.pid&&daemon.exitCode===null&&daemon.signalCode===null) {
-    killTree(daemon.pid,'SIGKILL',error=>{
-      if(error&&daemon.exitCode===null&&daemon.signalCode===null) {
-        console.error('Paseo shutdown failed:',error)
-        daemon.kill('SIGKILL')
-      }
-    })
-  }
+  try { await daemon.stop({keepTerminals:false}) }
+  finally { process.exit(0) }
 }
-daemon.on('error',error=>console.error('Paseo process failed:',error))
-daemon.on('close',(code,signal)=>{
-  if(!stopping)console.error(`Paseo daemon exited (${signal||code})`)
-  process.exitCode=stopping?0:(code||1)
-  process.stdin.destroy()
-})
+await daemon.start()
 process.on('SIGTERM',stop)
 process.on('SIGINT',stop)
-process.stdin.on('end',stop)
-process.stdin.resume()
+input.on('close',stop)
+if(input.closed) await stop()

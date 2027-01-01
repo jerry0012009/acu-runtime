@@ -35,6 +35,7 @@ type officeBridge struct {
 	proxy       *http.Server
 	listener    net.Listener
 	url         string
+	frameToken  string
 	gateway     string
 	models      []string
 	codexPath   string
@@ -44,6 +45,25 @@ type officeBridge struct {
 
 const paseoCompatibilityInjection = `<script>
 (() => {
+  // The fragment never reaches an HTTP server. This capability belongs to
+  // the local proxy only, not to the daemon or any remote Paseo connection.
+  const fragment = new URLSearchParams(location.hash.slice(1));
+  if (fragment.has('acu')) {
+    sessionStorage.setItem('acu-frame', fragment.get('acu'));
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  const frameToken = sessionStorage.getItem('acu-frame');
+  if (frameToken) {
+    window.WebSocket = class extends WebSocket {
+      constructor(url, protocols) {
+        const target = new URL(url, location.href);
+        // Paseo normalizes 127.0.0.1 to localhost. Pin the socket back to our listener.
+        if (target.hostname === 'localhost') target.hostname = location.hostname;
+        const local = target.origin === 'ws://' + location.host && target.pathname === '/ws';
+        super(local ? target.href : url, local ? ['acu', frameToken] : protocols);
+      }
+    };
+  }
   if (window.parent !== window && window.name === 'acu-chat') {
     document.documentElement.inert = true;
     window.addEventListener('message', event => {
@@ -70,30 +90,23 @@ const paseoCompatibilityInjection = `<script>
   document.documentElement.lang = "zh-CN";
   window.__ACU_RUNTIME_NATIVE__ = true;
   window.__PASEO_INITIAL_DAEMON_CONNECTION__ = {listen: window.location.host, useTls: window.location.protocol === "https:"};
-  let branding = false;
+  // Never rewrite links, project names or conversation content.
+  const labels = [
+    ['devices-relay-row', '中继', 'Paseo 中继（第三方，重启后关闭）'],
+    ['pair-or-invite-enable-relay', '启用中继', '启用 Paseo 中继（第三方）'],
+    ['devices-password-row', '由 PASEO_PASSWORD 设置', '由 ACU 管理，配对请用“连接其他设备”'],
+  ];
   const brand = () => {
-    if (branding) return;
-    branding = true;
-    document.title = "ACU 对话";
-    for (const node of document.querySelectorAll("[aria-label], [title]")) {
-      for (const attr of ["aria-label", "title"]) {
-        const value = node.getAttribute(attr);
-        if (value && /paseo/i.test(value)) node.setAttribute(attr, value.replace(/paseo/gi, "ACU"));
-      }
-    }
-    if (document.body) {
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    if (document.title !== "ACU 对话") document.title = "ACU 对话";
+    for (const [id, from, to] of labels) {
+      const row = document.querySelector('[data-testid="' + id + '"]');
+      if (!row) continue;
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (/paseo/i.test(node.nodeValue || "")) node.nodeValue = node.nodeValue.replace(/paseo/gi, "ACU");
-      }
-      const geek = /服务器|主机|host|daemon|relay|配对|二维码|mcp|api\s*key|api密钥/i;
-      for (const node of document.querySelectorAll("button, a, [role=button], [role=menuitem], label")) {
-        const value = (node.innerText || "") + " " + (node.getAttribute("aria-label") || "") + " " + (node.getAttribute("title") || "");
-        if (geek.test(value)) node.setAttribute("data-acu-geek-hidden", "true");
+        if (node.nodeValue === from) node.nodeValue = to;
       }
     }
-    branding = false;
   };
   let scheduled = false;
   new MutationObserver(() => {
@@ -105,14 +118,8 @@ const paseoCompatibilityInjection = `<script>
 })();
 </script>
 <style id="acu-runtime-compat">
-/* Paseo remains the complete native application; only infrastructure controls are removed. */
-[data-testid*="host" i], [data-testid*="server" i], [data-testid*="relay" i],
-[data-testid*="pair" i], [data-testid*="mcp" i], [data-testid*="api-key" i],
-[aria-label*="server" i], [aria-label*="host" i], [aria-label*="relay" i],
-[aria-label*="pair" i], [aria-label*="mcp" i], [aria-label*="api key" i],
-[title*="server" i], [title*="host" i], [title*="relay" i],
-[title*="pair" i], [title*="mcp" i], [title*="api key" i],
-[data-acu-geek-hidden="true"] { display: none !important; }
+[data-testid="settings-host-section-mcp-server"], [data-testid="settings-host-section-daemon"],
+[data-testid="settings-host-section-api-keys"] { display: none !important; }
 </style>`
 
 func (b *officeBridge) close() {
@@ -289,19 +296,29 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		return fmt.Errorf("初始化 ACU 对话本地认证失败: %w", err)
 	}
 	password := hex.EncodeToString(passwordBytes)
+	frameToken := secret()
+	proxyHost := proxyListener.Addr().String()
 	gateway := b.gateway
 	target, _ := url.Parse(daemonURL)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	originalDirector := proxy.Director
 	proxy.Director = func(request *http.Request) {
 		originalDirector(request)
-		request.Header.Set("Authorization", "Bearer "+password)
+		request.Header.Del("Authorization")
+		if request.URL.Path == "/ws" && strings.EqualFold(request.Header.Get("Upgrade"), "websocket") {
+			request.Header.Del("Sec-WebSocket-Protocol")
+			request.Header.Set("Authorization", "Bearer "+password)
+		}
 		request.Header.Del("Cookie")
 		request.Header.Del("Accept-Encoding")
 		request.Host = target.Host
 		request.Header.Set("Origin", target.Scheme+"://"+target.Host)
 	}
 	proxy.ModifyResponse = func(response *http.Response) error {
+		if response.StatusCode == http.StatusSwitchingProtocols {
+			response.Header.Set("Sec-WebSocket-Protocol", "acu")
+			return nil
+		}
 		if !strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/html") {
 			return nil
 		}
@@ -317,7 +334,19 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		response.Header.Set("Content-Length", fmt.Sprint(len(text)))
 		return nil
 	}
-	server := &http.Server{Handler: proxy}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if r.Host != proxyHost || (origin != "" && origin != "http://"+proxyHost) || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "invalid local origin", http.StatusForbidden)
+			return
+		}
+		protocol, token, _ := strings.Cut(r.Header.Get("Sec-WebSocket-Protocol"), ",")
+		if r.Header.Get("Upgrade") != "" && (r.URL.Path != "/ws" || origin == "" || protocol != "acu" || strings.TrimSpace(token) != frameToken) {
+			http.Error(w, "invalid local session", http.StatusForbidden)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})}
 	cmd := exec.Command(nodePath, filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(),
@@ -325,8 +354,8 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
 		"CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"),
 		"PATH="+searchPath,
-		"PASEO_HOME="+root, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+destination.Addr().String(),
-		"PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0",
+		"PASEO_HOME="+root, "PASEO_LISTEN="+destination.Addr().String(),
+		"PASEO_WEB_UI_ENABLED=1", "PASEO_MCP_ENABLED=0",
 		"PASEO_DEFAULT_WORKSPACE="+workspace,
 		"OPENAI_BASE_URL="+gateway, "OPENAI_API_KEY="+piToken,
 		"ANTHROPIC_BASE_URL="+strings.TrimSuffix(gateway, "/v1"), "ANTHROPIC_API_KEY="+piToken,
@@ -350,6 +379,9 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		close(done)
 	}()
 	b.scope, b.cmd, b.stdin, b.done = scope, cmd, stdin, done
+	if _, err := io.WriteString(stdin, password+"\n"); err != nil {
+		return fmt.Errorf("初始化 ACU 对话本地认证失败: %w", err)
+	}
 	// A cold launch initializes the bundled terminal worker, database and
 	// native providers before /api/status starts listening.
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
@@ -368,7 +400,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		if requestErr == nil {
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK {
-				b.proxy, b.listener, b.url = server, proxyListener, "http://"+proxyListener.Addr().String()
+				b.proxy, b.listener, b.url, b.frameToken = server, proxyListener, "http://"+proxyHost, frameToken
 				b.startedHash = b.configHash
 				go server.Serve(proxyListener)
 				started = true
@@ -421,7 +453,7 @@ func (b *officeBridge) call(ctx context.Context, root, scope string, config piCo
 			}
 		}()
 	}
-	return map[string]any{"url": b.url}, nil
+	return map[string]any{"url": b.url, "frameToken": b.frameToken}, nil
 }
 
 type officeInput struct {

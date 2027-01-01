@@ -39,6 +39,7 @@ func TestOfficeNativeBridge(t *testing.T) {
 	}
 	bridge := officeBridge{}
 	root := filepath.Join(t.TempDir(), "对话 profile")
+	t.Setenv("ACU_DEFAULT_WORKSPACE", t.TempDir())
 	defer bridge.close()
 	addresses := make(chan string, 2)
 	for range 2 {
@@ -71,6 +72,36 @@ func TestOfficeNativeBridge(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "ACU 对话") || !strings.Contains(string(data), "__ACU_RUNTIME_NATIVE__") {
 		t.Fatalf("Paseo UI compatibility layer missing: %v", err)
 	}
+	if bridge.frameToken == "" || strings.Contains(string(data), bridge.frameToken) || officeEnvValue(bridge.cmd.Env, "PASEO_PASSWORD") != "" {
+		t.Fatal("local session credential in public HTML or daemon environment")
+	}
+	for _, tc := range []struct{ origin, protocols string }{
+		{first, ""}, {first, "acu, invalid"}, {"https://outside.invalid", "acu, " + bridge.frameToken},
+	} {
+		req, _ := http.NewRequest("GET", first+"/ws", nil)
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Sec-WebSocket-Protocol", tc.protocols)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("untrusted local upgrade returned %d", resp.StatusCode)
+		}
+	}
+	for _, base := range []string{first, "http://" + officeEnvValue(bridge.cmd.Env, "PASEO_LISTEN")} {
+		resp, err := http.Get(base + "/api/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated status returned %d", resp.StatusCode)
+		}
+	}
 	bridge.close()
 	if _, err := bridge.call(t.Context(), root, "native-fixture", piConfig{}, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("A stale launch survived account switch: %v", err)
@@ -83,7 +114,10 @@ func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
 	}
 	bridge := officeBridge{}
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"version":1,"app":{"baseUrl":"https://acu.example.invalid"},"daemon":{"listen":"127.0.0.1:1","relay":{"enabled":true},"mcp":{"enabled":true}},"features":{"webUi":{"enabled":false}}}`), 0600); err != nil {
+	t.Setenv("ACU_DEFAULT_WORKSPACE", t.TempDir())
+	t.Setenv("PASEO_RELAY_ENABLED", "1")
+	t.Setenv("PASEO_RELAY_ENDPOINT", "127.0.0.1:1")
+	if err := os.WriteFile(filepath.Join(root, "config.json"), []byte(`{"version":1,"app":{"baseUrl":"https://acu.example.invalid"},"daemon":{"listen":"127.0.0.1:1","relay":{"enabled":true,"requireProtectedSecurity":false},"mcp":{"enabled":true},"mcpServer":{"enabled":true}},"features":{"webUi":{"enabled":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := bridge.start(t.Context(), root, "first"); err != nil {
@@ -102,20 +136,25 @@ func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
 		t.Fatalf("Claude config dir is not isolated: %q", got)
 	}
 	first := readOfficeConfig(t, root)
+	firstToken := bridge.frameToken
 	bridge.stop()
 	if err := bridge.start(t.Context(), root, "second"); err != nil {
 		t.Fatal(err)
 	}
 	defer bridge.close()
 	second := readOfficeConfig(t, root)
-	if first["daemon"].(map[string]any)["listen"] == second["daemon"].(map[string]any)["listen"] {
-		t.Fatal("second Paseo start reused the old daemon port")
+	if firstToken == bridge.frameToken || first["daemon"].(map[string]any)["listen"] == second["daemon"].(map[string]any)["listen"] {
+		t.Fatal("second Paseo start reused the old frame token or daemon port")
 	}
 	if second["app"].(map[string]any)["baseUrl"] != "https://acu.example.invalid" {
 		t.Fatal("second Paseo start discarded persisted state")
 	}
-	if second["daemon"].(map[string]any)["relay"].(map[string]any)["enabled"] != false || second["daemon"].(map[string]any)["mcp"].(map[string]any)["enabled"] != false {
-		t.Fatal("Paseo compatibility flags were not refreshed")
+	for _, config := range []map[string]any{first, second} {
+		daemon := config["daemon"].(map[string]any)
+		relay := daemon["relay"].(map[string]any)
+		if relay["enabled"] != false || relay["requireProtectedSecurity"] != true || daemon["mcp"].(map[string]any)["enabled"] != false || daemon["mcpServer"].(map[string]any)["enabled"] != false {
+			t.Fatal("Paseo remote access defaults were not refreshed")
+		}
 	}
 	if second["features"].(map[string]any)["webUi"].(map[string]any)["enabled"] != true {
 		t.Fatal("Paseo Web UI was not enabled")
@@ -128,6 +167,8 @@ func TestOfficeNativePlaywright(t *testing.T) {
 	}
 	bridge := officeBridge{}
 	root := t.TempDir()
+	t.Setenv("ACU_DEFAULT_WORKSPACE", t.TempDir())
+	t.Setenv("PASEO_RELAY_ENABLED", "0")
 	if err := bridge.start(t.Context(), root, "native-playwright"); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +179,7 @@ func TestOfficeNativePlaywright(t *testing.T) {
 	}
 	runNativePlaywright := func() {
 		command := exec.Command("node", "scripts/test-native-paseo.cjs")
-		command.Env = append(os.Environ(), "PASEO_NATIVE_URL="+bridge.url, "PLAYWRIGHT_MODULE="+module, "PASEO_NATIVE_SCREENSHOT=/tmp/acu-paseo-native-verify.png")
+		command.Env = append(os.Environ(), "PASEO_NATIVE_URL="+bridge.url, "PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken, "PLAYWRIGHT_MODULE="+module)
 		command.Stdout = os.Stdout
 		command.Stderr = os.Stderr
 		if err := command.Run(); err != nil {
