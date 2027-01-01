@@ -321,6 +321,36 @@ func officeCodexPath(dir string) (string, error) {
 	return "", fmt.Errorf("未找到可用的 Codex CLI。请先在 Magpie 中安装或更新 Codex CLI 后重试")
 }
 
+func officeClaudePath(dir string) string {
+	names := []string{"claude"}
+	if runtime.GOOS == "windows" {
+		names = []string{"claude.exe", "claude"}
+	}
+	for _, name := range names {
+		if system, err := exec.LookPath(name); err == nil {
+			return system
+		}
+	}
+	platform, architecture := runtime.GOOS, runtime.GOARCH
+	if platform == "windows" {
+		platform = "win32"
+	}
+	if architecture == "amd64" {
+		architecture = "x64"
+	}
+	for _, name := range names {
+		for _, candidate := range []string{
+			filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk-"+platform+"-"+architecture, name),
+			filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk-"+platform+"-"+architecture+"-musl", name),
+		} {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
 func officeCodexCandidates(dir, name string) []string {
 	home, _ := os.UserHomeDir()
 	local := os.Getenv("LOCALAPPDATA")
@@ -507,6 +537,9 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	}
 	if validCodexExecutable(b.codexPath) {
 		pathEntries = append(pathEntries, filepath.Dir(b.codexPath))
+	}
+	if claudePath := officeClaudePath(dir); claudePath != "" {
+		pathEntries = append(pathEntries, filepath.Dir(claudePath))
 	}
 	if searchPath != "" {
 		pathEntries = append(pathEntries, searchPath)

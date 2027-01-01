@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -33,6 +34,33 @@ func TestOfficeBoundary(t *testing.T) {
 		if w.Code != c.code {
 			t.Fatal(w.Code, w.Body)
 		}
+	}
+}
+
+func TestOfficeClaudePathFindsPackagedBinary(t *testing.T) {
+	t.Setenv("PATH", "")
+	dir := t.TempDir()
+	architecture := runtime.GOARCH
+	if architecture == "amd64" {
+		architecture = "x64"
+	}
+	name := "claude"
+	if runtime.GOOS == "windows" {
+		name = "claude.exe"
+	}
+	platform := runtime.GOOS
+	if platform == "windows" {
+		platform = "win32"
+	}
+	path := filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk-"+platform+"-"+architecture, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := officeClaudePath(dir); got != path {
+		t.Fatalf("packaged Claude binary = %q, want %q", got, path)
 	}
 }
 
@@ -320,6 +348,114 @@ func TestOfficeNativeCodexImportContinuation(t *testing.T) {
 	reopen.Stdout, reopen.Stderr = os.Stdout, os.Stderr
 	if err := reopen.Run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOfficeNativeClaudeImportContinuation(t *testing.T) {
+	if os.Getenv("ACU_OFFICE_NATIVE_CLAUDE_CONTINUATION") != "1" {
+		t.Skip("requires an isolated real Claude session, local Messages gateway and Playwright")
+	}
+	module := os.Getenv("PLAYWRIGHT_MODULE")
+	if module == "" {
+		t.Fatal("PLAYWRIGHT_MODULE is required")
+	}
+	external := os.Getenv("ACU_CLAUDE_IMPORT_CONFIG")
+	sessionID := os.Getenv("ACU_CLAUDE_IMPORT_SESSION")
+	firstMarker := os.Getenv("ACU_CLAUDE_IMPORT_FIRST_MARKER")
+	secondMarker := os.Getenv("ACU_CLAUDE_IMPORT_SECOND_MARKER")
+	gateway := os.Getenv("ACU_CLAUDE_IMPORT_GATEWAY")
+	requestLog := os.Getenv("ACU_CLAUDE_IMPORT_LOG")
+	if external == "" || sessionID == "" || firstMarker == "" || secondMarker == "" || gateway == "" || requestLog == "" {
+		t.Fatal("Claude continuation fixture environment is incomplete")
+	}
+	if _, err := os.Stat(requestLog); err != nil {
+		t.Fatalf("Claude fixture request log is unavailable: %v", err)
+	}
+	profile := filepath.Join(t.TempDir(), "profile")
+	if err := officeWriteAuthorization(profile, "claude", external); err != nil {
+		t.Fatal(err)
+	}
+	bridge := officeBridge{gateway: gateway, models: []string{"claude-opus-5-5"}}
+	defer bridge.close()
+	if err := bridge.start(t.Context(), profile, "native-claude-continuation"); err != nil {
+		t.Fatal(err)
+	}
+	screenshotDir := os.Getenv("ACU_CLAUDE_IMPORT_SCREENSHOT_DIR")
+	if screenshotDir != "" {
+		if err := os.MkdirAll(screenshotDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(reopen bool) string {
+		t.Helper()
+		command := exec.Command("node", "scripts/test-native-claude-continuation.cjs")
+		screenshotDirForRun := screenshotDir
+		if screenshotDirForRun == "" {
+			screenshotDirForRun = t.TempDir()
+		}
+		name := "claude-continuation.png"
+		if reopen {
+			name = "claude-continuation-restarted.png"
+		}
+		screenshot := filepath.Join(screenshotDirForRun, name)
+		command.Env = append(os.Environ(),
+			"PASEO_NATIVE_URL="+bridge.url,
+			"PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken,
+			"PASEO_NATIVE_CLAUDE_SESSION="+sessionID,
+			"PASEO_NATIVE_FIRST_MARKER="+firstMarker,
+			"PASEO_NATIVE_SECOND_MARKER="+secondMarker,
+			"PASEO_NATIVE_RESPONSE_TEXT=ACU_LOCAL_TEST_OK "+secondMarker,
+			"PASEO_NATIVE_SCREENSHOT="+screenshot,
+			"PLAYWRIGHT_MODULE="+module,
+		)
+		if reopen {
+			command.Env = append(command.Env, "PASEO_NATIVE_REOPEN=1")
+		}
+		var output bytes.Buffer
+		command.Stdout, command.Stderr = &output, os.Stderr
+		if err := command.Run(); err != nil {
+			if data, readErr := os.ReadFile(filepath.Join(profile, "daemon.log")); readErr == nil {
+				t.Logf("Paseo daemon log:\n%s", data)
+			}
+			t.Fatalf("Claude native continuation failed: %v\n%s", err, output.String())
+		}
+		return output.String()
+	}
+	firstOutput := run(false)
+	if !strings.Contains(firstOutput, "PASS: Paseo imported Claude session") {
+		t.Fatalf("Claude continuation output missing success marker: %s", firstOutput)
+	}
+	data, err := os.ReadFile(requestLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requestCount int
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		var request struct {
+			Path string          `json:"path"`
+			Body json.RawMessage `json:"body"`
+		}
+		if json.Unmarshal([]byte(line), &request) != nil || !strings.HasSuffix(request.Path, "/messages") {
+			continue
+		}
+		body := string(request.Body)
+		if strings.Contains(body, firstMarker) && strings.Contains(body, secondMarker) {
+			requestCount++
+		}
+	}
+	if requestCount == 0 {
+		t.Fatalf("no Claude Messages request retained both imported and Runtime markers; log=%s", string(data))
+	}
+	bridge.stop()
+	if err := bridge.start(t.Context(), profile, "native-claude-continuation-restarted"); err != nil {
+		t.Fatal(err)
+	}
+	reopenOutput := run(true)
+	if !strings.Contains(reopenOutput, "PASS: restarted Paseo reopened Claude timeline") {
+		t.Fatalf("Claude restart output missing success marker: %s", reopenOutput)
 	}
 }
 
