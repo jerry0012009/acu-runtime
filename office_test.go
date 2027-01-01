@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -238,6 +240,85 @@ func TestOfficeNativeClaudeImportDiscovery(t *testing.T) {
 	command.Env = append(os.Environ(), "PASEO_NATIVE_URL="+bridge.url, "PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken, "PASEO_NATIVE_EXPECTED_SESSION="+expected, "PASEO_NATIVE_EXPECTED_TEST_ID=import-session-session-claude-"+sessionID, "PLAYWRIGHT_MODULE="+module)
 	command.Stdout, command.Stderr = os.Stdout, os.Stderr
 	if err := command.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOfficeNativeCodexImportContinuation(t *testing.T) {
+	if os.Getenv("ACU_OFFICE_NATIVE_CODEX_CONTINUATION") != "1" {
+		t.Skip("requires an isolated real Codex session, local Responses gateway and Playwright")
+	}
+	module := os.Getenv("PLAYWRIGHT_MODULE")
+	if module == "" {
+		t.Fatal("PLAYWRIGHT_MODULE is required")
+	}
+	external := os.Getenv("ACU_CODEX_IMPORT_HOME")
+	sessionID := os.Getenv("ACU_CODEX_IMPORT_SESSION")
+	project := os.Getenv("ACU_CODEX_IMPORT_CWD")
+	firstMarker := os.Getenv("ACU_CODEX_IMPORT_FIRST_MARKER")
+	secondMarker := os.Getenv("ACU_CODEX_IMPORT_SECOND_MARKER")
+	gateway := os.Getenv("ACU_CODEX_IMPORT_GATEWAY")
+	if external == "" || sessionID == "" || project == "" || firstMarker == "" || secondMarker == "" || gateway == "" {
+		t.Fatal("Codex continuation fixture environment is incomplete")
+	}
+	profile := filepath.Join(t.TempDir(), "profile")
+	if err := officeWriteAuthorization(profile, "codex", external); err != nil {
+		t.Fatal(err)
+	}
+	bridge := officeBridge{gateway: gateway, models: []string{"fixture-model"}, codexPath: os.Getenv("ACU_CODEX_PATH")}
+	if bridge.codexPath == "" {
+		bridge.codexPath, _ = officeCodexPath(officeDir())
+	}
+	defer bridge.close()
+	if err := bridge.start(t.Context(), profile, "native-codex-continuation"); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("node", "scripts/test-native-codex-continuation.cjs")
+	var output bytes.Buffer
+	command.Env = append(os.Environ(),
+		"PASEO_NATIVE_URL="+bridge.url,
+		"PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken,
+		"PASEO_NATIVE_CODEX_SESSION="+sessionID,
+		"PASEO_NATIVE_FIRST_MARKER="+firstMarker,
+		"PASEO_NATIVE_SECOND_MARKER="+secondMarker,
+		"PASEO_NATIVE_SCREENSHOT="+filepath.Join(t.TempDir(), "codex-continuation.png"),
+		"PLAYWRIGHT_MODULE="+module,
+	)
+	command.Stdout, command.Stderr = &output, os.Stderr
+	if err := command.Run(); err != nil {
+		if data, readErr := os.ReadFile(filepath.Join(profile, "daemon.log")); readErr == nil {
+			t.Logf("Paseo daemon log:\n%s", data)
+		}
+		t.Fatal(err)
+	}
+	lines := strings.Split(output.String(), "\n")
+	workspacePath := ""
+	for _, line := range lines {
+		if strings.HasPrefix(line, "FRAME_URL ") {
+			workspacePath = line[len("FRAME_URL "):]
+			if parsed, parseErr := url.Parse(workspacePath); parseErr == nil {
+				workspacePath = parsed.Path
+			}
+		}
+	}
+	if workspacePath == "" {
+		t.Fatalf("native continuation did not report workspace route: %s", output.String())
+	}
+	bridge.stop()
+	if err := bridge.start(t.Context(), profile, "native-codex-continuation-restarted"); err != nil {
+		t.Fatal(err)
+	}
+	reopen := exec.Command("node", "scripts/test-native-codex-reopen.cjs")
+	reopen.Env = append(os.Environ(),
+		"PASEO_NATIVE_URL="+bridge.url,
+		"PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken,
+		"PASEO_NATIVE_WORKSPACE_PATH="+workspacePath,
+		"PASEO_NATIVE_FIRST_MARKER="+firstMarker,
+		"PASEO_NATIVE_SECOND_MARKER="+secondMarker,
+		"PLAYWRIGHT_MODULE="+module,
+	)
+	reopen.Stdout, reopen.Stderr = os.Stdout, os.Stderr
+	if err := reopen.Run(); err != nil {
 		t.Fatal(err)
 	}
 }
