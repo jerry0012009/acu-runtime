@@ -429,7 +429,7 @@ func TestOfficeNativeClaudeImportContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var requestCount int
+	var requestCount, markerCount int
 	for _, line := range strings.Split(string(data), "\n") {
 		if line == "" {
 			continue
@@ -444,10 +444,11 @@ func TestOfficeNativeClaudeImportContinuation(t *testing.T) {
 		body := string(request.Body)
 		if strings.Contains(body, firstMarker) && strings.Contains(body, secondMarker) {
 			requestCount++
+			markerCount += strings.Count(body, secondMarker)
 		}
 	}
-	if requestCount == 0 {
-		t.Fatalf("no Claude Messages request retained both imported and Runtime markers; log=%s", string(data))
+	if requestCount != 1 || markerCount != 1 {
+		t.Fatalf("Claude continuation expected exactly one Messages request and one Runtime marker, got requests=%d markers=%d; log=%s", requestCount, markerCount, string(data))
 	}
 	bridge.stop()
 	if err := bridge.start(t.Context(), profile, "native-claude-continuation-restarted"); err != nil {
