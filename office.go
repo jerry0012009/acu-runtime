@@ -44,6 +44,14 @@ type officeBridge struct {
 
 const paseoCompatibilityInjection = `<script>
 (() => {
+  if (window.parent !== window && window.name === 'acu-chat') {
+    document.documentElement.inert = true;
+    window.addEventListener('message', event => {
+      if (event.source === window.parent && event.data?.type === 'acu:chat-visibility') {
+        document.documentElement.inert = !event.data.visible;
+      }
+    });
+  }
   const settingsKey = "@paseo:app-settings";
   const onboardingKey = "@paseo:onboarding";
   try {
@@ -87,7 +95,12 @@ const paseoCompatibilityInjection = `<script>
     }
     branding = false;
   };
-  new MutationObserver(() => requestAnimationFrame(brand)).observe(document.documentElement, {subtree: true, childList: true, characterData: true});
+  let scheduled = false;
+  new MutationObserver(() => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; brand(); });
+  }).observe(document.documentElement, {subtree: true, childList: true, characterData: true});
   brand();
 })();
 </script>
@@ -397,6 +410,16 @@ func (b *officeBridge) call(ctx context.Context, root, scope string, config piCo
 		if err := b.start(ctx, root, scope); err != nil {
 			return nil, fmt.Errorf("ACU 对话启动失败: %w", err)
 		}
+		done := b.done
+		go func() {
+			<-done
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.cmd != nil && b.done == done {
+				b.revision.Add(1)
+				b.stop()
+			}
+		}()
 	}
 	return map[string]any{"url": b.url}, nil
 }
@@ -421,6 +444,14 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch input.Action {
+	case "release":
+		host.office.mu.Lock()
+		if input.ID != "" && host.office.url == input.ID {
+			host.office.stop()
+		}
+		host.office.mu.Unlock()
+		host.json(w, http.StatusOK, map[string]bool{"ok": true})
+		return
 	case "url", "send", "list", "get", "permission", "cancel", "folder":
 	default:
 		fail("未知操作")

@@ -710,7 +710,7 @@ test('a dismissed recommendation does not reopen when settings arrive', async ()
 test('completed connection keeps management secondary', async () => {
   const instance = await setup({ ready: true, desktop: true, account: { loggedIn: true, username: 'example' }, agents: [codex()] });
   const html = instance.elements.app.innerHTML;
-  assert(html.includes('连接配置已完成'));
+  assert.match(html, /\d+ 个可用模型/);
   assert.match(html, /<button [^>]*account-name" data-action="manage-connection"[^>]*aria-expanded="false"[^>]*>example/);
   instance.listeners.app.click({ target: { closest: selector => selector === '[data-action]' ? { dataset: { action: 'manage-connection' } } : null } });
   assert.match(instance.elements.app.innerHTML, /data-action="account-switch"[^>]*>切换登录/);

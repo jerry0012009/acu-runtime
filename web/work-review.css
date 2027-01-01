@@ -31,4 +31,4 @@
 @media(max-width:600px) { .review-item{grid-template-columns:22px minmax(0,1fr);gap:9px} .review-heading h1{font-size:22px} .review-filters button{padding:9px 11px} .review-state{margin-left:0} }
 @media(max-width:1100px) and (min-width:861px) { .work-review{margin-left:190px} }
 @media(max-width:860px) and (min-width:601px) { .work-review{margin-left:172px} }
-@media(max-width:600px) { .work-review{margin-left:0;padding:23px 18px} .sidebar nav{display:flex;overflow-x:auto;flex-direction:row;flex-wrap:nowrap} .sidebar .nav-item{flex:0 0 auto;width:auto;min-width:65px} }
+@media(max-width:600px) { .work-review{margin-left:0;padding:23px 18px} }

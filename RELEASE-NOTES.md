@@ -1,3 +1,9 @@
+# ACU Runtime 0.1.210
+
+- Windows 新装与更新统一使用适配系统明暗、屏幕缩放的安装进度窗口，保留解压校验、进程交接和回滚。
+- 工作台连接就绪后在空闲时预载本地 ACU 对话，切换栏目保留原生页面和草稿。启动不再自动安装 Codex，也不要求已安装 Codex 才能使用 Pi。
+- 一键配置改用深橙底白字，改善按钮、开关、模型标签和窄窗导航，合并重复提示。
+
 # ACU Runtime 0.1.209
 
 - Refine the Runtime workbench around neutral Zinc layers with clearer light and dark theme contrast.

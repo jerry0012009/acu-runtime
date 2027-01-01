@@ -59,7 +59,8 @@ async function measure(file, mode) {
     page.on('response', response => {
       if (response.url() === origin+'/runtime/office') {
         responseEnd = performance.now();
-        stats.officeMs = elapsed(requestStart);
+        if (stats.officeCalls === 1) stats.officeMs = elapsed(requestStart);
+        else stats.repeatOfficeMs = elapsed(requestStart);
         stats.serverTiming = response.headers()['server-timing'];
         console.log('Office', response.status(), stats.officeMs, stats.serverTiming);
       }
@@ -76,6 +77,7 @@ async function measure(file, mode) {
       stats.webMs = elapsed(responseEnd);
       assert.equal(await page.evaluate(() => document.activeElement.tagName === 'IFRAME'), false);
       assert.equal(await page.locator('.paseo-ui').isVisible(), false);
+      stats.preloadNodeMiB = Math.round(nodeMemory());
       await delay(500);
     }
     for (const phase of ['click','repeat']) {
@@ -118,4 +120,7 @@ async function measure(file, mode) {
   await measure(previous,'previous');
   await measure(candidate,'cold');
   await measure(candidate,'warm');
+  process.env.PATH = process.env.PATH.split(path.delimiter).filter(entry => !entry.includes('.build')).join(path.delimiter);
+  process.env.ACU_CODEX_PATH = path.resolve('.build/no-codex');
+  await measure(candidate,'no-codex');
 })().catch(error => { console.error(error); process.exitCode = 1; });

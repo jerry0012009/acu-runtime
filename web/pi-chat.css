@@ -14,7 +14,7 @@
 .pi-chat select{font-size:13px;min-width:0;text-overflow:ellipsis}
 .pi-chat option{background:var(--acu-surface);color:var(--ink)}
 .pi-chat button:hover,.pi-chat select:hover{color:var(--acu-accent-text)}
-.pi-chat .button.primary,.pi-chat .oc-send{background:var(--acu-accent);color:var(--acu-on-accent)}
+.pi-chat .oc-send{background:var(--acu-action);color:var(--acu-on-accent)}
 .pi-chat .button.primary{padding:10px 20px}
 .oc-tools{padding:18px 36px;color:var(--muted);font-size:13px;gap:10px}
 .pi-chat .oc-new,.oc-examples button,.oc-files button,.oc-approval button{border:1px solid var(--line);background:var(--acu-surface);padding:8px 14px;border-radius:20px;color:var(--ink)}

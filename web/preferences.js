@@ -139,7 +139,13 @@ globalThis.createACUPreferences = ({ app, ui, request, navigation, escapeHTML: e
     const filtered = rays.filter(ray => (!state.category || ray.category === state.category) && match([ray.label, ray.summary, ray.scope, ...(ray.sourceIds || []).map(id => library?.records?.find(record => record.id === id)?.summary || '')].join(' ')));
     const categories = [...new Set(rays.map(ray => ray.category).filter(Boolean))];
     const records = (library?.records || []).filter(record => match(record.summary));
-    const errors = Object.entries(state.errors).filter(([name]) => name !== 'session' && name !== 'settingsSave').map(([name, error]) => note(`${titles[name]}：${error}`)).join('');
+    const failures = new Map();
+    for (const [name, error] of Object.entries(state.errors)) {
+      if (name === 'session' || name === 'settingsSave') continue;
+      if (!failures.has(error)) failures.set(error, []);
+      failures.get(error).push(titles[name]);
+    }
+    const errors = [...failures].map(([error, sections]) => note(`${sections.join('、')}：${error}`)).join('');
     const settings = state.data.settings;
     const flags = learningControls(settings);
     const ready = !state.busy || Object.keys(state.data).length;
