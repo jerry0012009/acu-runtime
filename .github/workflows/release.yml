@@ -151,6 +151,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/acu-preference-browser" playwright@1.66.1
           node "$RUNNER_TEMP/acu-preference-browser/node_modules/playwright/cli.js" install chromium
+          if [[ "$RUNNER_OS" == macOS ]]; then node "$RUNNER_TEMP/acu-preference-browser/node_modules/playwright/cli.js" install webkit; fi
       - name: Verify released TapNow ZIP identities and native connection
         env:
           GH_TOKEN: ${{ github.token }}
@@ -276,7 +277,9 @@ jobs:
           python scripts/download-release.py jerry0012009/acu-runtime v0.1.203 ACU-Runtime-0.1.203-windows-amd64-Setup.exe 897d48a6b3712678a937d69c03728d6695659c4044c094b676a558f30a682554 dist/previous-setup.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -PreviousInstaller 'dist/previous-setup.exe' -PreviousVersion '0.1.203'
-      - name: Verify packaged kernel and Runtime API compatibility
+      - name: Verify packaged kernel, Magpie sidebar and Runtime API compatibility
+        env:
+          PLAYWRIGHT_MODULE: ${{ runner.temp }}/acu-preference-browser/node_modules/playwright
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then

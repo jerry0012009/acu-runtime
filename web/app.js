@@ -26,7 +26,10 @@ const icon = (name, className = '') => `<svg class="icon ${className}" viewBox="
 const escapeHTML = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const ui = { page: 'overview', status: null, busy: false, frame: null, error: '', autoStarted: false, selected: null, applying: false, results: [], progress: '', accountBusy: false, keySelection: null, providerSelection: null, setup: null, disconnect: null, inventory: null, inventoryTab: 'all', inventoryBulk: null, inventorySaving: false, polling: false, connectionOpen: false };
 try { ui.sidebarCollapsed = globalThis.localStorage?.getItem('acu-runtime.sidebar-collapsed') === '1'; } catch { ui.sidebarCollapsed = false; }
-try { ui.sidebarWidth = Math.max(180, Math.min(360, Number(globalThis.localStorage?.getItem('acu-runtime.sidebar-width')) || 226)); } catch { ui.sidebarWidth = 226; }
+try {
+  const width = Number(globalThis.localStorage?.getItem('acu-runtime.sidebar-width'));
+  if (width) app.style.setProperty('--acu-sidebar-width', `${Math.max(180, Math.min(360, width))}px`);
+} catch {}
 const launchQuery = new URLSearchParams(globalThis.location?.search || '');
 ui.agentInstall = null;
 ui.agentVersions = {};
@@ -231,7 +234,7 @@ async function refreshStatus(rescan, quiet) {
 }
 
 function navigation() {
-  return `<aside class="sidebar${ui.sidebarCollapsed ? ' sidebar-collapsed' : ''}" style="--acu-sidebar-width:${ui.sidebarWidth}px"><div class="brand-row"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a><button class="sidebar-toggle" type="button" data-action="toggle-sidebar" aria-label="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}" aria-expanded="${!ui.sidebarCollapsed}" title="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}">${ui.sidebarCollapsed ? '›' : '‹'}</button></div><div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-label="调整侧栏宽度" title="拖动调整侧栏宽度"></div>
+  return `<aside class="sidebar${ui.sidebarCollapsed ? ' sidebar-collapsed' : ''}"><div class="brand-row"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a><button class="sidebar-toggle" type="button" data-action="toggle-sidebar" aria-label="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}" aria-expanded="${!ui.sidebarCollapsed}" title="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}">${ui.sidebarCollapsed ? '›' : '‹'}</button></div><div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-label="调整侧栏宽度" title="拖动调整侧栏宽度"></div>
     <nav aria-label="主导航">${[['overview', 'grid', '工作台'], ['conversation', 'chat', 'ACU对话'], ['work-review', 'clock', '工作回顾'], ['preferences', 'shield', '我的偏好'], ['usage', 'clock', '用量与费用'], ['routing', 'link', '请求记录'], ['settings', 'settings', '设置']].map(([page, glyph, label]) => `<button class="nav-item ${ui.page === page ? 'active' : ''}" data-page="${page}" aria-label="${label}" title="${label}" ${ui.page === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</nav>
     <div class="sidebar-bottom"></div></aside>`;
 }
@@ -1954,12 +1957,15 @@ app.addEventListener('click', event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
   const actions = {
-	    'toggle-sidebar': () => {
-	      ui.sidebarCollapsed = !ui.sidebarCollapsed;
-	      try { globalThis.localStorage?.setItem('acu-runtime.sidebar-collapsed', ui.sidebarCollapsed ? '1' : '0'); } catch {}
-	      app.innerHTML = '';
-	      render();
-	    },
+    'toggle-sidebar': () => {
+      ui.sidebarCollapsed = !ui.sidebarCollapsed;
+      try { globalThis.localStorage?.setItem('acu-runtime.sidebar-collapsed', ui.sidebarCollapsed ? '1' : '0'); } catch {}
+      control.closest('.sidebar').classList.toggle('sidebar-collapsed', ui.sidebarCollapsed);
+      control.title = ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏';
+      control.setAttribute('aria-label', control.title);
+      control.setAttribute('aria-expanded', String(!ui.sidebarCollapsed));
+      control.textContent = ui.sidebarCollapsed ? '›' : '‹';
+    },
 	workbench: () => {
 	  const page=control.dataset.workbench;
 	  if(ui.status?.desktop) request('/runtime/desktop/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'workbench',page})}).catch(error=>toast(error.message));
@@ -2008,25 +2014,25 @@ app.addEventListener('click', event => {
 document.addEventListener('pointerdown', event => {
   const resizer = event.target.closest?.('[data-sidebar-resizer]');
   if (!resizer || ui.sidebarCollapsed || globalThis.matchMedia?.('(max-width: 600px)')?.matches) return;
-  ui.sidebarResize = { startX: event.clientX, startWidth: ui.sidebarWidth };
+  ui.sidebarResize = { startX: event.clientX, startWidth: resizer.closest('.sidebar').offsetWidth };
   document.body.classList.add('sidebar-resizing');
   resizer.setPointerCapture?.(event.pointerId);
   event.preventDefault();
 });
 document.addEventListener('pointermove', event => {
   if (!ui.sidebarResize) return;
-  ui.sidebarWidth = Math.max(180, Math.min(360, ui.sidebarResize.startWidth + event.clientX - ui.sidebarResize.startX));
-  const sidebar = document.querySelector('.sidebar');
-  const shell = document.querySelector('.main-shell');
-  if (sidebar) sidebar.style.width = `${ui.sidebarWidth}px`;
-  if (shell) shell.style.marginLeft = `${ui.sidebarWidth}px`;
+  ui.sidebarResize.width = Math.max(180, Math.min(360, Math.round(ui.sidebarResize.startWidth + event.clientX - ui.sidebarResize.startX)));
+  app.style.setProperty('--acu-sidebar-width', `${ui.sidebarResize.width}px`);
 });
-document.addEventListener('pointerup', () => {
+function finishSidebarResize() {
   if (!ui.sidebarResize) return;
+  const { width } = ui.sidebarResize;
   ui.sidebarResize = null;
   document.body.classList.remove('sidebar-resizing');
-  try { globalThis.localStorage?.setItem('acu-runtime.sidebar-width', String(Math.round(ui.sidebarWidth))); } catch {}
-});
+  try { if (width) globalThis.localStorage?.setItem('acu-runtime.sidebar-width', String(width)); } catch {}
+}
+document.addEventListener('pointerup', finishSidebarResize);
+document.addEventListener('pointercancel', finishSidebarResize);
 app.addEventListener('input', event => { billing?.input(event); preferences?.input(event); });
 app.addEventListener('change', event => {
   if (event.target.id === 'native-gpt-proxy') { loadNativeGPTProxy(event.target.checked); return; }

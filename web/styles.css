@@ -194,8 +194,8 @@ h1{font-size:25px;font-weight:650;letter-spacing:-.5px}
 #overview-connection .flow-number { display: none; }
 #overview-connection .quick-connection { margin-bottom: 18px; }
 .page-heading > [data-action="show-panel"] { margin-left: auto; }
-.sidebar { width: 186px; padding: 30px 16px 22px; }
-.main-shell { margin-left: 186px; }
+.sidebar { width: var(--acu-sidebar-width, 186px); padding: 30px 16px 22px; }
+.main-shell { margin-left: var(--acu-sidebar-width, 186px); }
 .sidebar-signature { display: block; padding: 12px; font-size: 10px; line-height: 1.9; letter-spacing: 1.4px; color: var(--acu-muted); }
 .brand { margin-bottom: 42px; }
 .nav-item { min-height: 44px; margin-bottom: 4px; }
@@ -285,7 +285,7 @@ h1{font-size:25px;font-weight:650;letter-spacing:-.5px}
 .setup-toggles .switch-row input::after { width: 18px; height: 18px; }
 .setup-toggles .switch-row input:checked::after { transform: translateX(18px); }
 @media (max-width: 1100px) { .connection-controls { width: 100%; } .connection-controls select { max-width: none; } .routing-card { padding: 20px 18px 16px; } }
-@media (max-width: 860px) { .sidebar { width: 158px; padding-left: 12px; padding-right: 12px; } .main-shell { margin-left: 158px; } .welcome-steps { gap: 12px; } .welcome-steps li { gap: 8px; align-items: flex-start; } .welcome-steps p { font-size: 11px; } .page-heading h1 { font-size: 23px; } }
+@media (max-width: 860px) { .sidebar { width: var(--acu-sidebar-width, 158px); padding-left: 12px; padding-right: 12px; } .main-shell { margin-left: var(--acu-sidebar-width, 158px); } .welcome-steps { gap: 12px; } .welcome-steps li { gap: 8px; align-items: flex-start; } .welcome-steps p { font-size: 11px; } .page-heading h1 { font-size: 23px; } }
 @media (max-width: 600px) { .sidebar { width: 100%; padding: 10px 12px; } .brand { margin: 0 0 10px; } .main-shell { margin-left: 0; } .nav-item { margin: 0; min-height: 38px; } .nav-item.active::before { display: none; } .sidebar-signature { display: none; } .quick-connection { padding: 18px; } .welcome-steps { grid-template-columns: 1fr; gap: 18px; padding: 16px 4px; } .workbench-heading { flex-wrap: wrap; } .workbench-actions { margin-left: auto; } .page-heading h1 { font-size: 22px; } .connection-controls { gap: 12px; } .connection-controls select { min-width: 150px; } .routing-card .agent-state { font-size: 10px; } }
 .recommendation-modal { max-width: 710px; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .recommendation-header { padding: 25px 28px 18px; border-bottom: 1px solid var(--acu-line); flex-shrink: 0; }
@@ -710,6 +710,10 @@ select[data-agent-model] {
 .login-tag { margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 500; color: var(--acu-accent-text); background: var(--acu-accent-soft); }
 .login-hint .text-button { margin-left: 6px; }
 @media(max-width:600px){.sidebar-collapsed{width:100%;padding-left:12px;padding-right:12px}.sidebar-collapsed .brand>span:not(.brand-symbol),.sidebar-collapsed .nav-item>span{display:inline}.sidebar-collapsed .nav-item{justify-content:center;padding-left:5px;padding-right:5px}.sidebar-collapsed + .main-shell{margin-left:0}}
+@media(min-width:601px){
+  .sidebar-resizing .sidebar{transition:none}
+  .sidebar-collapsed .brand,.sidebar-collapsed .sidebar-resizer{display:none}
+}
 .sidebar.sidebar-collapsed{width:68px;padding-left:12px;padding-right:12px}
 .sidebar.sidebar-collapsed + .main-shell{margin-left:68px}
 @media(max-width:600px){.sidebar.sidebar-collapsed{width:100%;padding-left:12px;padding-right:12px}.sidebar.sidebar-collapsed + .main-shell{margin-left:0}}
