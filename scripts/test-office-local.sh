@@ -9,5 +9,12 @@ cleanup(){
 }
 trap cleanup EXIT
 go test -c -o "$tmp/office.test" .
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/codex" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$tmp/bin/codex"
 export HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" ACU_OFFICE_NATIVE_FIXTURE=1 NO_PROXY=127.0.0.1,localhost HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1
+export PATH="$tmp/bin:$PATH"
 "$tmp/office.test" -test.v -test.run '^TestOffice(NativeBridge|Boundary)$' -test.timeout 150s
