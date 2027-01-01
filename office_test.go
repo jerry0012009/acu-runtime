@@ -493,6 +493,93 @@ func TestOfficeNativePlaywright(t *testing.T) {
 	runNativePlaywright()
 }
 
+func TestOfficeNativeLocalWorkspaceAccountLifecycle(t *testing.T) {
+	if os.Getenv("ACU_OFFICE_NATIVE_LOCAL_WORKSPACE") != "1" {
+		t.Skip("requires staged Paseo runtime, local Responses fixture and Playwright")
+	}
+	module := os.Getenv("PLAYWRIGHT_MODULE")
+	if module == "" {
+		t.Fatal("PLAYWRIGHT_MODULE is required")
+	}
+	fixture := exec.Command("node", "scripts/office-fixture.cjs")
+	fixture.Stdout, fixture.Stderr = os.Stdout, os.Stderr
+	if err := fixture.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer fixture.Process.Kill()
+	marker := "ACU_LOCAL_WORKSPACE_LIFECYCLE_7f3a"
+	profile := filepath.Join(t.TempDir(), "profile")
+	bridge := officeBridge{gateway: "http://127.0.0.1:17678/v1", models: []string{"fixture-model"}}
+	defer bridge.close()
+	screenshotDir := os.Getenv("ACU_NATIVE_LOCAL_WORKSPACE_SCREENSHOT_DIR")
+	if screenshotDir == "" {
+		screenshotDir = t.TempDir()
+	} else if err := os.MkdirAll(screenshotDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(mode, scope, workspaceID string) string {
+		t.Helper()
+		if err := bridge.start(t.Context(), profile, scope); err != nil {
+			t.Fatal(err)
+		}
+		command := exec.Command("node", "scripts/test-native-local-workspace-lifecycle.cjs")
+		command.Env = append(os.Environ(),
+			"PASEO_NATIVE_URL="+bridge.url,
+			"PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken,
+			"PASEO_NATIVE_WORKSPACE_MARKER="+marker,
+			"PASEO_NATIVE_WORKSPACE_MODE="+mode,
+			"PASEO_NATIVE_WORKSPACE_ID="+workspaceID,
+			"PASEO_NATIVE_WORKSPACE_SCREENSHOT="+filepath.Join(screenshotDir, mode+"-"+scope+".png"),
+			"PLAYWRIGHT_MODULE="+module,
+			"ACU_FIXTURE_RESPONSE_MARKER="+marker,
+		)
+		var output bytes.Buffer
+		command.Stdout, command.Stderr = &output, os.Stderr
+		if err := command.Run(); err != nil {
+			t.Fatalf("local workspace %s lifecycle failed: %v\n%s", scope, err, output.String())
+		}
+		return output.String()
+	}
+	first := run("create", "account-a-key-1", "")
+	firstURL := workspaceFrameURL(t, first)
+	workspaceID := workspaceIDFromURL(t, firstURL)
+	for _, scope := range []string{"account-a-key-2", "account-b-key-1", "logged-out"} {
+		bridge.stop()
+		output := run("reopen", scope, workspaceID)
+		if got := workspaceFrameURL(t, output); got != firstURL {
+			t.Fatalf("local workspace session changed across %s: %q != %q", scope, got, firstURL)
+		}
+	}
+}
+
+func workspaceFrameURL(t *testing.T, output string) string {
+	t.Helper()
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.HasPrefix(line, "WORKSPACE_FRAME_URL=") {
+			continue
+		}
+		parsed, err := url.Parse(strings.TrimPrefix(line, "WORKSPACE_FRAME_URL="))
+		if err != nil || parsed.Path == "" {
+			t.Fatalf("invalid workspace frame URL: %q", line)
+		}
+		if parsed.RawQuery == "" {
+			return parsed.Path
+		}
+		return parsed.Path + "?" + parsed.RawQuery
+	}
+	t.Fatalf("workspace frame URL missing from output: %s", output)
+	return ""
+}
+
+func workspaceIDFromURL(t *testing.T, frameURL string) string {
+	t.Helper()
+	parts := strings.Split(strings.TrimSuffix(frameURL, "/"), "/")
+	if len(parts) == 0 || !strings.HasPrefix(parts[len(parts)-1], "wks_") {
+		t.Fatalf("workspace ID missing from URL: %q", frameURL)
+	}
+	return parts[len(parts)-1]
+}
+
 func TestOfficeNativeFolderPickerUI(t *testing.T) {
 	if os.Getenv("ACU_OFFICE_NATIVE_FOLDER_PICKER") != "1" {
 		t.Skip("requires staged Paseo runtime and Playwright")
