@@ -223,6 +223,43 @@ func TestOfficePrepareLocalProfileMigratesSingleLegacyPaseoDatabase(t *testing.T
 	}
 }
 
+func TestOfficePrepareLocalProfileResumesInterruptedPaseoDatabaseMigration(t *testing.T) {
+	base := t.TempDir()
+	legacy := filepath.Join(base, "old-scope")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"paseo.db", "paseo.db-wal", "paseo.db-shm"} {
+		if err := os.WriteFile(filepath.Join(legacy, name), []byte("legacy-"+name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := filepath.Join(base, "local")
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate publishing only the main database before an interruption.
+	if err := os.WriteFile(filepath.Join(profile, "paseo.db"), []byte("legacy-paseo.db"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, _ := json.Marshal(officePaseoMigrationState{Source: legacy})
+	if err := os.WriteFile(officePaseoMigrationStatePath(profile), append(state, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := officePrepareLocalProfile(profile, base); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"paseo.db", "paseo.db-wal", "paseo.db-shm"} {
+		got, err := os.ReadFile(filepath.Join(profile, name))
+		if err != nil || string(got) != "legacy-"+name {
+			t.Fatalf("retry did not preserve/copy %s: %q (%v)", name, got, err)
+		}
+	}
+	if _, err := os.Stat(officePaseoMigrationStatePath(profile)); !os.IsNotExist(err) {
+		t.Fatalf("successful retry retained migration state: %v", err)
+	}
+}
+
 func TestOfficePrepareLocalProfileDoesNotGuessAmongLegacyDatabases(t *testing.T) {
 	base := t.TempDir()
 	for _, scope := range []string{"old-a", "old-b"} {

@@ -55,7 +55,18 @@ func officePrepareLocalProfile(profile, base string) error {
 }
 
 func officeMigrateLegacyPaseoDatabase(profile, base string) error {
-	if _, err := os.Stat(filepath.Join(profile, "paseo.db")); err == nil {
+	statePath := officePaseoMigrationStatePath(profile)
+	var state officePaseoMigrationState
+	stateData, stateErr := os.ReadFile(statePath)
+	if stateErr == nil {
+		if json.Unmarshal(stateData, &state) != nil || !filepath.IsAbs(state.Source) {
+			return errors.New("旧版 Paseo 数据库迁移状态无效，请从历史来源重新选择")
+		}
+	} else if !errors.Is(stateErr, os.ErrNotExist) {
+		return stateErr
+	} else if _, err := os.Stat(filepath.Join(profile, "paseo.db")); err == nil {
+		// A database created before this migration state was introduced is an
+		// existing native profile, not an interrupted copy to be overwritten.
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -79,10 +90,32 @@ func officeMigrateLegacyPaseoDatabase(profile, base string) error {
 	}
 	// Several old account-scoped databases are ambiguous. Leave them intact
 	// for the explicit recovery source instead of silently choosing one.
-	if len(candidates) != 1 {
+	if state.Source == "" && len(candidates) != 1 {
 		return nil
 	}
-	legacy := candidates[0]
+	legacy := state.Source
+	if legacy == "" {
+		legacy = candidates[0]
+		state = officePaseoMigrationState{Source: legacy}
+		stateData, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		temporary := statePath + ".tmp"
+		if err := os.WriteFile(temporary, append(stateData, '\n'), 0600); err != nil {
+			return err
+		}
+		if err := os.Rename(temporary, statePath); err != nil {
+			_ = os.Remove(temporary)
+			return err
+		}
+	}
+	if info, err := os.Stat(legacy); err != nil || !info.IsDir() {
+		if err == nil {
+			err = errors.New("旧版 Paseo 数据库来源不是目录")
+		}
+		return err
+	}
 	for _, name := range []string{"paseo.db", "paseo.db-wal", "paseo.db-shm"} {
 		if _, statErr := os.Stat(filepath.Join(legacy, name)); statErr != nil {
 			if errors.Is(statErr, os.ErrNotExist) {
@@ -90,7 +123,13 @@ func officeMigrateLegacyPaseoDatabase(profile, base string) error {
 			}
 			return statErr
 		}
-		if err := officeCopyNoOverwrite(filepath.Join(legacy, name), filepath.Join(profile, name)); err != nil {
+		destination := filepath.Join(profile, name)
+		if _, err := os.Lstat(destination); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := officeCopyNoOverwrite(filepath.Join(legacy, name), destination); err != nil {
 			return err
 		}
 	}
@@ -104,9 +143,18 @@ func officeMigrateLegacyPaseoDatabase(profile, base string) error {
 			}
 			return statErr
 		}
-		if err := officeCopyNoOverwrite(source, filepath.Join(profile, name)); err != nil {
+		destination := filepath.Join(profile, name)
+		if _, err := os.Lstat(destination); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		if err := officeCopyNoOverwrite(source, destination); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -166,6 +214,14 @@ type officeAgentAuthorization struct {
 type officeAgentAuthorizations struct {
 	Version int                                 `json:"version"`
 	Agents  map[string]officeAgentAuthorization `json:"agents"`
+}
+
+type officePaseoMigrationState struct {
+	Source string `json:"source"`
+}
+
+func officePaseoMigrationStatePath(profile string) string {
+	return filepath.Join(profile, ".paseo-db-migration.json")
 }
 
 func officeAuthorizationPath(profile string) string {
