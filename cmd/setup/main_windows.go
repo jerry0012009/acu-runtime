@@ -76,16 +76,16 @@ func createStartMenuShortcut(executable string) error {
 	return nil
 }
 
-func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, failure error) {
-	staging, err := os.MkdirTemp("", "acu-setup-*")
-	if err != nil {
-		return nil, fmt.Errorf("创建临时安装目录失败: %w", err)
-	}
-	defer os.RemoveAll(staging)
-	if err := verifyPayload(staging, payload, setupAppSHA256, setupKernelSHA256); err != nil {
-		return nil, fmt.Errorf("验证安装包失败: %w", err)
-	}
+func install(waitPID int, requestedTarget string, verifyOnly bool, progress func(int, string)) (warning, failure error) {
 	if verifyOnly {
+		staging, err := os.MkdirTemp("", "acu-setup-*")
+		if err != nil {
+			return nil, fmt.Errorf("创建临时安装目录失败: %w", err)
+		}
+		defer os.RemoveAll(staging)
+		if err := verifyPayload(staging, payload, setupAppSHA256, setupKernelSHA256, nil); err != nil {
+			return nil, fmt.Errorf("验证安装包失败: %w", err)
+		}
 		fmt.Printf("PASS: installer payload verified: %s %s\n", setupKernelVersion, setupKernelName)
 		return nil, nil
 	}
@@ -108,11 +108,29 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 	if err != nil {
 		return nil, fmt.Errorf("无法独占安装目录，请确认没有其他更新正在运行: %w", err)
 	}
+	parent := filepath.Dir(target)
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return nil, fmt.Errorf("创建安装位置失败: %w", err)
+	}
+	staging, err := os.MkdirTemp(parent, ".acu-setup-*")
+	if err != nil {
+		return nil, fmt.Errorf("创建暂存目录失败: %w", err)
+	}
+	defer os.RemoveAll(staging)
+	progress(2, "正在解压并校验安装文件…")
+	if err := verifyPayload(staging, payload, setupAppSHA256, setupKernelSHA256, func(percent int) {
+		progress(2+percent*82/100, "正在解压并校验安装文件…")
+	}); err != nil {
+		return nil, fmt.Errorf("验证安装包失败: %w", err)
+	}
+	progress(85, "正在等待现有 Runtime 退出…")
 	if err := waitForRuntime(waitPID); err != nil {
 		return nil, err
 	}
+	progress(88, "正在安装 Runtime 和 ACU 对话…")
 	executable := filepath.Join(target, "ACU Runtime.exe")
 	start := func() error {
+		progress(94, "正在验证并启动 Runtime…")
 		if !verifyFile(executable, setupAppSHA256) || !verifyFile(filepath.Join(target, "kernel", "acu-kernel.exe"), setupKernelSHA256) {
 			return errors.New("安装后校验失败")
 		}
@@ -130,6 +148,7 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 		if state, err := windows.WaitForSingleObject(h, 2000); err != nil || state != uint32(windows.WAIT_TIMEOUT) {
 			return errors.Join(errors.New("Runtime 启动后意外退出"), err)
 		}
+		progress(97, "正在完成安装…")
 		return nil
 	}
 	if err := installfiles.InstallAndStartWithSidecars(staging, target, "acu-kernel.exe", nil, replaceExecutable, start, "office"); err != nil {
@@ -152,6 +171,7 @@ func install(waitPID int, requestedTarget string, verifyOnly bool) (warning, fai
 	if warning := errors.Join(warnings...); warning != nil {
 		return fmt.Errorf("应用已安装。安装位置：%s\n%w", executable, warning), nil
 	}
+	progress(100, "安装完成")
 	return nil, nil
 }
 
@@ -173,7 +193,7 @@ func waitForRuntime(waitPID int) error {
 	return nil
 }
 
-func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) error {
+func verifyPayload(staging string, data []byte, appDigest, kernelDigest string, progress func(int)) error {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return err
@@ -185,31 +205,43 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 	// and the updater.
 	const payloadUncompressedLimit = 2 << 30
 	const payloadEntryLimit = 384 << 20
-	var total uint64
+	var total, writtenTotal uint64
+	for _, entry := range archive.File {
+		if entry.UncompressedSize64 > payloadEntryLimit || total > payloadUncompressedLimit-entry.UncompressedSize64 {
+			return fmt.Errorf("安装包文件过大: %s", entry.Name)
+		}
+		total += entry.UncompressedSize64
+	}
+	directories := make(map[string]bool)
+	previousPercent := 0
 	for _, entry := range archive.File {
 		rawName := strings.TrimSuffix(entry.Name, "/")
-		name := filepath.ToSlash(filepath.Clean(filepath.FromSlash(rawName)))
-		if name == "." || strings.HasPrefix(name, "../") || name == ".." || strings.Contains(name, "/../") || strings.HasPrefix(name, "/") || rawName != name || (!allowed[rawName] && rawName != "kernel" && rawName != "office" && !strings.HasPrefix(name, "office/")) {
-			return fmt.Errorf("无效的安装包内容")
+		name, err := filepath.Localize(rawName)
+		if err != nil || rawName == "." || (!allowed[rawName] && rawName != "kernel" && rawName != "office" && !strings.HasPrefix(rawName, "office/")) {
+			return fmt.Errorf("无效的安装包路径: %s", entry.Name)
 		}
 		// Compress-Archive can emit root directory entries without a trailing
 		// slash or DOS directory mode. Their names are still constrained above,
 		// so recognize only the two expected sidecar roots as directories.
 		isDirectory := entry.Mode().IsDir() || rawName == "kernel" || rawName == "office"
+		target := filepath.Join(staging, name)
 		if isDirectory {
-			if err := os.MkdirAll(filepath.Join(staging, filepath.FromSlash(name)), 0700); err != nil {
+			if err := os.MkdirAll(target, 0700); err != nil {
 				return err
 			}
+			directories[target] = true
 			continue
 		}
-		if !entry.Mode().IsRegular() || entry.UncompressedSize64 > payloadEntryLimit || total > payloadUncompressedLimit-entry.UncompressedSize64 {
-			return fmt.Errorf("无效的安装包内容")
+		if !entry.Mode().IsRegular() {
+			return fmt.Errorf("无效的安装包文件: %s", entry.Name)
 		}
-		total += entry.UncompressedSize64
 		delete(allowed, entry.Name)
-		target := filepath.Join(staging, filepath.FromSlash(entry.Name))
-		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
-			return err
+		dir := filepath.Dir(target)
+		if !directories[dir] {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return err
+			}
+			directories[dir] = true
 		}
 		input, err := entry.Open()
 		if err != nil {
@@ -231,6 +263,14 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string) 
 		}
 		if uint64(written) != entry.UncompressedSize64 {
 			return fmt.Errorf("安装包文件大小不一致: %s", entry.Name)
+		}
+		writtenTotal += uint64(written)
+		if progress != nil && total > 0 {
+			percent := int(100 * writtenTotal / total)
+			if percent > previousPercent {
+				previousPercent = percent
+				progress(percent)
+			}
 		}
 	}
 	for _, required := range []string{"office/paseo.mjs", "office/bin/node.exe", "office/bin/codex.exe"} {
@@ -280,8 +320,16 @@ func main() {
 	verifyOnly := flag.Bool("verify-only", false, "verify the embedded payload without installing or opening Runtime")
 	noDialog := flag.Bool("no-dialog", false, "write installation diagnostics to stderr instead of showing dialogs")
 	flag.Parse()
-	warning, err := install(*waitPID, *target, *verifyOnly)
 	showDialog := !*verifyOnly && !*noDialog
+	run := func(progress func(int, string)) (error, error) {
+		return install(*waitPID, *target, *verifyOnly, progress)
+	}
+	var warning, err error
+	if showDialog {
+		warning, err = showSetupProgress(run)
+	} else {
+		warning, err = run(func(int, string) {})
+	}
 	if err != nil {
 		reportSetupIssue(err, true, showDialog)
 		os.Exit(1)

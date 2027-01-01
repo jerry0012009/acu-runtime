@@ -145,6 +145,7 @@ try {
     $visited = @{}
     $roleSelected = $false
     $newChat = $null
+    $emptyComposer = $null
     $lastPage = ''
     do {
         Start-Sleep -Milliseconds 1200
@@ -195,7 +196,15 @@ try {
         }
         if ($visited.ContainsKey('skip-tour') -and !$visited.ContainsKey('go-to-chatgpt')) { continue }
         $newChat = $buttons | Where-Object { $_.Current.Name -match '^(New chat|Start a new chat|新聊天)(\s*\(?Ctrl\s*\+\s*N\)?)?$' } | Select-Object -First 1
-    } until ($newChat -or (Get-Date) -gt $deadline)
+        if (!$newChat -and $names -contains 'What should we build?') {
+            # Current desktop builds can already show an empty composer on the
+            # landing page without exposing a separate New chat button.
+            $editors = @($controls | Where-Object {
+                $_.Current.ControlType -eq [Windows.Automation.ControlType]::Edit -and $_.Current.IsEnabled -and $_.Current.IsKeyboardFocusable
+            })
+            if ($editors.Count -eq 1) { $emptyComposer = $editors[0] }
+        }
+    } until ($newChat -or $emptyComposer -or (Get-Date) -gt $deadline)
     Show-DesktopState $controls
     $login = @($controls | Where-Object { $_.Current.Name -match '^(Sign in|Continue with ChatGPT|Log in|登录)$' })
     $buttons = @($controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button })
@@ -206,9 +215,14 @@ try {
         $_.Current.Name -match '^(Settings,? )?ACU$' -and !$_.Current.IsOffscreen -and
         $_.Current.BoundingRectangle.Left -lt ($bounds.Left + $bounds.Width / 2) -and $_.Current.BoundingRectangle.Top -gt ($bounds.Top + $bounds.Height / 2)
     }
-    Write-Output "New chat available=$([bool]$newChat) lower-left ACU=$([bool]$label)"
-    if (!$newChat) { throw 'Official desktop did not expose New chat' }
-    $newChat.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Output "New chat available=$([bool]$newChat) empty composer=$([bool]$emptyComposer) lower-left ACU=$([bool]$label)"
+    if ($newChat) {
+        $newChat.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    } elseif ($emptyComposer) {
+        $emptyComposer.SetFocus()
+    } else {
+        throw 'Official desktop did not expose a new chat composer'
+    }
     $deadline = (Get-Date).AddSeconds(15)
     do {
         Start-Sleep -Milliseconds 500

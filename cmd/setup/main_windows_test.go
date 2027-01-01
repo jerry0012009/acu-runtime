@@ -39,11 +39,20 @@ func TestPayloadVerifiedWithoutExecutingStagedApp(t *testing.T) {
 	}
 	app := fmt.Sprintf("%x", sha256.Sum256([]byte("ACU Runtime.exe")))
 	kernel := fmt.Sprintf("%x", sha256.Sum256([]byte("kernel/acu-kernel.exe")))
-	if err := verifyPayload(t.TempDir(), data.Bytes(), app, kernel); err != nil {
+	var percent int
+	if err := verifyPayload(t.TempDir(), data.Bytes(), app, kernel, func(next int) {
+		if next <= percent || next > 100 {
+			t.Fatalf("invalid extraction progress: %d to %d", percent, next)
+		}
+		percent = next
+	}); err != nil {
 		t.Fatal(err)
 	}
+	if percent != 100 {
+		t.Fatalf("extraction progress ended at %d", percent)
+	}
 	for _, hashes := range [][2]string{{"", kernel}, {kernel, kernel}, {app, app}} {
-		if err := verifyPayload(t.TempDir(), data.Bytes(), hashes[0], hashes[1]); err == nil {
+		if err := verifyPayload(t.TempDir(), data.Bytes(), hashes[0], hashes[1], nil); err == nil {
 			t.Fatal("missing or mismatched build pins accepted")
 		}
 	}

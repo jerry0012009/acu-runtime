@@ -230,11 +230,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $office = 'dist/windows-amd64/office'
-          foreach ($required in @('paseo.mjs', 'bin/node.exe', 'bin/codex.exe', 'node_modules/@getpaseo/server/dist/server/web-ui/index.html')) {
-            if (!(Test-Path -LiteralPath (Join-Path $office $required) -PathType Leaf)) { throw "Missing packaged Office file: $required" }
-          }
-          if (!(Get-ChildItem -LiteralPath "$office/node_modules/@anthropic-ai" -Filter 'claude.exe' -File -Recurse | Select-Object -First 1)) { throw 'Missing packaged Claude Code executable' }
+          $env:ACU_OFFICE_DIR = (Resolve-Path -LiteralPath 'dist/windows-amd64/office').Path
+          $env:ACU_OFFICE_NATIVE_FIXTURE = '1'
+          go test -count=1 -run '^TestOffice(NativeBridge|PaseoConfigRefreshesPort)$' -v -timeout 3m .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify ChatGPT first installation on clean Windows
         if: runner.os == 'Windows'
         env:
@@ -271,9 +270,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python scripts/download-release.py jerry0012009/acu-runtime v0.1.175 ACU-Runtime-0.1.175-windows-amd64-Setup.exe 20bb966be974e4b4e055f268038e8fd3e3606f38988c2fb8a8b52a7f1e4f3514 dist/previous-setup.exe
+          python scripts/download-release.py jerry0012009/acu-runtime v0.1.203 ACU-Runtime-0.1.203-windows-amd64-Setup.exe 897d48a6b3712678a937d69c03728d6695659c4044c094b676a558f30a682554 dist/previous-setup.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -PreviousInstaller 'dist/previous-setup.exe' -PreviousVersion '0.1.175'
+          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -PreviousInstaller 'dist/previous-setup.exe' -PreviousVersion '0.1.203'
       - name: Verify packaged kernel and Runtime API compatibility
         shell: bash
         run: |

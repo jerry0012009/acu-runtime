@@ -1,3 +1,8 @@
+# ACU Runtime 0.1.204
+
+- 修复 Windows 打开「ACU 对话」时随包 Paseo 服务因标准输出不可用或首次初始化超时而启动失败的问题。启动错误会在对话页面和 `runtime.log` 中显示，页面支持直接重试。
+- Windows 安装及应用内更新现在显示原生进度窗口和「约需 1 分钟」提示。安装器解压并校验后直接移入 Office 目录，减少重复文件写入。
+
 # ACU Runtime 0.1.203
 
 ACU Runtime now includes ACU Office, an embedded local chat workspace powered by Paseo. Start conversations directly inside the Runtime window, switch between Codex and Claude Code, and keep history and attachments in the local Office profile without opening PI-Desktop.

@@ -9,12 +9,14 @@ const web = path.resolve(__dirname, '../web');
     for (const width of [390, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       const actions = [], errors = [];
+      let attempts = 0;
       page.on('pageerror', error => errors.push(error.message));
       await page.route('http://conversation.test/**', async route => {
         const request = route.request(), url = new URL(request.url());
         if (url.pathname === '/runtime/status') return route.fulfill({ json: { desktop: true, ready: true, agents: [], account: { keyRequired: false }, connection: { known: true, configured: true, provider: 'acu-runtime', choices: [{ id:'acu-runtime', models:['gpt-6.2-sol','acu-auto'] }] } } });
         if (url.pathname === '/runtime/office') {
           assert.equal(request.postDataJSON().action, 'url');
+          if (++attempts === 1) return route.fulfill({ status: 503, json: { error: 'ACU 对话启动失败\nError: open EBADF' } });
           return route.fulfill({ json: { url: 'http://paseo.test' } });
         }
         if (url.pathname === '/runtime/desktop/action') { actions.push(request.postDataJSON()); return route.fulfill({ json: { ok: true } }); }
@@ -31,6 +33,8 @@ const web = path.resolve(__dirname, '../web');
       await page.goto('http://conversation.test/');
       const nav = page.getByRole('navigation', { name: '主导航' });
       await nav.getByRole('button', { name: 'ACU对话', exact: true }).click();
+      await page.getByRole('alert').getByText('Error: open EBADF', { exact: false }).waitFor();
+      await page.getByRole('button', { name: '重试', exact: true }).click();
       await page.getByTitle('ACU 对话').waitFor({ timeout: 10000 });
       const frame = page.frameLocator('iframe[title="ACU 对话"]');
       await frame.getByTestId('paseo-native-ui').waitFor();

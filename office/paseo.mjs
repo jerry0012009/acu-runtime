@@ -1,6 +1,5 @@
 // Keep the full Paseo daemon alive behind Runtime's authenticated local proxy.
 import {spawn} from 'node:child_process'
-import {createInterface} from 'node:readline'
 import {join} from 'node:path'
 import * as fs from 'node:fs/promises'
 import killTree from 'tree-kill'
@@ -25,20 +24,34 @@ await fs.rename(temporaryConfig,configPath)
 const daemon=spawn(process.execPath,[cli,'daemon','run'],{
   cwd:root,
   env:{...process.env,PASEO_HOME:root,PASEO_WEB_UI_ENABLED:'1',PASEO_RELAY_ENABLED:'0',PASEO_MCP_ENABLED:'0'},
-  stdio:['ignore','ignore','ignore'],
-  detached:true,
+  // Paseo's CLI reads process.stdout while loading. Give the hidden Windows
+  // process writable pipes and forward both streams to Runtime diagnostics.
+  stdio:['ignore','pipe','pipe'],
+  detached:process.platform!=='win32',
   windowsHide:true,
 })
-const stop=async()=>{
-  if(daemon.exitCode===null) await new Promise(resolve=>killTree(daemon.pid,'SIGKILL',resolve))
-  process.exit()
+daemon.stdout.pipe(process.stdout,{end:false})
+daemon.stderr.pipe(process.stderr,{end:false})
+let stopping=false
+const stop=()=>{
+  if(stopping)return
+  stopping=true
+  if(daemon.pid&&daemon.exitCode===null&&daemon.signalCode===null) {
+    killTree(daemon.pid,'SIGKILL',error=>{
+      if(error&&daemon.exitCode===null&&daemon.signalCode===null) {
+        console.error('Paseo shutdown failed:',error)
+        daemon.kill('SIGKILL')
+      }
+    })
+  }
 }
+daemon.on('error',error=>console.error('Paseo process failed:',error))
+daemon.on('close',(code,signal)=>{
+  if(!stopping)console.error(`Paseo daemon exited (${signal||code})`)
+  process.exitCode=stopping?0:(code||1)
+  process.stdin.destroy()
+})
 process.on('SIGTERM',stop)
 process.on('SIGINT',stop)
 process.stdin.on('end',stop)
-await new Promise(resolve=>setTimeout(resolve,300))
-if(daemon.exitCode!==null)process.exit(1)
-for await(const line of createInterface({input:process.stdin})) {
-  if(line.trim()==='stop')break
-}
-stop()
+process.stdin.resume()

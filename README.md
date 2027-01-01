@@ -30,7 +30,7 @@ Windows 依赖 Microsoft Edge WebView2 Runtime。macOS 同时提供 `.app.zip`�
 
 ## 已接入
 
-- ACU对话：打开原版 [PI-Desktop](https://github.com/vastsa/PI-Desktop/releases/tag/v0.25.2) 对话工作区。Runtime 会在后台准备官方客户端，完成后复用已有安装与会话数据并自动同步 ACU 配置；原版的文件拖放、历史会话、文件树、插件和远控设置均由 PI-Desktop 管理。顶部另有图片、视频生成入口。
+- ACU对话：在 Runtime 内打开随包提供的 Paseo 工作区，使用 Codex 或 Claude Code，保留本地会话与附件。顶部另有图片、视频生成入口。
 
 - 托盘快捷面板：单击右下角 ACU 图标弹出原生无边框窗口，复用内核的 Agent / 用量 / 路由三页；点外部收起，右键菜单打开主窗口或退出。面板内“打开主窗口”进入对应详情，窗口操作不会发送给原有内核 GUI。
 - 工作台：新用户同时看到三步引导和 Agent 工作台；已有连接直接显示完成状态。登录、Key 选择和连接管理在同一页，账号与手动 Key 管理按需展开。

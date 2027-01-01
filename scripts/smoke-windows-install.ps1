@@ -1,11 +1,11 @@
-param([Parameter(Mandatory=$true)][string]$Installer, [string]$PreviousInstaller, [string]$PreviousVersion = '0.1.70', [string]$Version, [switch]$LegacyInstaller, [switch]$ExerciseLocks)
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$PreviousInstaller, [string]$PreviousVersion = '0.1.70', [string]$Version, [switch]$LegacyInstaller, [switch]$ExerciseLocks, [switch]$CheckProgress)
 $ErrorActionPreference = 'Stop'
 $target = Join-Path $env:LOCALAPPDATA 'Programs/ACU Runtime'
 if (Test-Path -LiteralPath $target) { throw 'Clean runner required: Runtime already exists' }
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $installerError = [IO.Path]::GetTempFileName()
 $launchArgs = @{}
-if (!$LegacyInstaller) { $launchArgs.ArgumentList = @('--no-dialog') }
+if (!$LegacyInstaller -and !$CheckProgress) { $launchArgs.ArgumentList = @('--no-dialog') }
 function Wait-InstalledRuntime([string]$Version) {
     $deadline = (Get-Date).AddSeconds(90)
     do {
@@ -88,6 +88,7 @@ function Test-LockedUpgrade($OldRuntime) {
     return $ready
 }
 try {
+$started = [Diagnostics.Stopwatch]::StartNew()
 if ($PreviousInstaller) {
     $previous = Start-Process -FilePath (Resolve-Path -LiteralPath $PreviousInstaller).Path -ArgumentList @('--target', ('"' + $target + '"')) -WindowStyle Hidden -PassThru
     if (!$previous.WaitForExit(60000) -or $previous.ExitCode -ne 0) { throw 'Previous release installation failed' }
@@ -119,17 +120,28 @@ if ($PreviousInstaller) {
     $setup = Start-UpgradeHandoff $old
 } else {
     # No --target: exercise the same installation and shortcut path as double-click.
-    $setup = Start-Process -FilePath $installerPath @launchArgs -WindowStyle Hidden -PassThru -RedirectStandardError $installerError
+    if (!$CheckProgress) { $launchArgs.WindowStyle = 'Hidden' }
+    $setup = Start-Process -FilePath $installerPath @launchArgs -PassThru -RedirectStandardError $installerError
 }
 $expected = $Version
 if (!$expected) { $expected = [regex]::Match((Get-Content update.go -Raw), 'const appVersion = "([^"]+)"').Groups[1].Value }
 $origin = $null
+    if ($CheckProgress) {
+        do {
+            $setup.Refresh()
+            if ($setup.MainWindowTitle -like 'ACU Runtime *') { break }
+            Start-Sleep -Milliseconds 100
+        } until ($setup.HasExited -or $started.Elapsed.TotalSeconds -gt 15)
+        if ($setup.MainWindowTitle -notlike 'ACU Runtime *') { throw 'Native Setup progress window was not shown' }
+        Write-Output 'Native Setup progress window visible'
+    }
     if (!$setup.WaitForExit(90000)) {
         $setup.Kill()
         throw 'Runtime Setup did not exit within 90 seconds'
     }
     $diagnostic = Get-Content -LiteralPath $installerError -Encoding utf8 -Raw
     if ($setup.ExitCode -ne 0) { throw "Runtime Setup failed (exit $($setup.ExitCode)): $diagnostic" }
+    if (!$PreviousInstaller -or !$ExerciseLocks) { Write-Output ('Setup completed in {0:N1} seconds' -f $started.Elapsed.TotalSeconds) }
     if ($ExerciseLocks) {
         if ($unrelated.HasExited -or @($helpers | Where-Object { !$_.HasExited }).Count) { throw 'Wrong process set stopped during update' }
         Write-Output 'Three confirmed blockers exited and the independent MCP survived'
