@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [published, candidate, restricted-temp, hot-upgrade]
+        package: [published, candidate, restricted-temp, hot-upgrade, upgrade-209]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -42,6 +42,16 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/build-windows.ps1
+      - name: Capture dark Setup during a running 209 update
+        if: matrix.package == 'upgrade-209'
+        shell: pwsh
+        run: |
+          python scripts/download-release.py jerry0012009/acu-runtime v0.1.209 ACU-Runtime-0.1.209-windows-amd64-Setup.exe f070520b3aac9b3823a716fd7511279d9eccc23e1cf232fd942cfa96030c7bf3 dist/previous.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+          New-Item -Path $theme -Force | Out-Null
+          Set-ItemProperty -Path $theme -Name AppsUseLightTheme -Type DWord -Value 0
+          ./scripts/smoke-windows-install.ps1 -PreviousInstaller dist/previous.exe -PreviousVersion '0.1.209' -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -CheckProgress -ScreenshotPath "$env:RUNNER_TEMP/acu-runtime-installer-progress.png"
       - name: Test candidate on a clean Windows profile
         if: matrix.package == 'candidate'
         shell: pwsh
@@ -62,12 +72,12 @@ jobs:
           go test -count=1 -run '^TestOffice(NativeBridge|PaseoConfigRefreshesPort)$' -v -timeout 3m .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload native installer screenshot
-        if: always() && matrix.package == 'candidate'
+        if: always() && (matrix.package == 'candidate' || matrix.package == 'upgrade-209')
         uses: actions/upload-artifact@v4
         with:
-          name: windows-installer-progress-${{ github.event.pull_request.head.sha || github.sha }}
+          name: windows-installer-${{ matrix.package }}-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/acu-runtime-installer-progress.png
-          if-no-files-found: ignore
+          if-no-files-found: error
       - name: Exercise running 0.1.178 handoff, external lock and rollback
         if: matrix.package == 'hot-upgrade'
         shell: pwsh

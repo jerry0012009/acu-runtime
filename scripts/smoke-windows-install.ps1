@@ -6,6 +6,21 @@ $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $installerError = [IO.Path]::GetTempFileName()
 $launchArgs = @{}
 if (!$LegacyInstaller -and !$CheckProgress) { $launchArgs.ArgumentList = @('--no-dialog') }
+if ($CheckProgress -and $ScreenshotPath) {
+    Add-Type -AssemblyName System.Drawing
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class SetupCapture {
+    [DllImport("user32")] public static extern bool GetWindowRect(IntPtr window, out System.Drawing.Rectangle bounds);
+    [DllImport("user32")] public static extern bool GetClientRect(IntPtr window, out System.Drawing.Rectangle bounds);
+    [DllImport("user32")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+    [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+}
+'@ -ReferencedAssemblies System.Drawing.Primitives
+    [SetupCapture]::SetThreadDpiAwarenessContext(-4) | Out-Null
+}
 function Wait-InstalledRuntime([string]$Version) {
     $deadline = (Get-Date).AddSeconds(90)
     do {
@@ -36,8 +51,9 @@ function Start-UpgradeHandoff($OldRuntime) {
     $html = (Invoke-WebRequest -Uri $OldRuntime.origin -TimeoutSec 5).Content
     $token = [regex]::Match($html, 'name="acu-token" content="([^"]+)"').Groups[1].Value
     if (!$token) { throw 'Previous desktop did not serve session UI' }
-    $arguments = @($launchArgs.ArgumentList) + @('--wait-pid', $OldRuntime.process.Id, '--target', ('"' + $target + '"'))
-    $installer = Start-Process -FilePath $installerPath -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardError $installerError
+    $arguments = @('--wait-pid', $OldRuntime.process.Id, '--target', ('"' + $target + '"'))
+    if (!$CheckProgress) { $arguments += '--no-dialog' }
+    $installer = Start-Process -FilePath $installerPath -ArgumentList $arguments -PassThru -RedirectStandardError $installerError
     Invoke-RestMethod -Uri ($OldRuntime.origin + '/runtime/desktop/quit') -Method Post -Headers @{'X-ACU-Token'=$token;Origin=$OldRuntime.origin} -ContentType 'application/json' -Body '{}' -TimeoutSec 5 | Out-Null
     return $installer
 }
@@ -131,18 +147,36 @@ $origin = $null
             $setup.Refresh()
             if ($setup.MainWindowTitle -like 'ACU Runtime *') { break }
             Start-Sleep -Milliseconds 100
-        } until ($setup.HasExited -or $started.Elapsed.TotalSeconds -gt 15)
+        } until ($setup.HasExited -or $started.Elapsed.TotalSeconds -gt 90)
         if ($setup.MainWindowTitle -notlike 'ACU Runtime *') { throw 'Native Setup progress window was not shown' }
         if ($ScreenshotPath) {
-            Add-Type -AssemblyName System.Drawing
-            Add-Type -AssemblyName System.Windows.Forms
-            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-            $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
-            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-            $bitmap.Save($ScreenshotPath, [System.Drawing.Imaging.ImageFormat]::Png)
-            $graphics.Dispose()
-            $bitmap.Dispose()
+            $handle = $setup.MainWindowHandle
+            $bounds = $client = [Drawing.Rectangle]::Empty
+            if (![SetupCapture]::GetWindowRect($handle, [ref]$bounds) -or ![SetupCapture]::GetClientRect($handle, [ref]$client)) { throw 'Missing Setup bounds' }
+            $width = $bounds.Width - $bounds.X
+            $height = $bounds.Height - $bounds.Y
+            $border = ($width - $client.Width) / 2
+            $barY = [int]($height - $border - $client.Height * 63 / 128)
+            $bitmap = [Drawing.Bitmap]::new($width, $height)
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            $deadline = (Get-Date).AddSeconds(30)
+            try {
+                do {
+                    $dc = $graphics.GetHdc()
+                    try { $printed = [SetupCapture]::PrintWindow($handle, $dc, 2) } finally { $graphics.ReleaseHdc($dc) }
+                    $fill = $bitmap.GetPixel([int]($border + $client.Width * 0.18), $barY)
+                    $track = $bitmap.GetPixel([int]($border + $client.Width * 0.79), $barY)
+                    if ($printed -and ($fill.R - $fill.B) -gt 70 -and $fill -ne $track -and [SetupCapture]::IsWindowVisible($handle)) {
+                        $bitmap.Save($ScreenshotPath, [Drawing.Imaging.ImageFormat]::Png)
+                        break
+                    }
+                    Start-Sleep -Milliseconds 60
+                } until ($setup.HasExited -or (Get-Date) -gt $deadline)
+                if (!(Test-Path $ScreenshotPath)) {
+                    $bitmap.Save($ScreenshotPath, [Drawing.Imaging.ImageFormat]::Png)
+                    throw 'No visible Setup extraction progress captured'
+                }
+            } finally { $graphics.Dispose(); $bitmap.Dispose() }
             Write-Output "Setup screenshot: $ScreenshotPath"
         }
         Write-Output 'Native Setup progress window visible'

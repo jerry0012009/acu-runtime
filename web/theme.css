@@ -16,6 +16,11 @@
   --acu-accent-text: #a14d05;
   --acu-accent-soft: #fff7ed;
   --acu-on-accent: #ffffff;
+  --acu-action: #a94710;
+  --acu-action-hover: #b55114;
+  --acu-action-active: #86370a;
+  --acu-switch: #b55114;
+  --acu-switch-off: #71717a;
   --acu-success: #15803d;
   --acu-success-soft: #f0fdf4;
   --acu-warning: #a16207;
@@ -49,7 +54,8 @@
     --acu-disabled: #71717a;
     --acu-accent: #f59e0b;
     --acu-accent-hover: #fbbf24;
-    --acu-accent-text: #fbbf24;
+    --acu-accent-text: #f4ae6e;
+    --acu-switch: #c46222;
     --acu-accent-soft: #3a2b16;
     --acu-success: #86efac;
     --acu-success-soft: #193322;

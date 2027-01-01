@@ -21,10 +21,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type officeBridge struct {
+	revision    atomic.Uint64
 	mu          sync.Mutex
 	scope       string
 	stdin       io.WriteCloser
@@ -42,6 +44,14 @@ type officeBridge struct {
 
 const paseoCompatibilityInjection = `<script>
 (() => {
+  if (window.parent !== window && window.name === 'acu-chat') {
+    document.documentElement.inert = true;
+    window.addEventListener('message', event => {
+      if (event.source === window.parent && event.data?.type === 'acu:chat-visibility') {
+        document.documentElement.inert = !event.data.visible;
+      }
+    });
+  }
   const settingsKey = "@paseo:app-settings";
   const onboardingKey = "@paseo:onboarding";
   try {
@@ -49,10 +59,10 @@ const paseoCompatibilityInjection = `<script>
     if (!stored.language || stored.language === "system") {
       stored.language = "zh-CN";
     }
-    if (!stored.theme) stored.theme = "zinc";
+    if (!stored.theme) stored.theme = "system";
     localStorage.setItem(settingsKey, JSON.stringify(stored));
   } catch (_) {
-    localStorage.setItem(settingsKey, JSON.stringify({language: "zh-CN", theme: "zinc"}));
+    localStorage.setItem(settingsKey, JSON.stringify({language: "zh-CN", theme: "system"}));
   }
   try {
     if (!localStorage.getItem(onboardingKey)) localStorage.setItem(onboardingKey, JSON.stringify({completedAt: new Date().toISOString()}));
@@ -85,7 +95,12 @@ const paseoCompatibilityInjection = `<script>
     }
     branding = false;
   };
-  new MutationObserver(() => requestAnimationFrame(brand)).observe(document.documentElement, {subtree: true, childList: true, characterData: true});
+  let scheduled = false;
+  new MutationObserver(() => {
+    if (scheduled) return;
+    scheduled = true;
+    requestAnimationFrame(() => { scheduled = false; brand(); });
+  }).observe(document.documentElement, {subtree: true, childList: true, characterData: true});
   brand();
 })();
 </script>
@@ -100,29 +115,15 @@ const paseoCompatibilityInjection = `<script>
 [data-acu-geek-hidden="true"] { display: none !important; }
 </style>`
 
-func (b *officeBridge) setGateway(gateway string) {
-	b.mu.Lock()
-	b.gateway = gateway
-	b.mu.Unlock()
-}
-
-func (b *officeBridge) setConfig(config piConfig) {
-	b.mu.Lock()
-	b.gateway = config.BaseURL
-	b.models = append([]string(nil), config.Models...)
-	b.codexPath = config.CodexPath
-	b.configHash = officeConfigHash(config)
-	b.mu.Unlock()
-}
-
 func (b *officeBridge) close() {
+	b.revision.Add(1)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.stop()
 }
 func (b *officeBridge) stop() {
 	if b.proxy != nil {
-		_ = b.proxy.Shutdown(context.Background())
+		_ = b.proxy.Close()
 		b.proxy = nil
 	}
 	if b.listener != nil {
@@ -240,6 +241,7 @@ func (output *officeStartupOutput) failure(cause error, password string) error {
 }
 
 func (b *officeBridge) start(ctx context.Context, root, scope string) error {
+	revision := b.revision.Load()
 	b.stop()
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return fmt.Errorf("创建 ACU 对话工作区失败: %w", err)
@@ -261,15 +263,9 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	if _, statErr := os.Stat(nodePath); statErr != nil {
 		return fmt.Errorf("启动 ACU 对话运行环境失败: %w", statErr)
 	}
-	codexPath := b.codexPath
-	if codexPath == "" {
-		codexPath, err = officeCodexPath(dir)
-		if err != nil {
-			return err
-		}
-	}
-	if info, statErr := os.Stat(codexPath); statErr != nil || info.IsDir() {
-		return fmt.Errorf("Magpie 管理的 Codex CLI 不可用，请先在 Magpie 中修复或更新 Codex CLI")
+	searchPath := os.Getenv("PATH")
+	if validCodexExecutable(b.codexPath) {
+		searchPath = filepath.Dir(b.codexPath) + string(os.PathListSeparator) + searchPath
 	}
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -328,7 +324,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"),
 		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
 		"CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"),
-		"PATH="+filepath.Dir(codexPath)+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PATH="+searchPath,
 		"PASEO_HOME="+root, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+destination.Addr().String(),
 		"PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0",
 		"PASEO_DEFAULT_WORKSPACE="+workspace,
@@ -363,6 +359,9 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	defer ticker.Stop()
 	var probeErr error
 	for {
+		if revision != b.revision.Load() {
+			return context.Canceled
+		}
 		request, _ := http.NewRequestWithContext(ctx, http.MethodGet, daemonURL+"/api/status", nil)
 		request.Header.Set("Authorization", "Bearer "+password)
 		response, requestErr := client.Do(request)
@@ -389,12 +388,17 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	}
 }
 
-func (b *officeBridge) call(ctx context.Context, root, scope string) (map[string]any, error) {
+func (b *officeBridge) call(ctx context.Context, root, scope string, config piConfig, revision uint64) (map[string]any, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	if revision != b.revision.Load() {
+		return nil, context.Canceled
+	}
+	b.gateway, b.models, b.codexPath = config.BaseURL, config.Models, config.CodexPath
+	b.configHash = officeConfigHash(config)
 	if b.cmd != nil {
 		select {
 		case <-b.done:
@@ -406,6 +410,16 @@ func (b *officeBridge) call(ctx context.Context, root, scope string) (map[string
 		if err := b.start(ctx, root, scope); err != nil {
 			return nil, fmt.Errorf("ACU 对话启动失败: %w", err)
 		}
+		done := b.done
+		go func() {
+			<-done
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.cmd != nil && b.done == done {
+				b.revision.Add(1)
+				b.stop()
+			}
+		}()
 	}
 	return map[string]any{"url": b.url}, nil
 }
@@ -430,6 +444,14 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch input.Action {
+	case "release":
+		host.office.mu.Lock()
+		if input.ID != "" && host.office.url == input.ID {
+			host.office.stop()
+		}
+		host.office.mu.Unlock()
+		host.json(w, http.StatusOK, map[string]bool{"ok": true})
+		return
 	case "url", "send", "list", "get", "permission", "cancel", "folder":
 	default:
 		fail("未知操作")
@@ -437,23 +459,41 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
 	defer cancel()
-	if input.Action == "url" && input.Provider == "" {
-		connection := host.connection(ctx)
-		if len(connection.Choices) > 0 {
-			input.Provider = connection.Choices[0].ID
-		}
-	}
+	revision := host.office.revision.Load()
 	account := host.account.snapshot()
+	started := time.Now()
+	connection := host.connection(ctx)
+	if input.Action == "url" && input.Provider == "" {
+		input.Provider = connection.Provider
+	}
+	if account.Pending || account.Restoring || account.ConnectingKey || account.KeyRequired || input.Provider == "" {
+		fail("请先在工作台登录 ACU 或配置 API Key")
+		return
+	}
+	type cliProbe struct {
+		path     string
+		duration time.Duration
+	}
+	cli := make(chan cliProbe, 1)
+	go func() {
+		probeStart := time.Now()
+		probeCtx, stop := context.WithTimeout(ctx, 750*time.Millisecond)
+		defer stop()
+		path := host.nativeCodexPath(probeCtx)
+		if path == "" {
+			path, _ = officeCodexPath(officeDir())
+		}
+		cli <- cliProbe{path, time.Since(probeStart)}
+	}()
 	var masked string
-	config, err := host.gatewayConfig(ctx, input.Provider, &masked)
+	config, err := host.gatewayConfig(ctx, input.Provider, &masked, connection)
+	configDuration := time.Since(started)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	if config.CodexPath == "" {
-		config.CodexPath = host.officeCodexPath(ctx)
-	}
-	host.office.setGateway(config.BaseURL)
+	probe := <-cli
+	config.CodexPath = probe.path
 	home, err := os.UserConfigDir()
 	if err != nil {
 		detail := fmt.Sprintf("无法打开本地对话目录: %v", err)
@@ -474,15 +514,16 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		fail("请先连接内置 ACU 内核")
 		return
 	}
-	host.office.setConfig(config)
-	result, err := host.office.call(ctx, root, scope)
+	daemonStart := time.Now()
+	result, err := host.office.call(ctx, root, scope, config, revision)
+	w.Header().Set("Server-Timing", fmt.Sprintf("magpie;dur=%d, cli;dur=%d, paseo;dur=%d", configDuration.Milliseconds(), probe.duration.Milliseconds(), time.Since(daemonStart).Milliseconds()))
 	if err != nil {
 		log.Print(err)
 		host.json(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
-	if account.Identity != host.account.snapshot().Identity {
-		host.office.close()
+	current := host.account.snapshot()
+	if account.Identity != current.Identity || account.Selected != current.Selected || revision != host.office.revision.Load() {
 		fail("请在当前账户重新打开对话")
 		return
 	}

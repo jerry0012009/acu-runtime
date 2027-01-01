@@ -633,7 +633,7 @@ func (host *server) status(response http.ResponseWriter, request *http.Request) 
 		groups = host.modelInventory(ctx, agents)
 		cancel()
 	}
-	host.json(response, 200, map[string]any{"version": appVersion, "pid": os.Getpid(), "platform": runtime.GOOS, "arch": runtime.GOARCH, "desktop": host.desktop, "kernelFound": exe != "", "kernelPath": exe, "ready": ready, "starting": starting, "phase": phase, "kernelUpdate": externalUpdate, "downloaded": downloaded, "downloadTotal": total, "error": lastErr, "agents": agents, "routingGroups": groups, "connection": connection, "account": host.account.snapshot(), "update": host.update.snapshot(host.desktop), "agentInstall": host.agentInstall.snapshot()})
+	host.json(response, 200, map[string]any{"version": appVersion, "pid": os.Getpid(), "platform": runtime.GOOS, "arch": runtime.GOARCH, "desktop": host.desktop, "kernelFound": exe != "", "kernelPath": exe, "ready": ready, "starting": starting, "phase": phase, "kernelUpdate": externalUpdate, "downloaded": downloaded, "downloadTotal": total, "error": lastErr, "agents": agents, "routingGroups": groups, "connection": connection, "account": host.account.snapshot(), "officeRevision": host.office.revision.Load(), "update": host.update.snapshot(host.desktop), "agentInstall": host.agentInstall.snapshot()})
 }
 
 func (host *server) proxy(response http.ResponseWriter, request *http.Request) {
@@ -682,6 +682,9 @@ func (host *server) proxy(response http.ResponseWriter, request *http.Request) {
 		}
 	}
 	response.Header().Set("Cache-Control", "no-store")
+	if request.Method == http.MethodPost && result.StatusCode == http.StatusOK && (strings.HasPrefix(path, "/api/provider/") || path == "/api/settings" || path == "/api/agents/cli/codex") {
+		host.office.close()
+	}
 	if path == "/" && strings.Contains(result.Header.Get("Content-Type"), "text/html") {
 		content, err := io.ReadAll(io.LimitReader(result.Body, (4<<20)+1))
 		if err != nil || len(content) > 4<<20 {

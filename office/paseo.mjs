@@ -28,6 +28,7 @@ config.daemon.mcp.injectIntoAgents=false
 config.agents={...(config.agents||{}),skills:{...(config.agents?.skills||{})}}
 config.agents.skills.selection??={mode:'all'}
 config.features={...(config.features||{}),webUi:{...(config.features?.webUi||{}),enabled:true}}
+config.features.dictation??={enabled:false}
 const temporaryConfig=`${configPath}.${process.pid}.tmp`
 await fs.writeFile(temporaryConfig,JSON.stringify(config,null,2)+'\n',{mode:0o600})
 await fs.rename(temporaryConfig,configPath)

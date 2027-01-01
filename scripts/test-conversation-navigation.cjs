@@ -9,12 +9,13 @@ const web = path.resolve(__dirname, '../web');
     for (const width of [390, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       const actions = [], errors = [];
-      let attempts = 0;
+      let attempts = 0, releases = 0, revision = 0;
       page.on('pageerror', error => errors.push(error.message));
       await page.route('http://conversation.test/**', async route => {
         const request = route.request(), url = new URL(request.url());
-        if (url.pathname === '/runtime/status') return route.fulfill({ json: { desktop: true, ready: true, agents: [], account: { keyRequired: false }, connection: { known: true, configured: true, provider: 'acu-runtime', choices: [{ id:'acu-runtime', models:['gpt-6.2-sol','acu-auto'] }] } } });
+        if (url.pathname === '/runtime/status') return route.fulfill({ json: { desktop: true, platform:width === 390 ? 'darwin' : 'windows', ready: true, agents: [], account: { keyRequired: false, selected:revision }, connection: { known: true, configured: true, provider: 'acu-runtime', choices: [{ id:'acu-runtime', models:['gpt-6.2-sol','acu-auto'] }] } } });
         if (url.pathname === '/runtime/office') {
+          if (request.postDataJSON().action === 'release') { releases++; return route.fulfill({json:{ok:true}}); }
           assert.equal(request.postDataJSON().action, 'url');
           if (++attempts === 1) return route.fulfill({ status: 503, json: { error: 'ACU 对话启动失败\nError: open EBADF' } });
           return route.fulfill({ json: { url: 'http://paseo.test' } });
@@ -48,6 +49,23 @@ const web = path.resolve(__dirname, '../web');
       assert.deepEqual(actions.map(action => action.page), ['image-playground','video-playground']);
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.screenshot({path:`/tmp/acu-conversation-native-${width}.png`,fullPage:true});
+      const home = nav.getByRole('button', {name:'工作台', exact:true});
+      const chat = nav.getByRole('button', {name:'ACU对话', exact:true});
+      await frame.locator('body').evaluate(body => body.dataset.draft = 'unsent');
+      await home.click();
+      await page.getByTitle('ACU 对话').waitFor({state:'hidden'});
+      await chat.click();
+      assert.equal(await frame.locator('body').getAttribute('data-draft'), 'unsent');
+      assert.equal(attempts, 2);
+      revision++;
+      await home.click();
+      await frame.locator('body:not([data-draft])').waitFor({state:'attached'});
+      assert.equal(releases, 1);
+      assert.equal(attempts, 3);
+      assert.equal(await page.locator('.paseo-ui').isVisible(), false);
+      await chat.click();
+      await frame.getByTestId('paseo-native-ui').waitFor();
+      assert.equal(attempts, 3);
       assert.deepEqual(errors,[]);
       await page.close();
     }

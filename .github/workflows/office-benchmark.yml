@@ -1,0 +1,64 @@
+name: Packaged chat startup
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/office-benchmark.yml'
+      - 'scripts/measure-office.cjs'
+      - 'office.go'
+      - 'web/pi-chat.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare Playwright and existing CLI for the 209 baseline
+        run: npm install --prefix .build playwright@1.66.1 @openai/codex@0.180.0
+      - name: Package native Windows app and install 209
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./scripts/build-windows.ps1
+          python scripts/download-release.py jerry0012009/acu-runtime v0.1.209 ACU-Runtime-0.1.209-windows-amd64-Setup.exe f070520b3aac9b3823a716fd7511279d9eccc23e1cf232fd942cfa96030c7bf3 dist/previous.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/smoke-windows-install.ps1 -Installer dist/previous.exe -Version '0.1.209'
+      - name: Package native Mac app and unpack 209
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/build-macos.sh
+          python3 scripts/download-release.py jerry0012009/acu-runtime v0.1.209 ACU-Runtime-0.1.209-macos-arm64.app.zip 86741172547d8ad77de382a0e1ea04584004dfd456e166a7538203fa9c1c2967 dist/previous.zip
+          ditto -x -k dist/previous.zip dist/previous
+          node .build/node_modules/playwright/cli.js install webkit
+      - name: Time actual native editor input without sending a message
+        shell: pwsh
+        env:
+          PLAYWRIGHT_MODULE: ${{ github.workspace }}/.build/node_modules/playwright
+        run: |
+          $env:PATH = (Resolve-Path .build/node_modules/.bin).Path + [IO.Path]::PathSeparator + $env:PATH
+          if ($IsWindows) {
+            node scripts/measure-office.cjs "$env:LOCALAPPDATA/Programs/ACU Runtime/ACU Runtime.exe" 'dist/windows-amd64/ACU Runtime.exe'
+          } else {
+            node scripts/measure-office.cjs 'dist/previous/ACU Runtime.app/Contents/MacOS/ACU Runtime' 'dist/darwin-arm64/ACU Runtime.app/Contents/MacOS/ACU Runtime'
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: office-startup-${{ matrix.os }}
+          path: dist/office-measurements/
+          if-no-files-found: warn
