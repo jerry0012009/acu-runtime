@@ -200,6 +200,25 @@ const paseoCompatibilityInjection = `<script>
   };
   new MutationObserver(installHistoryEntry).observe(document.documentElement, {subtree: true, childList: true});
   installHistoryEntry();
+  // The browser build omits Paseo's Electron-only Browse control even for the
+  // local host. Keep the official form and add the same local-only action so
+  // Runtime can delegate it to the trusted desktop parent.
+  const installFolderBrowse = () => {
+    const flow = document.querySelector('[data-testid="add-project-flow"]');
+    const input = flow?.querySelector('[data-testid="add-project-flow-input"]');
+    // New folder and Clone expose a Location field; only Existing needs the
+    // missing Electron Browse action beside its search/path input.
+    if (!flow || !input || flow.querySelector('[data-testid="add-project-flow-location"]') || flow.querySelector('[data-testid="add-project-flow-browse"]')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.testid = 'add-project-flow-browse';
+    button.setAttribute('aria-label', '浏览文件夹');
+    button.textContent = '浏览';
+    button.addEventListener('click', () => localCall('acu:office-folder-picker', {initial: input.value || ''}));
+    input.parentElement?.append(button);
+  };
+  new MutationObserver(installFolderBrowse).observe(document.documentElement, {subtree: true, childList: true});
+  installFolderBrowse();
   const settingsKey = "@paseo:app-settings";
   const onboardingKey = "@paseo:onboarding";
   try {

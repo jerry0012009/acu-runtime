@@ -493,6 +493,41 @@ func TestOfficeNativePlaywright(t *testing.T) {
 	runNativePlaywright()
 }
 
+func TestOfficeNativeFolderPickerUI(t *testing.T) {
+	if os.Getenv("ACU_OFFICE_NATIVE_FOLDER_PICKER") != "1" {
+		t.Skip("requires staged Paseo runtime and Playwright")
+	}
+	module := os.Getenv("PLAYWRIGHT_MODULE")
+	if module == "" {
+		t.Fatal("PLAYWRIGHT_MODULE is required")
+	}
+	bridge := officeBridge{}
+	defer bridge.close()
+	profile := filepath.Join(t.TempDir(), "profile")
+	if err := bridge.start(t.Context(), profile, "native-folder-picker"); err != nil {
+		t.Fatal(err)
+	}
+	picked := filepath.Join(t.TempDir(), "多盘 中文 folder with spaces")
+	screenshot := os.Getenv("ACU_NATIVE_FOLDER_SCREENSHOT")
+	if screenshot == "" {
+		screenshot = filepath.Join(t.TempDir(), "native-folder-picker.png")
+	}
+	existingScreenshot := os.Getenv("ACU_NATIVE_FOLDER_EXISTING_SCREENSHOT")
+	command := exec.Command("node", "scripts/test-native-folder-picker.cjs")
+	command.Env = append(os.Environ(),
+		"PASEO_NATIVE_URL="+bridge.url,
+		"PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken,
+		"PASEO_NATIVE_PICKED_PATH="+picked,
+		"PASEO_NATIVE_SCREENSHOT="+screenshot,
+		"PASEO_NATIVE_EXISTING_SCREENSHOT="+existingScreenshot,
+		"PLAYWRIGHT_MODULE="+module,
+	)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	if err := command.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOfficeMissingExecutablePreservesStartupError(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ACU_OFFICE_DIR", dir)
