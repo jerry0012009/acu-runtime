@@ -83,6 +83,84 @@ func TestOfficeAgentAuthorizationOnlyChangesProviderRoot(t *testing.T) {
 	}
 }
 
+func TestOfficeAuthorizedRootSurvivesEnvironmentChangeAndDeletion(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile")
+	external := filepath.Join(t.TempDir(), "external-codex")
+	if err := os.MkdirAll(external, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := officeWriteAuthorization(profile, "codex", external); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "other-codex")
+	if err := os.MkdirAll(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", other)
+	view := officeDiscoverHistory(t.TempDir(), t.TempDir(), profile)
+	found := false
+	for _, source := range view.Sources {
+		if source.Agent == "codex" && source.Directory == external {
+			found = source.Authorized && source.CanAuthorize == false
+		}
+	}
+	if !found {
+		t.Fatalf("authorized root disappeared after CODEX_HOME changed: %+v", view.Sources)
+	}
+	if err := os.RemoveAll(external); err != nil {
+		t.Fatal(err)
+	}
+	view = officeDiscoverHistory(t.TempDir(), t.TempDir(), profile)
+	for _, source := range view.Sources {
+		if source.Agent == "codex" && source.Directory == external {
+			if !source.Authorized || source.State != "missing" {
+				t.Fatalf("deleted authorized root was not retained for revocation: %+v", source)
+			}
+			if err := officeRevokeAuthorization(profile, "codex"); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := officeAgentConfigDirs(profile); got != filepath.Join(profile, ".codex") {
+				t.Fatalf("revoked deleted root remained active: %q", got)
+			}
+			return
+		}
+	}
+	t.Fatal("deleted authorized root missing from revocation view")
+}
+
+func TestOfficeCopyNoOverwriteFailureLeavesNoPartialDestination(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "source")
+	destination := filepath.Join(root, "destination")
+	if err := os.MkdirAll(source, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "before.json"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(source, "before.json"), filepath.Join(source, "broken.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := officeCopyNoOverwrite(source, destination); err == nil {
+		t.Fatal("copy unexpectedly succeeded with an unsupported symlink")
+	}
+	if _, err := os.Lstat(destination); !os.IsNotExist(err) {
+		t.Fatalf("failed copy left a destination that could be mistaken as complete: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(source, "before.json")); err != nil {
+		t.Fatalf("failed migration damaged old source: %v", err)
+	}
+	if err := os.Remove(filepath.Join(source, "broken.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := officeCopyNoOverwrite(source, destination); err != nil {
+		t.Fatalf("retry after failed copy did not succeed: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(destination, "before.json")); err != nil || string(got) != "old" {
+		t.Fatalf("retry copied wrong data: %q (%v)", got, err)
+	}
+}
+
 func TestOfficePrepareLocalProfileRecoversWorkWithoutCredentials(t *testing.T) {
 	base := t.TempDir()
 	legacy := filepath.Join(base, "old-scope")

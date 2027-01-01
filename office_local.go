@@ -373,16 +373,23 @@ func officeHistoryRoots(home, configDir, profile string) []struct {
 		}
 	}
 
+	authorizations := officeReadAuthorizations(profile)
 	codex := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if codex == "" {
 		codex = filepath.Join(home, ".codex")
 	}
 	add("codex", "codex", codex, true, false)
+	if authorization, ok := authorizations.Agents["codex"]; ok {
+		add("codex", "codex", authorization.Path, true, false)
+	}
 	claude := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
 	if claude == "" {
 		claude = filepath.Join(home, ".claude")
 	}
 	add("claude", "claude", claude, true, false)
+	if authorization, ok := authorizations.Agents["claude"]; ok {
+		add("claude", "claude", authorization.Path, true, false)
+	}
 	return result
 }
 
@@ -542,8 +549,27 @@ func officeCopyNoOverwrite(source, destination string) error {
 	if info.Mode()&os.ModeSymlink != 0 {
 		return errors.New("历史目录包含不支持的符号链接")
 	}
+	if _, err := os.Lstat(destination); err == nil {
+		return os.ErrExist
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	// Build beside the destination and publish only after every source entry
+	// has copied successfully. An interrupted migration leaves the old source
+	// intact and no destination that Paseo could mistake for a complete copy.
+	stage, err := os.MkdirTemp(filepath.Dir(destination), ".office-copy-")
+	if err != nil {
+		return err
+	}
+	removeStage := true
+	defer func() {
+		if removeStage {
+			_ = os.RemoveAll(stage)
+		}
+	}()
+	staged := filepath.Join(stage, filepath.Base(destination))
 	if info.IsDir() {
-		if err := os.Mkdir(destination, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		if err := os.Mkdir(staged, 0700); err != nil {
 			return err
 		}
 		entries, err := os.ReadDir(source)
@@ -551,27 +577,40 @@ func officeCopyNoOverwrite(source, destination string) error {
 			return err
 		}
 		for _, entry := range entries {
-			if err := officeCopyNoOverwrite(filepath.Join(source, entry.Name()), filepath.Join(destination, entry.Name())); err != nil {
+			if err := officeCopyNoOverwrite(filepath.Join(source, entry.Name()), filepath.Join(staged, entry.Name())); err != nil {
 				return err
 			}
 		}
+	} else if info.Mode().IsRegular() {
+		input, err := os.Open(source)
+		if err != nil {
+			return err
+		}
+		output, err := os.OpenFile(staged, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			_ = input.Close()
+			return err
+		}
+		_, copyErr := io.Copy(output, input)
+		closeOutputErr := output.Close()
+		closeInputErr := input.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeOutputErr != nil {
+			return closeOutputErr
+		}
+		if closeInputErr != nil {
+			return closeInputErr
+		}
+	} else {
 		return nil
 	}
-	if !info.Mode().IsRegular() {
-		return nil
-	}
-	input, err := os.Open(source)
-	if err != nil {
+	if err := os.Rename(staged, destination); err != nil {
 		return err
 	}
-	defer input.Close()
-	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	defer output.Close()
-	_, err = io.Copy(output, input)
-	return err
+	removeStage = false
+	return nil
 }
 
 func officeHistoryJSON(view officeHistoryView) []byte {

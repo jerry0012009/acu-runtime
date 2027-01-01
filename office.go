@@ -139,7 +139,7 @@ const paseoCompatibilityInjection = `<script>
           button.textContent = '授权此目录';
           button.addEventListener('click', () => localCall('acu:office-history-authorize', {sourceId: source.id}));
           row.append(button);
-        } else if (source.authorized && source.state === 'available') {
+        } else if (source.authorized && ['available', 'empty', 'missing'].includes(source.state)) {
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = '取消授权';
