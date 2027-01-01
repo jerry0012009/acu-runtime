@@ -27,7 +27,9 @@ assert(origin && token && picked);
         if (event.source === window && event.data?.type !== 'acu:office-folder-picker') return;
         if (event.data?.type !== 'acu:office-folder-picker') return;
         requests.push({initial: event.data.initial || '', requestId: event.data.requestId});
-        const path = requests.length === 1 ? picked : '';
+        // Existing Browse succeeds, the next click exercises cancel, and the
+        // third request is the New folder parent chooser.
+        const path = requests.length === 1 || requests.length === 3 ? picked : '';
         event.source.postMessage({type: 'acu:office-folder-picked', requestId: event.data.requestId, path}, origin);
       });
       const iframe = document.createElement('iframe');
@@ -63,6 +65,24 @@ assert(origin && token && picked);
     assert.equal(await frame.getByTestId('add-project-flow-location').getAttribute('aria-label'), 'Project location');
     const locationText = await frame.getByTestId('add-project-flow-location').innerText();
     assert(locationText.includes('中文') || locationText.includes('multi'), 'New folder parent path was not selected');
+    const newBrowse = frame.locator('[data-acu-folder-browse-location]');
+    assert.equal(await newBrowse.count(), 1, 'New folder Browse button is missing beside Location');
+    assert.equal(await newBrowse.getAttribute('aria-label'), '浏览父目录');
+    const browseRect = await newBrowse.boundingBox();
+    const locationRect = await frame.getByTestId('add-project-flow-location').boundingBox();
+    assert(browseRect && locationRect && Math.abs(browseRect.y - locationRect.y) < 4, 'New folder Browse is not beside Location');
+    const nameInput = frame.getByTestId('add-project-flow-input');
+    const name = await nameInput.inputValue();
+    await newBrowse.click();
+    await expectLocation(frame, picked);
+    assert.equal(await nameInput.inputValue(), name, 'New folder Browse changed the project name');
+    const requestsAfterNew = await page.evaluate(() => window.__acuFolderRequests.length);
+    assert.equal(requestsAfterNew, 3, 'expected Existing Browse, cancel, and New folder Browse callbacks');
+    const locationAfterBrowse = await frame.getByTestId('add-project-flow-location').innerText();
+    assert.equal((locationAfterBrowse.match(/多盘 中文 folder with spaces/g) || []).length, 1, 'parent path was duplicated');
+    const newFormText = await frame.getByTestId('add-project-flow').innerText();
+    assert(newFormText.includes(name), 'New folder name disappeared after parent selection');
+    await page.keyboard.press('Escape');
     if (screenshot) await page.screenshot({path: screenshot});
     console.log('PASS: native folder Browse, cancel, Chinese-space path, and New folder parent selection');
   } catch (error) {
@@ -80,3 +100,11 @@ assert(origin && token && picked);
     await browser.close();
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+async function expectLocation(frame, expected) {
+  await frame.getByTestId('add-project-flow-location').waitFor({timeout: 10000});
+  await frame.getByTestId('add-project-flow-location').getByText(expected, {exact: false}).waitFor({timeout: 10000}).catch(async () => {
+    const text = await frame.getByTestId('add-project-flow-location').innerText();
+    assert(text.includes(expected), `selected parent path missing: ${text}`);
+  });
+}

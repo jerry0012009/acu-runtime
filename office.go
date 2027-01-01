@@ -89,8 +89,39 @@ const paseoCompatibilityInjection = `<script>
     const text = [input.getAttribute('aria-label'), input.getAttribute('placeholder'), input.getAttribute('name'), input.getAttribute('id'), input.closest('label')?.textContent, input.parentElement?.textContent].join(' ').toLowerCase();
     return /location|path|folder|目录|路径|位置/.test(text);
   });
+  const folderPickerRequests = new Map();
+  const requestFolder = (initial, target) => {
+    const requestId = localCall('acu:office-folder-picker', {initial: initial || '', target});
+    folderPickerRequests.set(requestId, target);
+  };
+  const selectLocationPath = path => {
+    const flow = document.querySelector('[data-testid="add-project-flow"]');
+    const trigger = flow?.querySelector('[data-testid="add-project-flow-location"]');
+    if (!trigger) return;
+    trigger.click();
+    const deadline = Date.now() + 3000;
+    const choose = () => {
+      const search = [...document.querySelectorAll('input')].find(input => /Search folders|搜索文件夹/.test(input.getAttribute('placeholder') || ''));
+      if (!search) {
+        if (Date.now() < deadline) setTimeout(choose, 50);
+        return;
+      }
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(search, path);
+      search.dispatchEvent(new Event('input', {bubbles: true}));
+      search.dispatchEvent(new Event('change', {bubbles: true}));
+      const pick = () => {
+        const row = [...document.querySelectorAll('[data-testid^="add-project-flow-folder-"]')].find(item => (item.textContent || '').includes(path));
+        if (row) row.click();
+        else if (Date.now() < deadline) setTimeout(pick, 50);
+      };
+      setTimeout(pick, 80);
+    };
+    choose();
+  };
   document.addEventListener('click', event => {
     const button = event.target?.closest?.('button,[role="button"]');
+    if (button?.matches?.('[data-acu-folder-browse-location],[data-testid="add-project-flow-browse"]')) return;
     const input = locationInput();
     if (!button || !input) return;
     const label = (button.textContent || '').trim().toLowerCase();
@@ -101,14 +132,21 @@ const paseoCompatibilityInjection = `<script>
   }, true);
   window.addEventListener('message', event => {
     if (event.source !== window.parent || !event.data?.type?.startsWith('acu:office-') || !event.data.requestId) return;
-    if (event.data.type === 'acu:office-folder-picked' && event.data.path) {
-      const input = locationInput();
-      if (!input) return;
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-      setter?.call(input, event.data.path);
-      input.dispatchEvent(new Event('input', {bubbles: true}));
-      input.dispatchEvent(new Event('change', {bubbles: true}));
-      input.dispatchEvent(new Event('blur', {bubbles: true}));
+    if (event.data.type === 'acu:office-folder-picked') {
+      const target = folderPickerRequests.get(event.data.requestId) || 'existing';
+      folderPickerRequests.delete(event.data.requestId);
+      if (!event.data.path) return;
+      if (target === 'location') {
+        selectLocationPath(event.data.path);
+      } else {
+        const input = locationInput();
+        if (!input) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, event.data.path);
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new Event('change', {bubbles: true}));
+        input.dispatchEvent(new Event('blur', {bubbles: true}));
+      }
     }
     if (event.data.type === 'acu:office-history-discover-result') {
       const old = document.querySelector('[data-acu-local-history]');
@@ -205,20 +243,53 @@ const paseoCompatibilityInjection = `<script>
   // Runtime can delegate it to the trusted desktop parent.
   const installFolderBrowse = () => {
     const flow = document.querySelector('[data-testid="add-project-flow"]');
-    const input = flow?.querySelector('[data-testid="add-project-flow-input"]');
-    // New folder and Clone expose a Location field; only Existing needs the
-    // missing Electron Browse action beside its search/path input.
-    if (!flow || !input || flow.querySelector('[data-testid="add-project-flow-location"]') || flow.querySelector('[data-testid="add-project-flow-browse"]')) return;
+    if (!flow) return;
+    const location = flow.querySelector('[data-testid="add-project-flow-location"]');
+    if (location) {
+      if (flow.querySelector('[data-acu-folder-browse-location]')) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.acuFolderBrowseLocation = '1';
+      button.setAttribute('aria-label', '浏览父目录');
+      button.textContent = '浏览';
+      button.style.cssText = 'flex:0 0 auto;width:auto;min-width:4.5rem;padding:0 0.65rem;white-space:nowrap';
+      button.addEventListener('click', () => requestFolder(location.innerText || '', 'location'));
+      const row = document.createElement('div');
+      row.dataset.acuFolderBrowseLocationRow = '1';
+      row.style.cssText = 'display:flex;align-items:stretch;gap:0.5rem;width:100%;min-width:0';
+      location.replaceWith(row);
+      location.style.flex = '1 1 auto';
+      location.style.minWidth = '0';
+      row.append(location, button);
+      return;
+    }
+    const input = flow.querySelector('[data-testid="add-project-flow-input"]');
+    if (!input || flow.querySelector('[data-testid="add-project-flow-browse"]')) return;
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.testid = 'add-project-flow-browse';
     button.setAttribute('aria-label', '浏览文件夹');
     button.textContent = '浏览';
-    button.addEventListener('click', () => localCall('acu:office-folder-picker', {initial: input.value || ''}));
+    button.style.cssText = 'flex:0 0 auto;width:auto;min-width:4.5rem;padding:0 0.65rem;white-space:nowrap';
+    button.addEventListener('click', () => requestFolder(input.value || '', 'existing'));
+    input.style.flex = '1 1 auto';
     input.parentElement?.append(button);
   };
   new MutationObserver(installFolderBrowse).observe(document.documentElement, {subtree: true, childList: true});
   installFolderBrowse();
+  const localizeFolderFlow = () => {
+    const flow = document.querySelector('[data-testid="add-project-flow"]');
+    if (!flow) return;
+    const labels = new Map([['Add project', '添加项目'], ['Existing', '已有项目'], ['Clone', '克隆'], ['New folder', '新建文件夹'], ['Name', '名称'], ['Location', '位置'], ['Create project', '创建项目'], ['Open project', '打开项目'], ['Search folders and enter a path', '搜索文件夹或输入路径'], ['No folders yet', '暂无文件夹'], ['Use this folder', '使用此文件夹']]);
+    const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const replacement = labels.get(node.nodeValue.trim());
+      if (replacement) node.nodeValue = node.nodeValue.replace(node.nodeValue.trim(), replacement);
+    }
+  };
+  new MutationObserver(localizeFolderFlow).observe(document.documentElement, {subtree: true, childList: true, characterData: true});
+  localizeFolderFlow();
   const settingsKey = "@paseo:app-settings";
   const onboardingKey = "@paseo:onboarding";
   try {
