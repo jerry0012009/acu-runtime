@@ -1,0 +1,377 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// officeLocalProfile is intentionally independent of the ACU account, API Key,
+// model and login ticket.  Those values control requests, not local history.
+func officeLocalProfile(configDir string) string {
+	return filepath.Join(configDir, "ACURuntime", "office-v1", "local")
+}
+
+func officePrepareLocalProfile(profile, base string) error {
+	if err := os.MkdirAll(filepath.Join(profile, "work"), 0700); err != nil {
+		return fmt.Errorf("创建本机对话目录失败: %w", err)
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == filepath.Base(profile) || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		legacyWork := filepath.Join(base, entry.Name(), "work")
+		if _, err := os.Stat(legacyWork); err != nil {
+			continue
+		}
+		// Keep the original account-scoped source intact. Copying only work
+		// records avoids moving credentials, daemon config or runtime state.
+		legacyDestination := filepath.Join(profile, "work", "legacy-"+entry.Name())
+		if err := officeMergeWorktree(legacyWork, filepath.Join(profile, "work"), legacyDestination); err != nil {
+			return fmt.Errorf("恢复旧版本机历史失败: %w", err)
+		}
+	}
+	return nil
+}
+
+func officeMergeWorktree(source, destination, fallback string) error {
+	entries, err := os.ReadDir(source)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		dest := filepath.Join(destination, entry.Name())
+		if _, statErr := os.Lstat(dest); statErr == nil {
+			dest = filepath.Join(fallback, entry.Name())
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return statErr
+		}
+		if _, statErr := os.Lstat(dest); statErr == nil {
+			continue
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return statErr
+		}
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return err
+		}
+		if err := officeCopyNoOverwrite(filepath.Join(source, entry.Name()), dest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type officeHistorySource struct {
+	ID        string `json:"id"`
+	Agent     string `json:"agent"`
+	Title     string `json:"title,omitempty"`
+	Directory string `json:"directory"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	Records   int    `json:"records"`
+	State     string `json:"state"` // available, empty or missing
+	ReadOnly  bool   `json:"readOnly"`
+	CanImport bool   `json:"canImport"`
+	Origin    string `json:"origin"` // paseo, codex or claude
+}
+
+type officeHistoryView struct {
+	Version int                   `json:"version"`
+	Sources []officeHistorySource `json:"sources"`
+}
+
+func (host *server) officeLocalAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-ACU-Token") != host.token {
+		host.json(w, http.StatusForbidden, map[string]string{"error": "invalid local session"})
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		host.json(w, http.StatusInternalServerError, map[string]string{"error": "无法读取本机用户目录"})
+		return
+	}
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		host.json(w, http.StatusInternalServerError, map[string]string{"error": "无法读取本机配置目录"})
+		return
+	}
+	profile := officeLocalProfile(configDir)
+	view := officeDiscoverHistory(home, configDir, profile)
+	if r.Method == http.MethodGet {
+		w.Header().Set("Cache-Control", "no-store")
+		host.json(w, http.StatusOK, view)
+		return
+	}
+	var input struct {
+		Action   string `json:"action"`
+		SourceID string `json:"sourceId"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input) != nil || input.Action == "" {
+		host.json(w, http.StatusBadRequest, map[string]string{"error": "历史记录请求无效"})
+		return
+	}
+	source, ok := officeFindHistorySource(view, input.SourceID)
+	if !ok {
+		host.json(w, http.StatusNotFound, map[string]string{"error": "本机历史来源不存在或已移动"})
+		return
+	}
+	switch input.Action {
+	case "import":
+		count, importErr := officeImportHistory(source, profile)
+		if importErr != nil {
+			host.json(w, http.StatusConflict, map[string]any{"error": importErr.Error(), "readOnly": source.ReadOnly})
+			return
+		}
+		host.json(w, http.StatusOK, map[string]any{"ok": true, "imported": count, "source": source})
+	default:
+		host.json(w, http.StatusBadRequest, map[string]string{"error": "未知历史记录操作"})
+	}
+}
+
+func officeHistoryID(agent, directory string) string {
+	sum := sha256.Sum256([]byte("acu-runtime-history-v1\x00" + agent + "\x00" + filepath.Clean(directory)))
+	return hex.EncodeToString(sum[:])[:24]
+}
+
+func officeHistoryRoots(home, configDir, profile string) []struct {
+	agent, origin, directory string
+	readOnly, canImport      bool
+} {
+	result := make([]struct {
+		agent, origin, directory string
+		readOnly, canImport      bool
+	}, 0, 8)
+	seen := map[string]bool{}
+	add := func(agent, origin, directory string, readOnly, canImport bool) {
+		directory = filepath.Clean(strings.TrimSpace(directory))
+		if directory == "." || !filepath.IsAbs(directory) {
+			return
+		}
+		key := strings.ToLower(agent + "\x00" + directory)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		result = append(result, struct {
+			agent, origin, directory string
+			readOnly, canImport      bool
+		}{agent, origin, directory, readOnly, canImport})
+	}
+
+	// The Runtime profile is a native Paseo source. Legacy account-scoped
+	// profiles remain discoverable without copying credentials or daemon state.
+	add("paseo", "paseo", filepath.Join(profile, "work"), false, true)
+	legacyBase := filepath.Join(configDir, "ACURuntime", "office-v1")
+	if entries, err := os.ReadDir(legacyBase); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() || entry.Name() == filepath.Base(profile) || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			add("paseo", "paseo", filepath.Join(legacyBase, entry.Name(), "work"), false, true)
+		}
+	}
+
+	codex := strings.TrimSpace(os.Getenv("CODEX_HOME"))
+	if codex == "" {
+		codex = filepath.Join(home, ".codex")
+	}
+	add("codex", "codex", codex, true, false)
+	claude := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	if claude == "" {
+		claude = filepath.Join(home, ".claude")
+	}
+	add("claude", "claude", claude, true, false)
+	return result
+}
+
+func officeHistorySourceView(agent, origin, directory string, readOnly, canImport bool) officeHistorySource {
+	source := officeHistorySource{
+		ID: officeHistoryID(agent, directory), Agent: agent, Directory: directory,
+		ReadOnly: readOnly, CanImport: canImport, Origin: origin,
+		State: "missing",
+	}
+	info, err := os.Stat(directory)
+	if err != nil {
+		return source
+	}
+	if !info.IsDir() {
+		source.State = "empty"
+		return source
+	}
+	source.State = "empty"
+	var latest time.Time
+	var records int
+	const maxEntries = 1200
+	entries := 0
+	_ = filepath.WalkDir(directory, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry == nil {
+			return nil
+		}
+		if entry.IsDir() {
+			if path != directory && strings.HasPrefix(entry.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		entries++
+		if entries > maxEntries {
+			return fs.SkipAll
+		}
+		name := strings.ToLower(entry.Name())
+		if !officeHistoryFile(agent, name) {
+			return nil
+		}
+		records++
+		if stat, err := entry.Info(); err == nil && stat.ModTime().After(latest) {
+			latest = stat.ModTime()
+		}
+		return nil
+	})
+	source.Records = records
+	if records > 0 {
+		source.State = "available"
+	}
+	if !latest.IsZero() {
+		source.UpdatedAt = latest.UTC().Format(time.RFC3339)
+	}
+	if source.Title == "" {
+		source.Title = filepath.Base(directory)
+	}
+	return source
+}
+
+func officeHistoryFile(agent, name string) bool {
+	if name == "" || strings.HasPrefix(name, ".") {
+		return false
+	}
+	switch name {
+	case "auth.json", "config.json", "models.json", "settings.json", "state.json":
+		return false
+	}
+	if agent == "paseo" {
+		return strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".jsonl") || name == "config" || name == "session"
+	}
+	return strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".json") || strings.Contains(name, "session") || strings.Contains(name, "conversation") || strings.Contains(name, "transcript")
+}
+
+func officeDiscoverHistory(home, configDir, profile string) officeHistoryView {
+	roots := officeHistoryRoots(home, configDir, profile)
+	view := officeHistoryView{Version: 1, Sources: make([]officeHistorySource, 0, len(roots))}
+	for _, root := range roots {
+		view.Sources = append(view.Sources, officeHistorySourceView(root.agent, root.origin, root.directory, root.readOnly, root.canImport))
+	}
+	sort.SliceStable(view.Sources, func(i, j int) bool {
+		if view.Sources[i].Origin != view.Sources[j].Origin {
+			return view.Sources[i].Origin < view.Sources[j].Origin
+		}
+		return view.Sources[i].Directory < view.Sources[j].Directory
+	})
+	return view
+}
+
+func officeFindHistorySource(view officeHistoryView, id string) (officeHistorySource, bool) {
+	for _, source := range view.Sources {
+		if source.ID == id {
+			return source, true
+		}
+	}
+	return officeHistorySource{}, false
+}
+
+// Import only copies Paseo work records from a known legacy profile. It never
+// copies .codex/.claude auth, daemon config, keys, or running-session state.
+func officeImportHistory(source officeHistorySource, profile string) (int, error) {
+	if !source.CanImport || source.ReadOnly {
+		return 0, errors.New("此历史记录只支持查看，不能安全地原生续聊")
+	}
+	if filepath.Clean(source.Directory) == filepath.Clean(filepath.Join(profile, "work")) {
+		return 0, nil
+	}
+	if source.Origin != "paseo" || !strings.HasSuffix(filepath.Clean(source.Directory), string(filepath.Separator)+"work") {
+		return 0, errors.New("不支持导入此历史来源")
+	}
+	destination := filepath.Join(profile, "work")
+	if err := os.MkdirAll(destination, 0700); err != nil {
+		return 0, fmt.Errorf("创建本机历史目录失败: %w", err)
+	}
+	count := 0
+	entries, err := os.ReadDir(source.Directory)
+	if err != nil {
+		return 0, err
+	}
+	for _, entry := range entries {
+		sourcePath := filepath.Join(source.Directory, entry.Name())
+		destPath := filepath.Join(destination, entry.Name())
+		if _, err := os.Lstat(destPath); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return count, err
+		}
+		if err := officeCopyNoOverwrite(sourcePath, destPath); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
+}
+
+func officeCopyNoOverwrite(source, destination string) error {
+	info, err := os.Lstat(source)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("历史目录包含不支持的符号链接")
+	}
+	if info.IsDir() {
+		if err := os.Mkdir(destination, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		entries, err := os.ReadDir(source)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := officeCopyNoOverwrite(filepath.Join(source, entry.Name()), filepath.Join(destination, entry.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		return nil
+	}
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	_, err = io.Copy(output, input)
+	return err
+}
+
+func officeHistoryJSON(view officeHistoryView) []byte {
+	data, _ := json.Marshal(view)
+	return append(data, '\n')
+}

@@ -72,6 +72,106 @@ const paseoCompatibilityInjection = `<script>
       }
     });
   }
+  // Paseo's Electron-only project host exposes Browse through a desktop
+  // adapter. Runtime keeps the official form and forwards only that action to
+  // its trusted local parent, which opens the OS directory chooser.
+  const localCall = (type, detail = {}) => {
+    const requestId = crypto.randomUUID();
+    window.parent.postMessage({type, requestId, ...detail}, '*');
+    return requestId;
+  };
+  window.__ACU_RUNTIME_LOCAL__ = {
+    chooseFolder: initial => localCall('acu:office-folder-picker', {initial: initial || ''}),
+    discoverHistory: () => localCall('acu:office-history-discover'),
+    importHistory: sourceId => localCall('acu:office-history-import', {sourceId}),
+  };
+  const locationInput = () => [...document.querySelectorAll('input')].find(input => {
+    const text = [input.getAttribute('aria-label'), input.getAttribute('placeholder'), input.getAttribute('name'), input.getAttribute('id'), input.closest('label')?.textContent, input.parentElement?.textContent].join(' ').toLowerCase();
+    return /location|path|folder|目录|路径|位置/.test(text);
+  });
+  document.addEventListener('click', event => {
+    const button = event.target?.closest?.('button,[role="button"]');
+    const input = locationInput();
+    if (!button || !input) return;
+    const label = (button.textContent || '').trim().toLowerCase();
+    if (!/browse|浏览|选择文件夹|选择目录/.test(label)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    localCall('acu:office-folder-picker', {initial: input.value || ''});
+  }, true);
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || !event.data?.type?.startsWith('acu:office-') || !event.data.requestId) return;
+    if (event.data.type === 'acu:office-folder-picked' && event.data.path) {
+      const input = locationInput();
+      if (!input) return;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(input, event.data.path);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      input.dispatchEvent(new Event('change', {bubbles: true}));
+      input.dispatchEvent(new Event('blur', {bubbles: true}));
+    }
+    if (event.data.type === 'acu:office-history-discover-result') {
+      const old = document.querySelector('[data-acu-local-history]');
+      old?.remove();
+      const panel = document.createElement('section');
+      panel.dataset.acuLocalHistory = '1';
+      panel.style.cssText = 'position:fixed;z-index:2147483647;right:18px;bottom:18px;width:min(460px,calc(100vw - 36px));max-height:70vh;overflow:auto;padding:16px;background:var(--color-background,#fff);color:var(--color-foreground,#222);border:1px solid currentColor;border-radius:8px;box-shadow:0 12px 40px #0004';
+      const sources = Array.isArray(event.data.sources) ? event.data.sources : [];
+      const title = document.createElement('strong');
+      title.textContent = '本机历史';
+      panel.append(title);
+      if (!sources.length) {
+        const empty = document.createElement('p');
+        empty.textContent = '没有发现可用的本机历史目录。';
+        panel.append(empty);
+      }
+      for (const source of sources) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:10px';
+        const label = document.createElement('span');
+        const state = source.state === 'available' ? String(source.records || 0) + ' 条记录' : source.state === 'empty' ? '目录为空' : '未找到目录';
+        label.textContent = (source.agent || source.origin) + ' · ' + state + (source.readOnly ? ' · 只读' : '');
+        label.style.flex = '1';
+        row.append(label);
+        if (source.canImport && source.state === 'available') {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = '接回本机';
+          button.addEventListener('click', () => localCall('acu:office-history-import', {sourceId: source.id}));
+          row.append(button);
+        }
+        panel.append(row);
+      }
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '关闭';
+      close.style.marginTop = '14px';
+      close.addEventListener('click', () => panel.remove());
+      panel.append(close);
+      document.body.append(panel);
+    }
+    if (event.data.type === 'acu:office-history-import-result') {
+      const message = document.querySelector('[data-acu-local-history]');
+      if (message) {
+        const note = document.createElement('p');
+        note.textContent = event.data.error || '已接回 ' + (event.data.imported || 0) + ' 项本机记录。';
+        message.prepend(note);
+      }
+    }
+  });
+  const installHistoryEntry = () => {
+    if (document.querySelector('[data-acu-history-entry]')) return;
+    const trigger = [...document.querySelectorAll('button,[role="button"]')].find(button => /import session|导入会话/i.test(button.textContent || ''));
+    if (!trigger?.parentElement) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.acuHistoryEntry = '1';
+    button.textContent = '发现本机历史';
+    button.addEventListener('click', () => localCall('acu:office-history-discover'));
+    trigger.parentElement.append(button);
+  };
+  new MutationObserver(installHistoryEntry).observe(document.documentElement, {subtree: true, childList: true});
+  installHistoryEntry();
   const settingsKey = "@paseo:app-settings";
   const onboardingKey = "@paseo:onboarding";
   try {
@@ -466,6 +566,8 @@ func (b *officeBridge) call(ctx context.Context, root, scope string, config piCo
 type officeInput struct {
 	Action    string          `json:"action"`
 	Provider  string          `json:"provider"`
+	Initial   string          `json:"initial"`
+	SourceID  string          `json:"sourceId"`
 	ID        string          `json:"id"`
 	Model     string          `json:"model"`
 	Engine    string          `json:"engine"`
@@ -491,6 +593,32 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		host.office.mu.Unlock()
 		host.json(w, http.StatusOK, map[string]bool{"ok": true})
 		return
+	case "pick-folder":
+		if host.pickLocalDirectory == nil || !host.desktop {
+			host.json(w, http.StatusNotImplemented, map[string]string{"error": "本机文件夹选择器仅在 Runtime 桌面窗口中可用"})
+			return
+		}
+		initial := strings.TrimSpace(input.Initial)
+		if !filepath.IsAbs(initial) {
+			initial = ""
+		} else if info, err := os.Stat(initial); err != nil || !info.IsDir() {
+			initial = ""
+		}
+		folder, err := host.pickLocalDirectory(r.Context(), initial)
+		if err != nil {
+			host.json(w, http.StatusInternalServerError, map[string]string{"error": "无法打开本机文件夹选择器"})
+			return
+		}
+		if folder == "" {
+			host.json(w, http.StatusOK, map[string]any{"cancelled": true})
+			return
+		}
+		if !filepath.IsAbs(folder) {
+			host.json(w, http.StatusInternalServerError, map[string]string{"error": "文件夹路径无效"})
+			return
+		}
+		host.json(w, http.StatusOK, map[string]string{"path": filepath.Clean(folder)})
+		return
 	case "url", "send", "list", "get", "permission", "cancel", "folder":
 	default:
 		fail("未知操作")
@@ -505,10 +633,11 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	account := host.account.snapshot()
 	started := time.Now()
 	connection := host.connection(ctx)
+	localOnly := input.Action != "send"
 	if input.Action == "url" && input.Provider == "" {
 		input.Provider = connection.Provider
 	}
-	if account.Pending || account.Restoring || account.ConnectingKey || account.KeyRequired || input.Provider == "" {
+	if !localOnly && (account.Pending || account.Restoring || account.ConnectingKey || account.KeyRequired || input.Provider == "") {
 		fail("请先在工作台登录 ACU 或配置 API Key")
 		return
 	}
@@ -528,7 +657,11 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		cli <- cliProbe{path, time.Since(probeStart)}
 	}()
 	var masked string
-	config, err := host.gatewayConfig(ctx, input.Provider, &masked, connection)
+	config := piConfig{}
+	var err error
+	if input.Provider != "" {
+		config, err = host.gatewayConfig(ctx, input.Provider, &masked, connection)
+	}
 	configDuration := time.Since(started)
 	if err != nil {
 		fail(err.Error())
@@ -543,8 +676,14 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		fail(detail)
 		return
 	}
-	scope := officeProfileScope(account, input.Provider, masked)
-	root := filepath.Join(home, "ACURuntime", "office-v1", scope)
+	// Local history belongs to this OS user. Credentials and request routing stay
+	// in the current connection; they never participate in the profile path.
+	root := officeLocalProfile(home)
+	scope := "local"
+	if err := officePrepareLocalProfile(root, filepath.Dir(root)); err != nil {
+		fail(err.Error())
+		return
+	}
 	host.kernel.mu.Lock()
 	exe := host.kernel.exe
 	host.kernel.mu.Unlock()
@@ -564,7 +703,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current := host.account.snapshot()
-	if account.Identity != current.Identity || account.Selected != current.Selected || revision != host.office.revision.Load() {
+	if (!localOnly && (account.Identity != current.Identity || account.Selected != current.Selected)) || revision != host.office.revision.Load() {
 		fail("请在当前账户重新打开对话")
 		return
 	}

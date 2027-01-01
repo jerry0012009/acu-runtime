@@ -166,6 +166,19 @@ func runDesktop(ctx context.Context, host *server, origin string, inspectPort in
 		BackgroundColour: application.NewRGB(24, 25, 26),
 		Windows:          application.WindowsWindow{Theme: application.SystemDefault},
 	})
+	host.pickLocalDirectory = func(_ context.Context, initial string) (string, error) {
+		dialog := app.Dialog.OpenFile().
+			CanChooseFiles(false).
+			CanChooseDirectories(true).
+			CanCreateDirectories(true).
+			SetTitle("选择本机文件夹").
+			SetButtonText("选择此文件夹").
+			AttachToWindow(window)
+		if initial != "" {
+			dialog.SetDirectory(initial)
+		}
+		return dialog.PromptForSingleSelection()
+	}
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) { event.Cancel(); window.Hide() })
 	panel := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name: "acu-panel", Title: "ACU Runtime · 快捷面板", URL: origin + "/panel",

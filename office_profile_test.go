@@ -75,7 +75,7 @@ func TestOfficeProfileInitializesCodexPiAndKeepsUserFiles(t *testing.T) {
 }
 
 func TestPaseoCompatibilityInjectionKeepsUserThemeAndSkipsOnboarding(t *testing.T) {
-	for _, fragment := range []string{"@paseo:app-settings", `if (!stored.theme) stored.theme = "system"`, "@paseo:onboarding", "completedAt", "__ACU_RUNTIME_NATIVE__"} {
+	for _, fragment := range []string{"@paseo:app-settings", `if (!stored.theme) stored.theme = "system"`, "@paseo:onboarding", "completedAt", "__ACU_RUNTIME_NATIVE__", "acu:office-folder-picker", "发现本机历史", "只读"} {
 		if !strings.Contains(paseoCompatibilityInjection, fragment) {
 			t.Fatalf("compatibility injection missing %q", fragment)
 		}

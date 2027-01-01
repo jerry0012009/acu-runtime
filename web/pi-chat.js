@@ -17,6 +17,7 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
     timer = null;
     observer.disconnect();
     session?.controller?.abort();
+    if (session?.folderMessage) window.removeEventListener('message', session.folderMessage);
     if (session?.iframe) {
       request('/runtime/office', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'release', id:new URL(session.iframe.src).origin})}).catch(() => {});
     }
@@ -70,6 +71,24 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
         slot()?.replaceChildren();
         iframe.classList.add('loaded');
       });
+      current.folderMessage = event => {
+        if (event.source !== iframe.contentWindow || event.origin !== new URL(iframe.src).origin) return;
+        const message = event.data || {};
+        if (!['acu:office-folder-picker', 'acu:office-history-discover', 'acu:office-history-import'].includes(message.type)) return;
+        if (message.type === 'acu:office-folder-picker') {
+          request('/runtime/office', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'pick-folder', initial:message.initial || ''})})
+            .then(result => iframe.contentWindow?.postMessage({type:'acu:office-folder-picked', requestId:message.requestId, path:result.path || '', cancelled:!!result.cancelled}, event.origin))
+            .catch(error => iframe.contentWindow?.postMessage({type:'acu:office-folder-picked', requestId:message.requestId, error:error.message || '无法打开本机文件夹选择器'}, event.origin));
+          return;
+        }
+        const action = message.type === 'acu:office-history-discover' ? 'GET' : 'POST';
+        const options = {method:action, headers:{'Content-Type':'application/json'}};
+        if (action === 'POST') options.body = JSON.stringify({action:'import', sourceId:message.sourceId || ''});
+        request('/runtime/office/local', options)
+          .then(result => iframe.contentWindow?.postMessage({type:message.type + '-result', requestId:message.requestId, ...result}, event.origin))
+          .catch(error => iframe.contentWindow?.postMessage({type:message.type + '-result', requestId:message.requestId, error:error.message || '本机历史读取失败'}, event.origin));
+      };
+      window.addEventListener('message', current.folderMessage);
       position();
       app.after(iframe);
     } catch (error) {
@@ -82,8 +101,12 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
     const status = ui.status;
     const account = status?.account || {};
     const choice = activeChoice();
-    const ready = status?.ready && status.connection?.known && choice?.models?.length && !account.pending && !account.restoring;
-    const key = ready ? JSON.stringify([account.identity, account.selected, choice.id, choice.masked, choice.models, status.officeRevision]) : '';
+    // The local Paseo profile is readable without an ACU account. A selected
+    // connection still participates in the daemon key so actual sends use the
+    // current credential and restart only the transport, not local history.
+    const localReady = status?.desktop && status.ready && !account.pending && !account.restoring;
+    const ready = localReady && (!choice || choice.models?.length);
+    const key = ready ? choice ? JSON.stringify([account.identity, account.selected, choice.id, choice.masked, choice.models, status.officeRevision]) : JSON.stringify(['local', status.officeRevision]) : '';
     if (session?.key !== key) {
       reset();
       session = {key, provider:choice?.id};
