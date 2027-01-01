@@ -25,7 +25,7 @@ func TestPayloadVerifiedWithoutExecutingStagedApp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"ACU Runtime.exe", "kernel/acu-kernel.exe", "THIRD-PARTY-NOTICES.txt", "office/paseo.mjs", "office/bin/node.exe", "office/bin/codex.exe"} {
+	for _, name := range []string{"ACU Runtime.exe", "kernel/acu-kernel.exe", "THIRD-PARTY-NOTICES.txt", "office/paseo.mjs", "office/bin/node.exe"} {
 		entry, err := archive.Create(name)
 		if err != nil {
 			t.Fatal(err)
