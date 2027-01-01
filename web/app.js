@@ -233,7 +233,7 @@ async function refreshStatus(rescan, quiet) {
 function navigation() {
   return `<aside class="sidebar${ui.sidebarCollapsed ? ' sidebar-collapsed' : ''}" style="--acu-sidebar-width:${ui.sidebarWidth}px"><div class="brand-row"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a><button class="sidebar-toggle" type="button" data-action="toggle-sidebar" aria-label="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}" aria-expanded="${!ui.sidebarCollapsed}" title="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}">${ui.sidebarCollapsed ? '›' : '‹'}</button></div><div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-label="调整侧栏宽度" title="拖动调整侧栏宽度"></div>
     <nav aria-label="主导航">${[['overview', 'grid', '工作台'], ['conversation', 'chat', 'ACU对话'], ['work-review', 'clock', '工作回顾'], ['preferences', 'shield', '我的偏好'], ['usage', 'clock', '用量与费用'], ['routing', 'link', '请求记录'], ['settings', 'settings', '设置']].map(([page, glyph, label]) => `<button class="nav-item ${ui.page === page ? 'active' : ''}" data-page="${page}" ${ui.page === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</nav>
-    <div class="sidebar-bottom"><span class="sidebar-signature">LESS COST.<br>MORE POSSIBILITY.</span></div></aside>`;
+    <div class="sidebar-bottom"></div></aside>`;
 }
 
 function header(eyebrow, title, subtitle, action = '') {
@@ -371,7 +371,7 @@ function usageGuide() {
 }
 
 function overviewPage() {
-  return `${header('', '你的 Agent，一处管理。', '连接 ACU，继续用你熟悉的工具。', ui.status?.desktop ? '<button class="button secondary" data-action="show-panel">快捷面板</button>' : '')}
+  return `${header('', '工作台', '管理本机 Agent 接入与模型来源。', ui.status?.desktop ? '<button class="button secondary" data-action="show-panel">快捷面板</button>' : '')}
     <div id="home-preparation">${kernelBanner()}</div><div id="home-connection">${compactConnection()}</div>
     <div id="connection-manager" ${ui.connectionOpen ? '' : 'hidden'}>${ui.connectionOpen ? `<section class="panel setup-stage"><div class="manager-heading"><h2>管理连接</h2><button class="text-button" data-action="manage-connection">收起</button></div>${connectionContent()}</section>` : ''}</div>
     <div id="home-workbench">${usageGuide()}${agentsPage()}</div>`;
@@ -848,7 +848,7 @@ function agentCard(agent) {
   const loginButton = hasLoginModes ? `<button class="button secondary advanced-link" data-action="login-mode" data-agent-id="${agent.id}" ${disabled ? 'disabled' : ''}>登录方式</button>` : '';
   const loginHint = ready && hasLoginModes && agent.needsRepair && !agent.driftKind ? `<p class="agent-route login-hint">可以尝试切换登录方式。<button type="button" class="text-button" data-action="login-mode" data-agent-id="${agent.id}" data-login-from="alert" ${disabled ? 'disabled' : ''}>切换登录方式</button></p>` : '';
   const restartNotice = ready && agent.id === 'workbuddy' && agent.restartRequired ? `<div class="agent-restart-notice"><span>重启后生效</span><button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重启</button></div>` : '';
-  const headerState = ready && agent.id === 'workbuddy' && agent.connected ? `<div class="agent-header-actions"><span class="agent-state ${!agent.needsRepair ? 'route-on' : ''}">已连接</span>${restartNotice}</div>` : `<span class="agent-state ${ready && agent.connected && !agent.needsRepair ? 'route-on' : ''}">${state}</span>`;
+  const headerState = ready && agent.id === 'workbuddy' && agent.connected ? `<div class="agent-header-actions">${restartNotice}</div>` : `<span class="agent-state ${ready && agent.connected && !agent.needsRepair ? 'route-on' : ''}">${state}</span>`;
   return `<article class="agent-card compact-card routing-card ${agent.connected ? 'is-configured' : ''}" data-agent="${agent.id}"><div class="agent-card-top"><div class="agent-identity"><span class="agent-monogram ${agent.id}" aria-hidden="true">${({ codex: 'C', claude: '✳', workbuddy: 'W', hermes: 'H' })[agent.id] || 'A'}</span><h3>${escapeHTML(agent.name)}</h3></div>${headerState}</div>${routeButton}
     ${ready && (!agent.detected || agent.needsRepair) ? `<p class="agent-route">${route}</p>` : ''}
     ${loginHint}${agentModelSummary(agent, agent.connected ? `<button class="button secondary advanced-link" data-action="agent" data-agent-id="${agent.id}" ${disabled ? 'disabled' : ''}>高级配置</button>${loginButton}` : '')}<div class="agent-routing-actions">${agentUpdateControl(agent.id)}${ready && agent.restartRequired && agent.id !== 'workbuddy' ? `<button class="agent-restart-button" data-action="agent-restart" data-agent-id="${agent.id}">重新打开 ${escapeHTML(agent.name)}</button>` : ''}</div></article>`;
