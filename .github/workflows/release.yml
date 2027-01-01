@@ -232,6 +232,10 @@ jobs:
         run: |
           $env:ACU_OFFICE_DIR = (Resolve-Path -LiteralPath 'dist/windows-amd64/office').Path
           $env:ACU_OFFICE_NATIVE_FIXTURE = '1'
+          $codexFixture = Join-Path $env:RUNNER_TEMP 'acu-codex-fixture'
+          New-Item -ItemType Directory -Force -Path $codexFixture | Out-Null
+          Copy-Item -LiteralPath "$env:SystemRoot/System32/cmd.exe" -Destination (Join-Path $codexFixture 'codex.exe') -Force
+          $env:PATH = "$codexFixture;$env:PATH"
           go test -count=1 -run '^TestOffice(NativeBridge|PaseoConfigRefreshesPort)$' -v -timeout 3m .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify ChatGPT first installation on clean Windows
