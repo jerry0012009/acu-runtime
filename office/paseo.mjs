@@ -15,8 +15,18 @@ try {
   if(error.code!=='ENOENT') throw error
 }
 config.version??=1
+const defaultWorkspace=process.env.PASEO_DEFAULT_WORKSPACE
+if(defaultWorkspace) {
+  await fs.mkdir(defaultWorkspace,{recursive:true})
+  config.worktrees={...(config.worktrees||{})}
+  if(!config.worktrees.root) config.worktrees.root=defaultWorkspace
+}
 config.daemon={...(config.daemon||{}),listen:process.env.PASEO_LISTEN,mcp:{...(config.daemon?.mcp||{}),enabled:false},relay:{...(config.daemon?.relay||{}),enabled:false}}
+config.daemon.tools={...(config.daemon.tools||{}),enabled:config.daemon.tools?.enabled??true,groups:{...(config.daemon.tools?.groups||{})}}
+for(const name of ['orchestration','schedules','changeRequests','browser']) config.daemon.tools.groups[name]??=true
 config.daemon.mcp.injectIntoAgents=false
+config.agents={...(config.agents||{}),skills:{...(config.agents?.skills||{})}}
+config.agents.skills.selection??={mode:'all'}
 config.features={...(config.features||{}),webUi:{...(config.features?.webUi||{}),enabled:true}}
 const temporaryConfig=`${configPath}.${process.pid}.tmp`
 await fs.writeFile(temporaryConfig,JSON.stringify(config,null,2)+'\n',{mode:0o600})

@@ -1,0 +1,102 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestOfficeDefaultWorkspaceUsesDocumentsOrHomeFallback(t *testing.T) {
+	for _, name := range []string{"Documents", "文档"} {
+		home := t.TempDir()
+		if err := os.Mkdir(filepath.Join(home, name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if got := officeDefaultWorkspace(home); got != filepath.Join(home, name, "ACU对话") {
+			t.Fatalf("%s workspace: %q", name, got)
+		}
+	}
+	home := t.TempDir()
+	if got := officeDefaultWorkspace(home); got != filepath.Join(home, "ACU") {
+		t.Fatalf("fallback workspace: %q", got)
+	}
+}
+
+func TestOfficeProfileInitializesCodexPiAndKeepsUserFiles(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(t.TempDir(), "office-v1", "profile")
+	if err := os.WriteFile(filepath.Join(root, "placeholder"), []byte("x"), 0600); err == nil || !os.IsNotExist(err) {
+		t.Fatal("profile should start absent")
+	}
+	workspace, err := prepareOfficeProfile(root, home, "http://127.0.0.1:4317/v1", []string{"acu-runtime/acu-auto", "acu-runtime/gpt-6.2-astra"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workspace != filepath.Join(home, "ACU") {
+		t.Fatalf("workspace: %q", workspace)
+	}
+	for _, path := range []string{
+		filepath.Join(root, ".codex"), filepath.Join(root, ".codex", "config.toml"), filepath.Join(root, ".codex", "auth.json"),
+		filepath.Join(root, ".pi", "models.json"), filepath.Join(root, ".pi", "settings.json"), workspace,
+	} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("missing %s: %v", path, err)
+		}
+	}
+	config, err := os.ReadFile(filepath.Join(root, ".codex", "config.toml"))
+	if err != nil || !strings.Contains(string(config), "127.0.0.1:4317/v1") {
+		t.Fatalf("Codex config: %v %s", err, config)
+	}
+	models, err := os.ReadFile(filepath.Join(root, ".pi", "models.json"))
+	if err != nil || !strings.Contains(string(models), "gpt-6.2-astra") {
+		t.Fatalf("Pi model catalog lacks GPT: %v %s", err, models)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".codex", "config.toml"), []byte("user-config"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareOfficeProfile(root, home, "http://127.0.0.1:9999/v1", []string{"acu-runtime/gpt-new"}); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := os.ReadFile(filepath.Join(root, ".codex", "config.toml"))
+	if err != nil || string(kept) != "user-config" {
+		t.Fatalf("user Codex config was overwritten: %q", kept)
+	}
+	var catalog map[string]any
+	if err := json.Unmarshal(models, &catalog); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPaseoCompatibilityInjectionKeepsUserThemeAndSkipsOnboarding(t *testing.T) {
+	for _, fragment := range []string{"@paseo:app-settings", `theme = "zinc"`, "@paseo:onboarding", "completedAt", "__ACU_RUNTIME_NATIVE__"} {
+		if !strings.Contains(paseoCompatibilityInjection, fragment) {
+			t.Fatalf("compatibility injection missing %q", fragment)
+		}
+	}
+}
+
+func TestOfficeCodexPathPrefersBundledAndExplainsMissingInstall(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bundled := filepath.Join(bin, name)
+	if err := os.WriteFile(bundled, []byte("fixture"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := officeCodexPath(dir); err != nil || got != bundled {
+		t.Fatalf("bundled Codex path: %q, %v", got, err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, err := officeCodexPath(t.TempDir()); err == nil || !strings.Contains(err.Error(), "加入 PATH") {
+		t.Fatalf("missing Codex error: %v", err)
+	}
+}
