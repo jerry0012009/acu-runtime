@@ -157,6 +157,12 @@ func officeCodexPath(dir string) (string, error) {
 	if runtime.GOOS == "windows" {
 		names = []string{"codex.exe", "codex.cmd", "codex"}
 	}
+	if configured := strings.TrimSpace(os.Getenv("ACU_CODEX_PATH")); configured != "" {
+		if validCodexExecutable(configured) {
+			return configured, nil
+		}
+		return "", fmt.Errorf("Magpie 管理的 Codex CLI 不可用: %s", configured)
+	}
 	for _, name := range names {
 		if system, err := exec.LookPath(name); err == nil {
 			return system, nil
