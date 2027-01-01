@@ -50,7 +50,7 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
       iframe.className = 'paseo-ui';
       iframe.name = 'acu-chat';
       iframe.title = 'ACU 对话';
-      iframe.src = result.url + '/';
+      iframe.src = result.url + '/' + (result.frameToken ? '#acu=' + result.frameToken : '');
       iframe.setAttribute('allow', 'clipboard-read; clipboard-write; microphone');
       iframe.addEventListener('load', () => {
         if (session !== current) return;
