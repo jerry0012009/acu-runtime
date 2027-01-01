@@ -52,6 +52,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -v -run '^TestSetupWithLockedInstalledFile$' .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $codexFixture = Join-Path $env:RUNNER_TEMP 'acu-codex-fixture'
+          New-Item -ItemType Directory -Force -Path $codexFixture | Out-Null
+          Copy-Item -LiteralPath "$env:SystemRoot/System32/cmd.exe" -Destination (Join-Path $codexFixture 'codex.exe') -Force
+          $env:PATH = "$codexFixture;$env:PATH"
           ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -CheckProgress -ScreenshotPath "$env:RUNNER_TEMP/acu-runtime-installer-progress.png"
           $env:ACU_OFFICE_DIR = Join-Path $env:LOCALAPPDATA 'Programs/ACU Runtime/office'
           $env:ACU_OFFICE_NATIVE_FIXTURE = '1'
