@@ -70,6 +70,11 @@ func TestOfficialChatGPTInstallSmoke(t *testing.T) {
 		}
 		host := &server{}
 		installed, err := host.verifyDesktopUpdate(ctx, "chatgpt", target)
+		for attempt := 1; err != nil && attempt <= 2 && ctx.Err() == nil; attempt++ {
+			t.Logf("Appx version readback failed after registration: %v; retry %d/2", err, attempt)
+			time.Sleep(2 * time.Second)
+			installed, err = host.verifyDesktopUpdate(ctx, "chatgpt", target)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
