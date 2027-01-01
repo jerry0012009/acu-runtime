@@ -25,16 +25,19 @@ import (
 )
 
 type officeBridge struct {
-	mu       sync.Mutex
-	scope    string
-	stdin    io.WriteCloser
-	done     chan struct{}
-	cmd      *exec.Cmd
-	proxy    *http.Server
-	listener net.Listener
-	url      string
-	gateway  string
-	models   []string
+	mu          sync.Mutex
+	scope       string
+	stdin       io.WriteCloser
+	done        chan struct{}
+	cmd         *exec.Cmd
+	proxy       *http.Server
+	listener    net.Listener
+	url         string
+	gateway     string
+	models      []string
+	codexPath   string
+	configHash  string
+	startedHash string
 }
 
 const paseoCompatibilityInjection = `<script>
@@ -107,6 +110,8 @@ func (b *officeBridge) setConfig(config piConfig) {
 	b.mu.Lock()
 	b.gateway = config.BaseURL
 	b.models = append([]string(nil), config.Models...)
+	b.codexPath = config.CodexPath
+	b.configHash = officeConfigHash(config)
 	b.mu.Unlock()
 }
 
@@ -148,18 +153,55 @@ func officeDir() string {
 }
 
 func officeCodexPath(dir string) (string, error) {
-	name := "codex"
+	names := []string{"codex"}
 	if runtime.GOOS == "windows" {
-		name += ".exe"
+		names = []string{"codex.exe", "codex.cmd", "codex"}
 	}
-	bundled := filepath.Join(dir, "bin", name)
-	if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
-		return bundled, nil
+	for _, name := range names {
+		if system, err := exec.LookPath(name); err == nil {
+			return system, nil
+		}
 	}
-	if system, err := exec.LookPath(name); err == nil {
-		return system, nil
+	for _, name := range names {
+		for _, candidate := range officeCodexCandidates(dir, name) {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate, nil
+			}
+		}
 	}
-	return "", fmt.Errorf("未找到 Codex CLI。请重新安装 ACU Runtime（安装包会随附 Codex），或先安装 Codex CLI 并将其加入 PATH 后重试")
+	return "", fmt.Errorf("未找到可用的 Codex CLI。请先在 Magpie 中安装或更新 Codex CLI 后重试")
+}
+
+func officeCodexCandidates(dir, name string) []string {
+	home, _ := os.UserHomeDir()
+	local := os.Getenv("LOCALAPPDATA")
+	if local == "" {
+		local = filepath.Join(home, "AppData", "Local")
+	}
+	var candidates []string
+	if runtime.GOOS == "windows" {
+		for _, base := range []string{
+			filepath.Join(local, "Programs", "Codex"),
+			filepath.Join(local, "Programs", "OpenAI", "Codex"),
+			filepath.Join(local, "Microsoft", "WinGet", "Packages"),
+			filepath.Join(os.Getenv("APPDATA"), "npm"),
+		} {
+			candidates = append(candidates, filepath.Join(base, name), filepath.Join(base, "codex.cmd"))
+		}
+	} else {
+		candidates = append(candidates,
+			filepath.Join(home, ".local", "bin", name),
+			filepath.Join(home, ".npm-global", "bin", name),
+			filepath.Join(home, ".volta", "bin", name),
+			filepath.Join("/opt", "homebrew", "bin", name),
+			filepath.Join("/usr", "local", "bin", name),
+		)
+	}
+	return candidates
+}
+
+func officeConfigHash(config piConfig) string {
+	return officeReceipt(config.BaseURL + "\x00" + config.CodexPath + "\x00" + strings.Join(config.Models, "\x00"))
 }
 
 type officeStartupOutput struct {
@@ -209,10 +251,15 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	if _, err := officeCodexPath(dir); err != nil {
-		if _, nodeErr := os.Stat(filepath.Join(dir, "bin", name)); nodeErr == nil {
+	codexPath := b.codexPath
+	if codexPath == "" {
+		codexPath, err = officeCodexPath(dir)
+		if err != nil {
 			return err
 		}
+	}
+	if info, statErr := os.Stat(codexPath); statErr != nil || info.IsDir() {
+		return fmt.Errorf("Magpie 管理的 Codex CLI 不可用，请先在 Magpie 中修复或更新 Codex CLI")
 	}
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -271,7 +318,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"),
 		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
 		"CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"),
-		"PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"PATH="+filepath.Dir(codexPath)+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"PASEO_HOME="+root, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+destination.Addr().String(),
 		"PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0",
 		"PASEO_DEFAULT_WORKSPACE="+workspace,
@@ -313,6 +360,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 			response.Body.Close()
 			if response.StatusCode == http.StatusOK {
 				b.proxy, b.listener, b.url = server, proxyListener, "http://"+proxyListener.Addr().String()
+				b.startedHash = b.configHash
 				go server.Serve(proxyListener)
 				started = true
 				return nil
@@ -344,7 +392,7 @@ func (b *officeBridge) call(ctx context.Context, root, scope string) (map[string
 		default:
 		}
 	}
-	if b.cmd == nil || b.scope != scope {
+	if b.cmd == nil || b.scope != scope || b.startedHash != b.configHash {
 		if err := b.start(ctx, root, scope); err != nil {
 			return nil, fmt.Errorf("ACU 对话启动失败: %w", err)
 		}
@@ -391,6 +439,9 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(err.Error())
 		return
+	}
+	if config.CodexPath == "" {
+		config.CodexPath = host.officeCodexPath(ctx)
 	}
 	host.office.setGateway(config.BaseURL)
 	home, err := os.UserConfigDir()

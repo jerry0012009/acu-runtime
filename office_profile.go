@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -58,11 +59,23 @@ func officeWriteIfMissing(path string, data []byte, mode os.FileMode) error {
 	return nil
 }
 
-func officeSyncCodexProfile(root, gateway string) error {
+func officeSyncCodexProfile(root, gateway string, models []string) error {
 	if gateway == "" {
 		return nil
 	}
-	config := fmt.Sprintf("model_provider = \"acu-runtime\"\n\n[model_providers.acu-runtime]\nname = \"ACU Runtime\"\nbase_url = \"%s\"\nwire_api = \"responses\"\nenv_key = \"OPENAI_API_KEY\"\n", gateway)
+	modelIDs := officeCodexModelIDs(models)
+	if len(modelIDs) == 0 {
+		return errors.New("ACU 尚未提供可用 Codex 模型")
+	}
+	catalogPath := filepath.Join(root, ".codex", "models.json")
+	catalog, err := json.Marshal(map[string]any{"models": officeCodexCatalog(modelIDs)})
+	if err != nil {
+		return fmt.Errorf("生成 Codex 模型目录失败: %w", err)
+	}
+	if err := os.WriteFile(catalogPath, append(catalog, '\n'), 0600); err != nil {
+		return fmt.Errorf("同步 Codex 模型目录失败: %w", err)
+	}
+	config := fmt.Sprintf("model_provider = \"acu-runtime\"\nmodel = %s\nmodel_catalog_json = %s\n\n[model_providers.acu-runtime]\nname = \"ACU Runtime\"\nbase_url = %s\nwire_api = \"responses\"\nenv_key = \"OPENAI_API_KEY\"\n", strconv.Quote(modelIDs[0]), strconv.Quote(catalogPath), strconv.Quote(gateway))
 	configPath := filepath.Join(root, ".codex", "config.toml")
 	if data, err := os.ReadFile(configPath); err == nil {
 		if strings.Contains(string(data), `model_provider = "acu-runtime"`) {
@@ -82,6 +95,38 @@ func officeSyncCodexProfile(root, gateway string) error {
 		return fmt.Errorf("同步 Codex 凭据失败: %w", err)
 	}
 	return nil
+}
+
+func officeCodexModelIDs(models []string) []string {
+	seen := map[string]bool{}
+	ids := make([]string, 0, len(models))
+	for _, model := range models {
+		model = strings.TrimSpace(model)
+		if provider, id, ok := strings.Cut(model, "/"); ok && provider != "" {
+			model = id
+		}
+		if model != "" && !seen[model] {
+			seen[model] = true
+			ids = append(ids, model)
+		}
+	}
+	return ids
+}
+
+func officeCodexCatalog(ids []string) []map[string]any {
+	models := make([]map[string]any, 0, len(ids))
+	for index, id := range ids {
+		models = append(models, map[string]any{
+			"slug": id, "display_name": id, "description": "ACU Runtime 模型",
+			"default_reasoning_level": "medium", "supported_reasoning_levels": []map[string]string{{"effort": "low", "description": "较快"}, {"effort": "medium", "description": "平衡"}, {"effort": "high", "description": "深入"}},
+			"shell_type": "shell_command", "visibility": "list", "supported_in_api": true, "priority": index + 1,
+			"availability_nux": nil, "upgrade": nil, "base_instructions": "", "supports_reasoning_summaries": true,
+			"support_verbosity": false, "default_verbosity": nil, "apply_patch_tool_type": nil, "web_search_tool_type": "text",
+			"truncation_policy": map[string]any{"mode": "tokens", "limit": 10000}, "supports_parallel_tool_calls": true,
+			"experimental_supported_tools": []string{}, "input_modalities": []string{"text", "image"}, "supports_search_tool": false,
+		})
+	}
+	return models
 }
 
 func officeSyncPiProfile(root, gateway string, models []string) error {
@@ -159,7 +204,7 @@ func prepareOfficeProfile(root, home, gateway string, models []string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if err := officeSyncCodexProfile(root, gateway); err != nil {
+	if err := officeSyncCodexProfile(root, gateway, models); err != nil {
 		return "", err
 	}
 	if err := officeSyncPiProfile(root, gateway, models); err != nil {

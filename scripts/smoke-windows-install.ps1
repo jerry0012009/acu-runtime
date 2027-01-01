@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Installer, [string]$PreviousInstaller, [string]$PreviousVersion = '0.1.70', [string]$Version, [switch]$LegacyInstaller, [switch]$ExerciseLocks, [switch]$CheckProgress)
+param([Parameter(Mandatory=$true)][string]$Installer, [string]$PreviousInstaller, [string]$PreviousVersion = '0.1.70', [string]$Version, [string]$ScreenshotPath, [switch]$LegacyInstaller, [switch]$ExerciseLocks, [switch]$CheckProgress)
 $ErrorActionPreference = 'Stop'
 $target = Join-Path $env:LOCALAPPDATA 'Programs/ACU Runtime'
 if (Test-Path -LiteralPath $target) { throw 'Clean runner required: Runtime already exists' }
@@ -133,6 +133,18 @@ $origin = $null
             Start-Sleep -Milliseconds 100
         } until ($setup.HasExited -or $started.Elapsed.TotalSeconds -gt 15)
         if ($setup.MainWindowTitle -notlike 'ACU Runtime *') { throw 'Native Setup progress window was not shown' }
+        if ($ScreenshotPath) {
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -AssemblyName System.Windows.Forms
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bitmap = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bitmap.Save($ScreenshotPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $graphics.Dispose()
+            $bitmap.Dispose()
+            Write-Output "Setup screenshot: $ScreenshotPath"
+        }
         Write-Output 'Native Setup progress window visible'
     }
     if (!$setup.WaitForExit(90000)) {

@@ -21,7 +21,7 @@ jobs:
       - name: Verify web UI with mocked Runtime APIs
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/acu-preference-browser" playwright
+          npm install --prefix "$RUNNER_TEMP/acu-preference-browser" playwright@1.66.1
           node "$RUNNER_TEMP/acu-preference-browser/node_modules/playwright/cli.js" install --with-deps chromium
           export PLAYWRIGHT_MODULE="$RUNNER_TEMP/acu-preference-browser/node_modules/playwright"
           export ACU_TEST_WORKSPACE="$RUNNER_TEMP/acu-preference-browser"
@@ -149,7 +149,7 @@ jobs:
       - name: Install Playwright and Chromium for desktop smoke tests
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/acu-preference-browser" playwright
+          npm install --prefix "$RUNNER_TEMP/acu-preference-browser" playwright@1.66.1
           node "$RUNNER_TEMP/acu-preference-browser/node_modules/playwright/cli.js" install chromium
       - name: Verify released TapNow ZIP identities and native connection
         env:
@@ -252,7 +252,6 @@ jobs:
           arch=$(go env GOARCH)
           app="$PWD/dist/darwin-$arch/ACU Runtime.app/Contents"
           test -x "$app/Resources/office/bin/node"
-          test -x "$app/Resources/office/bin/codex"
           test -x "$app/Resources/office/node_modules/@anthropic-ai/claude-agent-sdk-darwin-$([[ "$arch" == arm64 ]] && echo arm64 || echo x64)/claude"
           export ACU_KERNEL_PATH="$app/MacOS/kernel/acu-kernel"
           export ACU_OFFICE_DIR="$app/Resources/office"

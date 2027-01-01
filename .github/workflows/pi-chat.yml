@@ -33,6 +33,6 @@ jobs:
         with:
           node-version: '22'
       - run: |
-          npm install --prefix "$RUNNER_TEMP/browser" playwright
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.66.1
           node "$RUNNER_TEMP/browser/node_modules/playwright/cli.js" install --with-deps chromium --only-shell
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/browser/node_modules/playwright" node scripts/test-conversation-navigation.cjs

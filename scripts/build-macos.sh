@@ -40,7 +40,6 @@ stage="$PWD/office/stage.mjs"
     npm ci --ignore-scripts --no-bin-links --no-audit --no-fund
     node "$stage" darwin "$arch"
     ./bin/node --version
-    ./bin/codex --version
     node_modules/@anthropic-ai/claude-agent-sdk-darwin-*/claude --version
     node --check paseo.mjs
     test -f node_modules/@getpaseo/server/dist/server/web-ui/index.html

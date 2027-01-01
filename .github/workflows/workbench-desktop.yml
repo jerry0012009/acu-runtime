@@ -55,7 +55,7 @@ jobs:
         run: |
           go test -c -tags desktop,production -o "$env:RUNNER_TEMP/workbench-native-smoke.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm install --prefix "$env:RUNNER_TEMP/acu-workbench" playwright
+          npm install --prefix "$env:RUNNER_TEMP/acu-workbench" playwright@1.66.1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:PLAYWRIGHT_MODULE = "$env:RUNNER_TEMP/acu-workbench/node_modules/playwright"
           $env:ACU_TEST_WORKSPACE = "$env:RUNNER_TEMP/acu-workbench"

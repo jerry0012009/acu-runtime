@@ -34,7 +34,7 @@ try {
         & node (Join-Path $root 'office/stage.mjs') win32 x64
         if ($LASTEXITCODE -ne 0) { throw 'Office runtime staging failed' }
     } finally { Pop-Location }
-    foreach ($required in @('paseo.mjs', 'bin/node.exe', 'bin/codex.exe', 'node_modules/@getpaseo/server/dist/server/web-ui/index.html')) {
+    foreach ($required in @('paseo.mjs', 'bin/node.exe', 'node_modules/@getpaseo/server/dist/server/web-ui/index.html')) {
         if (!(Test-Path -LiteralPath (Join-Path $office $required) -PathType Leaf)) { throw "Missing staged Office file: $required" }
     }
     $claude = Get-ChildItem -LiteralPath (Join-Path $office 'node_modules/@anthropic-ai') -Filter 'claude.exe' -File -Recurse | Select-Object -First 1

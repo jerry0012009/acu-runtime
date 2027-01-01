@@ -1,13 +1,13 @@
 # ACU Office
 
-基于 Runtime 0.1.205、Magpie 0.1.7559 和 Paseo 0.23.2。Office 随 macOS arm64/amd64 和 Windows amd64 正式安装包发布，保留本地会话文件。
+基于 Runtime 0.1.206、Magpie 0.1.7559 和 Paseo 0.23.2。Office 随 macOS arm64/amd64 和 Windows amd64 正式安装包发布，保留本地会话文件。
 
 ## 使用和边界
 
 - 工作台登录或配置 ACU，打开「ACU对话」。新建会话时选择助手和已启用的模型，发送后会话固定该组合。一次最多 6 个附件，共 12 MiB。文件可从「查看文件」打开。最近一页显示最多 160 条事件。
-- Runtime 通过本地兼容层启动 Paseo 原生 Web UI 和 daemon，使用隔离的 HOME、随机回环密码和服务端 bearer 反代，不改写用户原来的 Claude Code / Codex 配置。中继、MCP、语音自动下载和远程入口默认关闭；ACU 网关地址以受控环境变量注入 Paseo agent。退出登录后关闭本地 daemon。
+- Runtime 通过本地兼容层启动 Paseo 原生 Web UI 和 daemon，使用隔离的 HOME、随机回环密码和服务端 bearer 反代，不改写用户原来的 Claude Code / Codex 配置。Codex 复用 Magpie 管理的本机 CLI，并将当前 Magpie 已启用模型写入隔离的 `model_catalog_json`。中继、MCP、语音自动下载和远程入口默认关闭；ACU 网关地址以受控环境变量注入 Paseo agent。退出登录后关闭本地 daemon。
 - 默认数据位于系统用户配置目录的 ACURuntime/office-v1。消息、附件和本机代理会话为本地明文。独立目录不构成操作系统安全沙箱。预览请使用测试账号和非敏感材料，核对工具授权后再放行。模型处理需要把内容发至所选供应商。
-- Paseo 代码采用 Apache-2.0。打包的 Agent、SDK、内核等依各自许可。正式商用分发前核对第三方授权、模型服务协议和二进制分发许可。
+- Paseo 代码采用 Apache-2.0。打包的 Agent、SDK、内核等依各自许可，Codex CLI 由 Magpie 原渠道管理。正式商用分发前核对第三方授权、模型服务协议和二进制分发许可。
 
 ## 构建
 

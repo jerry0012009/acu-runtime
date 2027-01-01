@@ -220,8 +220,16 @@ func TestPiSessionBoundary(t *testing.T) {
 	}
 }
 
+func TestPiModelOrderPutsACUAutoFirst(t *testing.T) {
+	models := piModelOrder([]string{"gpt-6.2-sol", "acu-auto", "acu-auto", "gpt-6.2-astra"})
+	want := []string{"acu-auto", "gpt-6.2-sol", "gpt-6.2-astra"}
+	if !slices.Equal(models, want) {
+		t.Fatalf("Pi model order = %v, want %v", models, want)
+	}
+}
+
 func TestPiSyncPreservesUserChoices(t *testing.T) {
-	config := piConfig{"http://127.0.0.1:3425/v1", []string{"acu/auto"}}
+	config := piConfig{BaseURL: "http://127.0.0.1:3425/v1", Models: []string{"acu/auto"}}
 	current := piProvider{ID: "managed", VendorKey: piVendor, Enabled: true, HasSecret: true, BaseURL: config.BaseURL, APIStyle: "chat_completions", AuthKind: "api_key_and_base_url", Models: []map[string]any{{"id": "acu/auto", "alias": "my alias"}}}
 	revisions := 0
 	call := func(method string, params, out any) error {
@@ -287,11 +295,11 @@ func TestPiOfficialClient(t *testing.T) {
 		t.Skip("requires an official PI-Desktop installation or host-core")
 	}
 	dir, project := t.TempDir(), t.TempDir()
-	config := piConfig{"http://127.0.0.1:3425/v1", []string{"acu-runtime/acu-auto", "acu-runtime/other"}}
+	config := piConfig{BaseURL: "http://127.0.0.1:3425/v1", Models: []string{"acu-runtime/acu-auto", "acu-runtime/other"}}
 	var id, sessionID string
 	for i := range 3 {
 		if i == 2 {
-			config = piConfig{"http://127.0.0.1:5000/v1", []string{"another/new"}}
+			config = piConfig{BaseURL: "http://127.0.0.1:5000/v1", Models: []string{"another/new"}}
 		}
 		err := withPiCore(t.Context(), app, dir, func(call piCall) error {
 			if i == 0 {
