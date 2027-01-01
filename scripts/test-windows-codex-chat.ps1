@@ -143,7 +143,7 @@ try {
     Start-Process explorer.exe -ArgumentList 'shell:AppsFolder\OpenAI.Codex_2p2nqsd0c76g0!App'
     $deadline = (Get-Date).AddSeconds(120)
     $visited = @{}
-    $roleSelected = $false
+    $roleAttempts = 0
     $newChat = $null
     $emptyComposer = $null
     $lastPage = ''
@@ -182,16 +182,16 @@ try {
             continue
         }
         if ($page -eq 'work') {
-            if (!$roleSelected) {
+            $forward = @($buttons | Where-Object { $_.Current.Name -ceq 'Continue' })
+            if ($roleAttempts -gt 0 -and $forward.Count -eq 1) {
+                Invoke-OnboardingStep $forward[0] 'continue-work'
+            } elseif ($roleAttempts -lt 3 -and !$visited.ContainsKey('continue-work')) {
                 $role = $controls | Where-Object { $_.Current.Name -ceq 'Engineering' -and !$_.Current.IsOffscreen } | Select-Object -First 1
                 if (!$role) { continue }
                 Select-FixtureRole $role
-                $roleSelected = $true
-                Write-Output 'Selected Engineering on disposable desktop onboarding'
-                continue
+                $roleAttempts++
+                Write-Output "Selected Engineering on disposable desktop onboarding (attempt $roleAttempts)"
             }
-            $forward = @($buttons | Where-Object { $_.Current.Name -ceq 'Continue' })
-            if ($forward.Count -eq 1) { Invoke-OnboardingStep $forward[0] 'continue-work' }
             continue
         }
         if ($visited.ContainsKey('skip-tour') -and !$visited.ContainsKey('go-to-chatgpt')) { continue }
