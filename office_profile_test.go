@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -128,5 +129,57 @@ func TestOfficeCodexPathPrefersBundledAndExplainsMissingInstall(t *testing.T) {
 		return
 	} else if !strings.Contains(err.Error(), "Magpie") {
 		t.Fatalf("missing Codex error: %v", err)
+	}
+}
+
+func TestOfficeCodexBridgeWidensThreadListWithoutChangingOtherRequests(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the launcher integration uses a POSIX fixture")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required for the local Codex bridge integration")
+	}
+	root := t.TempDir()
+	real := filepath.Join(root, "real-codex")
+	if err := os.WriteFile(real, []byte("#!/bin/sh\nwhile IFS= read -r line; do printf '%s\\n' \"$line\"; done\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	bridge, err := officePrepareCodexBridge(root, real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(bridge, "codex")
+	command := exec.Command(launcher, "app-server")
+	command.Env = append(os.Environ(), "ACU_CODEX_REAL_PATH="+real, "ACU_OFFICE_NODE="+node)
+	command.Stdin = strings.NewReader(`{"id":1,"method":"thread/list","params":{"cwd":"/tmp/project"}}` + "\n" + `{"id":2,"method":"thread/read","params":{"threadId":"keep"}}` + "\n")
+	out, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("bridge output lines = %d: %s", len(lines), out)
+	}
+	var widened, untouched map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &widened); err != nil {
+		t.Fatal(err)
+	}
+	params, ok := widened["params"].(map[string]any)
+	if !ok {
+		t.Fatalf("thread/list params missing: %s", lines[0])
+	}
+	kinds, ok := params["sourceKinds"].([]any)
+	if !ok || len(kinds) != 4 {
+		t.Fatalf("sourceKinds = %#v", params["sourceKinds"])
+	}
+	if providers, ok := params["modelProviders"].([]any); !ok || len(providers) != 0 {
+		t.Fatalf("modelProviders = %#v", params["modelProviders"])
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &untouched); err != nil {
+		t.Fatal(err)
+	}
+	if got := untouched["params"].(map[string]any)["threadId"]; got != "keep" {
+		t.Fatalf("non-list request changed: %s", lines[1])
 	}
 }

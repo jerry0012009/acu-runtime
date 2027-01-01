@@ -349,6 +349,97 @@ func officeCodexCandidates(dir, name string) []string {
 	return candidates
 }
 
+// officeCodexBridgeScript is a deliberately small app-server transport shim.
+// Paseo 0.23.2 does not expose sourceKinds on its thread/list request, while
+// Codex defaults that request to only cli/vscode sources.  Keep the workaround
+// outside Paseo and Codex: the shim changes only that request's selection
+// parameters and forwards every other byte and process argument unchanged.
+const officeCodexBridgeScript = `import { spawn } from "node:child_process";
+
+const executable = process.env.ACU_CODEX_REAL_PATH;
+if (!executable) {
+  console.error("ACU_CODEX_REAL_PATH is required");
+  process.exit(127);
+}
+
+const child = spawn(executable, process.argv.slice(2), {
+  env: process.env,
+  shell: process.platform === "win32",
+  stdio: ["pipe", "pipe", "inherit"],
+});
+child.on("error", error => {
+  console.error(error?.message || String(error));
+  process.exitCode = 127;
+});
+child.stdout.on("data", chunk => process.stdout.write(chunk));
+child.on("close", (code, signal) => {
+  if (signal) process.kill(process.pid, signal);
+  else process.exitCode = code ?? 0;
+});
+
+let pending = "";
+const sourceKinds = ["cli", "vscode", "exec", "appServer"];
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => {
+  pending += chunk;
+  for (;;) {
+    const newline = pending.indexOf("\n");
+    if (newline < 0) break;
+    const line = pending.slice(0, newline);
+    pending = pending.slice(newline + 1);
+    let outgoing = line;
+    try {
+      const request = JSON.parse(line);
+      if (request?.method === "thread/list" && request.params && typeof request.params === "object" && !Array.isArray(request.params)) {
+        const params = { ...request.params };
+        const existing = Array.isArray(params.sourceKinds) ? params.sourceKinds : [];
+        params.sourceKinds = [...new Set([...existing, ...sourceKinds])];
+        // An empty list is Codex's documented "default provider only" mode;
+        // an explicit empty array asks for every configured model provider.
+        params.modelProviders = [];
+        outgoing = JSON.stringify({ ...request, params });
+      }
+    } catch (_) {
+      // App-server uses JSONL. Preserve unknown/non-JSON lines for forwards
+      // compatibility with older CLIs and diagnostics.
+    }
+    child.stdin.write(outgoing + "\n");
+  }
+});
+process.stdin.on("end", () => {
+  if (pending) child.stdin.write(pending);
+  child.stdin.end();
+});
+`
+
+func officePrepareCodexBridge(root, realPath string) (string, error) {
+	if strings.TrimSpace(realPath) == "" {
+		return "", nil
+	}
+	directory := filepath.Join(root, ".acu-codex-bridge")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return "", fmt.Errorf("创建 Codex 本机会话兼容目录失败: %w", err)
+	}
+	script := filepath.Join(directory, "codex-bridge.mjs")
+	if err := officeWriteIfMissing(script, []byte(officeCodexBridgeScript), 0700); err != nil {
+		return "", fmt.Errorf("写入 Codex 本机会话兼容脚本失败: %w", err)
+	}
+	if runtime.GOOS == "windows" {
+		launcher := filepath.Join(directory, "codex.cmd")
+		content := []byte("@echo off\r\n\"%ACU_OFFICE_NODE%\" \"%~dp0codex-bridge.mjs\" %*\r\n")
+		if err := officeWriteIfMissing(launcher, content, 0700); err != nil {
+			return "", fmt.Errorf("写入 Codex 本机启动器失败: %w", err)
+		}
+	} else {
+		launcher := filepath.Join(directory, "codex")
+		content := []byte("#!/bin/sh\nexec \"$ACU_OFFICE_NODE\" \"$(dirname \"$0\")/codex-bridge.mjs\" \"$@\"\n")
+		if err := officeWriteIfMissing(launcher, content, 0700); err != nil {
+			return "", fmt.Errorf("写入 Codex 本机启动器失败: %w", err)
+		}
+	}
+	return directory, nil
+}
+
 func officeConfigHash(config piConfig) string {
 	return officeReceipt(config.BaseURL + "\x00" + config.CodexPath + "\x00" + strings.Join(config.Models, "\x00"))
 }
@@ -406,9 +497,21 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		return fmt.Errorf("启动 ACU 对话运行环境失败: %w", statErr)
 	}
 	searchPath := os.Getenv("PATH")
-	if validCodexExecutable(b.codexPath) {
-		searchPath = filepath.Dir(b.codexPath) + string(os.PathListSeparator) + searchPath
+	codexBridge, err := officePrepareCodexBridge(root, b.codexPath)
+	if err != nil {
+		return err
 	}
+	pathEntries := make([]string, 0, 3)
+	if codexBridge != "" {
+		pathEntries = append(pathEntries, codexBridge)
+	}
+	if validCodexExecutable(b.codexPath) {
+		pathEntries = append(pathEntries, filepath.Dir(b.codexPath))
+	}
+	if searchPath != "" {
+		pathEntries = append(pathEntries, searchPath)
+	}
+	searchPath = strings.Join(pathEntries, string(os.PathListSeparator))
 	codexHome, claudeConfig := officeAgentConfigDirs(root)
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -487,6 +590,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(),
 		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+codexHome,
+		"ACU_CODEX_REAL_PATH="+b.codexPath, "ACU_OFFICE_NODE="+nodePath,
 		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
 		"CLAUDE_CONFIG_DIR="+claudeConfig,
 		"PATH="+searchPath,
