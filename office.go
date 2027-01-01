@@ -254,7 +254,9 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		close(done)
 	}()
 	b.scope, b.cmd, b.stdin, b.done = scope, cmd, stdin, done
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	// A cold launch initializes the bundled terminal worker, database and
+	// native providers before /api/status starts listening.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -332,7 +334,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		fail("未知操作")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
 	defer cancel()
 	if input.Action == "url" && input.Provider == "" {
 		connection := host.connection(ctx)

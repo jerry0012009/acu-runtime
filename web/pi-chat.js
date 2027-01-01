@@ -7,7 +7,7 @@ globalThis.createPiChat = ({app,request,navigation,ui}) => {
     loading.textContent = '正在启动 ACU 对话…';
     frame.replaceChildren(loading);
     try {
-      const result = await request('/runtime/office', {method:'POST', timeout:55000, headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'url'})});
+      const result = await request('/runtime/office', {method:'POST', timeout:80000, headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'url'})});
       if (!frame.isConnected) return;
       if (!result.url) throw new Error('ACU 对话本地服务未返回地址');
       const iframe = document.createElement('iframe');
