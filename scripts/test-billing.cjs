@@ -351,9 +351,22 @@ async function main() {
     await page.getByText('没有匹配的模型价格。', { exact: true }).waitFor();
     await page.getByRole('searchbox').fill('');
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--acu-text').trim() === '#f3f3f1');
+    await page.waitForFunction(() => {
+      const value = getComputedStyle(document.documentElement).getPropertyValue('--acu-text').trim();
+      return value && value !== '#202120';
+    });
     await page.evaluate(() => Promise.all(document.getAnimations().map(animation => animation.finished.catch(() => {}))));
-    assert.equal(await page.locator('.billing-tabs .active').evaluate(node => getComputedStyle(node).color), 'rgb(243, 243, 241)');
+    assert.equal(
+      await page.locator('.billing-tabs .active').evaluate(node => getComputedStyle(node).color),
+      await page.evaluate(() => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--acu-text)';
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      }),
+    );
     await page.screenshot({ path: path.join(workspace,'.build/billing-prices-dark.png'), fullPage: true });
     await page.setViewportSize({ width: 920, height: 700 });
     await page.screenshot({ path: path.join(workspace,'.build/billing-prices-narrow.png'), fullPage: true });

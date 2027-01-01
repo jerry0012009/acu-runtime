@@ -1,3 +1,10 @@
+# ACU Runtime 0.1.208
+
+- Refine the Runtime workbench around neutral Zinc layers with clearer light and dark theme contrast.
+- Balance four-Agent desktop layouts in a compact 2×2 grid, reduce repeated connection status and excess header space, and improve narrow navigation.
+- Keep Magpie, Paseo, Pi, and all native embedded pages unchanged; Runtime only adjusts its outer shell and integration framing.
+- Preserve existing Agent, model, connection, settings, billing, and conversation behavior.
+
 # ACU Runtime 0.1.206
 
 - Office 不再捆绑第二份 Codex CLI；优先复用 Magpie 已管理的实际可执行文件（含非 GUI PATH 和 Windows/macOS 管理目录），缺失时交由 Magpie 原渠道安装，工作台与 ACU 对话共用同一份 CLI 和隔离配置。
