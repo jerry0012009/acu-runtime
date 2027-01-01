@@ -119,23 +119,35 @@ func TestWorkBuddyReenableThroughOfficialKernel(t *testing.T) {
 		if !setupAgentFrom(connected, "workbuddy").Wired {
 			t.Fatal("Magpie did not establish the fixture's WorkBuddy connection")
 		}
-		generated, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		var models []map[string]any
-		if err := json.Unmarshal(generated, &models); err != nil {
-			return err
-		}
-		if len(models) != 1 || models[0]["vendor"] != "magpie" {
-			t.Fatal("expected one model written by Magpie")
-		}
-		models[0]["disabled"] = true
-		models = append(models, map[string]any{"id": "other", "vendor": "Custom", "url": "https://example.invalid/v1/chat/completions", "disabled": true})
-		data, _ := json.Marshal(models)
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			return err
-		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	generated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var models []map[string]any
+	if err := json.Unmarshal(generated, &models); err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 1 || models[0]["vendor"] != "magpie" {
+		t.Fatal("expected one model written by Magpie")
+	}
+	models[0]["disabled"] = true
+	models = append(models, map[string]any{"id": "other", "vendor": "Custom", "url": "https://example.invalid/v1/chat/completions", "disabled": true})
+	data, err := json.Marshal(models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := clearWorkBuddyDisabled(data, &url.URL{Scheme: "http", Host: addr}); err != nil || changed != 1 {
+		t.Fatalf("expected one disabled Magpie model on the fixture gateway: changed=%d err=%v", changed, err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = nativeCatalogManagement(ctx, exe, func(k *kernelState) error {
 		host := &server{kernel: k, desktop: true}
 		r := httptest.NewRecorder()
 		host.reenableWorkBuddyModels(r, httptest.NewRequest(http.MethodPost, "/runtime/agents/workbuddy/reenable-models", nil))
