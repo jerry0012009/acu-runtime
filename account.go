@@ -740,6 +740,7 @@ func (host *server) saveConnection(ctx context.Context, address, key string, acc
 	if err := host.kernel.exchange(ctx, http.MethodPost, "/api/provider/save", body, nil); err != nil {
 		return err
 	}
+	host.office.close()
 	host.networkRevision++
 	if existing.Off {
 		if err := host.kernel.exchange(ctx, http.MethodPost, "/api/provider/on", map[string]string{"id": "acu-runtime"}, nil); err != nil {

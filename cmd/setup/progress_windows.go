@@ -46,7 +46,7 @@ func setupTheme(window w32.HWND) setupPalette {
 
 func paintSetup(window w32.HWND, dest w32.HDC, current setupProgress, colors setupPalette) {
 	bounds := w32.GetClientRect(window)
-	width, height := bounds.Right, bounds.Bottom
+	width, height := bounds.Right*2, bounds.Bottom*2
 	if width <= 0 || height <= 0 {
 		return
 	}
@@ -55,16 +55,17 @@ func paintSetup(window w32.HWND, dest w32.HDC, current setupProgress, colors set
 	bitmap, _, _ := createBitmap.Call(uintptr(dest), uintptr(width), uintptr(height))
 	defer w32.DeleteObject(w32.HGDIOBJ(bitmap))
 	defer w32.SelectObject(dc, w32.SelectObject(dc, w32.HGDIOBJ(bitmap)))
-	scale := func(value int32) int32 { return (value*int32(w32.GetDpiForWindow(window)) + 48) / 96 }
+	dpi := int32(w32.GetDpiForWindow(window))
+	scale := func(value int32) int32 { return (value*2*dpi + 48) / 96 }
 	fill := func(rect w32.RECT, color w32.COLORREF) {
 		brush := w32.CreateSolidBrush(color)
 		w32.FillRect(dc, &rect, brush)
 		w32.DeleteObject(w32.HGDIOBJ(brush))
 	}
-	fill(*bounds, colors.background)
+	fill(w32.RECT{Right: width, Bottom: height}, colors.background)
 	w32.SetBkMode(dc, w32.TRANSPARENT)
 	label := func(text string, rect w32.RECT, size, weight int32, color w32.COLORREF, align uint32) {
-		font := w32.LOGFONT{Height: -scale(size), Weight: weight, CharSet: w32.DEFAULT_CHARSET, Quality: w32.CLEARTYPE_QUALITY}
+		font := w32.LOGFONT{Height: -scale(size), Weight: weight, CharSet: w32.DEFAULT_CHARSET, Quality: w32.ANTIALIASED_QUALITY}
 		copy(font.FaceName[:], syscall.StringToUTF16("Microsoft YaHei UI"))
 		handle := w32.CreateFontIndirect(&font)
 		defer w32.DeleteObject(w32.HGDIOBJ(handle))
@@ -80,7 +81,9 @@ func paintSetup(window w32.HWND, dest w32.HDC, current setupProgress, colors set
 	bar.Right = left + (right-left)*int32(current.percent)/100
 	fill(bar, colors.fill)
 	label("安装约需 1 分钟，完成后将自动打开 ACU Runtime。", w32.RECT{Left: left, Top: scale(82), Right: right, Bottom: scale(108)}, 14, 400, colors.secondary, 0)
-	w32.BitBlt(dest, 0, 0, int(width), int(height), dc, 0, 0, w32.SRCCOPY)
+	const halftone = 4
+	defer w32.SetStretchBltMode(dest, w32.SetStretchBltMode(dest, halftone))
+	w32.StretchBlt(dest, 0, 0, int(bounds.Right), int(bounds.Bottom), dc, 0, 0, int(width), int(height), w32.SRCCOPY)
 }
 
 func showSetupProgress(install func(func(int, string)) (error, error)) (error, error) {

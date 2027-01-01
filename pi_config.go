@@ -27,7 +27,7 @@ type piConfig struct {
 }
 
 func (host *server) piConfig(ctx context.Context, provider string) (piConfig, error) {
-	return host.gatewayConfig(ctx, provider, nil)
+	return host.gatewayConfig(ctx, provider, nil, host.connection(ctx))
 }
 
 func (host *server) nativeCodexPath(ctx context.Context) string {
@@ -70,32 +70,6 @@ func (host *server) nativeCodexPath(ctx context.Context) string {
 	return ""
 }
 
-func (host *server) officeCodexPath(ctx context.Context) string {
-	if path := host.nativeCodexPath(ctx); path != "" {
-		return path
-	}
-	if path, err := officeCodexPath(officeDir()); err == nil {
-		return path
-	}
-	if host.kernel == nil {
-		return ""
-	}
-	if err := host.kernel.exchange(ctx, "POST", "/api/agents/cli/codex", map[string]any{}, nil); err != nil {
-		return ""
-	}
-	for range 30 {
-		if path := host.nativeCodexPath(ctx); path != "" {
-			return path
-		}
-		select {
-		case <-ctx.Done():
-			return ""
-		case <-time.After(time.Second):
-		}
-	}
-	return ""
-}
-
 func validCodexExecutable(path string) bool {
 	if !filepath.IsAbs(path) {
 		return false
@@ -108,12 +82,11 @@ func validCodexExecutable(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func (host *server) gatewayConfig(ctx context.Context, provider string, masked *string) (piConfig, error) {
+func (host *server) gatewayConfig(ctx context.Context, provider string, masked *string, view connectionView) (piConfig, error) {
 	a := host.account.snapshot()
 	if a.ConnectingKey || a.KeyRequired || provider == "" {
 		return piConfig{}, errors.New("请先在工作台登录 ACU 或配置 API Key")
 	}
-	view := host.connection(ctx)
 	if view.Error != "" {
 		return piConfig{}, errors.New(view.Error)
 	}
@@ -134,7 +107,6 @@ func (host *server) gatewayConfig(ctx context.Context, provider string, masked *
 	if len(config.Models) == 0 {
 		return piConfig{}, errors.New("请在工作台连接 ACU 并启用可用模型")
 	}
-	config.CodexPath = host.nativeCodexPath(ctx)
 	var settings struct{ Gateway string }
 	if err := host.kernel.exchange(ctx, "GET", "/api/settings", nil, &settings); err != nil {
 		return piConfig{}, err

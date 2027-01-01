@@ -137,7 +137,7 @@ func TestOfficeMissingExecutablePreservesStartupError(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ACU_OFFICE_DIR", dir)
 	var bridge officeBridge
-	if _, err := bridge.call(context.Background(), t.TempDir(), "fixture"); !errors.Is(err, os.ErrNotExist) ||
+	if _, err := bridge.call(context.Background(), t.TempDir(), "fixture", piConfig{}, 0); !errors.Is(err, os.ErrNotExist) ||
 		!strings.Contains(err.Error(), "启动 ACU 对话运行环境失败") || !strings.Contains(err.Error(), dir) {
 		t.Fatalf("underlying launch error missing: %v", err)
 	}

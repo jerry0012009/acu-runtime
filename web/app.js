@@ -150,7 +150,6 @@ async function refreshStatus(rescan, quiet) {
     billing?.syncAccount();
     preferences?.syncAccount();
     workReview?.syncAccount();
-    piChat?.syncAccount();
     if (ui.toolsPending) pollToolPreparation();
     else if (!ui.toolTaskRestored) {
       ui.toolTaskRestored = true;
@@ -187,6 +186,7 @@ async function refreshStatus(rescan, quiet) {
         ui.status = { ...started, update: ui.status.update };
       }
     }
+    piChat?.syncAccount();
     ui.error = ui.status.error || '';
     if (ui.status.desktop && ui.status.ready && !ui.applying && !ui.setup && !ui.capabilities && !ui.toolsPending) {
       const choice = activeChoice();
@@ -1858,6 +1858,7 @@ function confirmAccountLogout() {
       // A status read already in flight may still contain the old account.
       await ui.polling;
       ui.status.account = {};
+      piChat?.reset();
       ui.keySelection = null;
       ui.providerSelection = null;
       billing?.syncAccount();
@@ -2045,6 +2046,7 @@ app.addEventListener('change', event => {
     const [kind, ...parts] = event.target.value.split(':');
     if (kind === 'account') { configureConnection({ id: Number(parts.join(':')) }); return; }
     ui.providerSelection = kind === 'local' ? parts.join(':') : '';
+    piChat?.syncAccount();
     render(); return;
   }
   if (event.target.id === 'account-key') { ui.keySelection = Number(event.target.value); render(); return; }

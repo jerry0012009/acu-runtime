@@ -1,40 +1,98 @@
-// ACU Office hosts Paseo's complete native Web UI in the Runtime window.
-globalThis.createPiChat = ({app,request,navigation,ui}) => {
-  const start = async frame => {
-    const loading = document.createElement('div');
-    loading.className = 'paseo-loading';
-    loading.setAttribute('role', 'status');
-    loading.textContent = '正在启动 ACU 对话…';
-    frame.replaceChildren(loading);
+globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
+  let session, timer;
+  const slot = () => app.querySelector('.paseo-frame');
+  const position = () => {
+    const iframe = session?.iframe;
+    if (!iframe) return;
+    const bounds = slot()?.getBoundingClientRect();
+    iframe.inert = !bounds;
+    if (bounds) Object.assign(iframe.style, {
+      left: `${bounds.left}px`, top: `${bounds.top}px`, width: `${bounds.width}px`, height: `${bounds.height}px`,
+    });
+  };
+  const observer = new ResizeObserver(position);
+  const reset = () => {
+    clearTimeout(timer);
+    observer.disconnect();
+    session?.controller.abort();
+    session?.iframe?.remove();
+    session = null;
+  };
+  const showError = error => {
+    const failure = document.createElement('div');
+    failure.className = 'paseo-error';
+    const detail = document.createElement('p');
+    detail.setAttribute('role', 'alert');
+    detail.textContent = error.message || 'ACU 对话启动失败';
+    const retry = document.createElement('button');
+    retry.className = 'button primary';
+    retry.type = 'button';
+    retry.textContent = '重试';
+    retry.addEventListener('click', () => { reset(); render(); });
+    failure.append(detail, retry);
+    slot()?.replaceChildren(failure);
+  };
+  const start = async current => {
+    current.started = true;
+    const timeout = setTimeout(() => current.controller.abort(), 80000);
     try {
-      const result = await request('/runtime/office', {method:'POST', timeout:80000, headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'url'})});
-      if (!frame.isConnected) return;
+      const result = await request('/runtime/office', {method:'POST', signal:current.controller.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'url', provider:current.provider})});
+      if (current !== session) return;
       if (!result.url) throw new Error('ACU 对话本地服务未返回地址');
-      const iframe = document.createElement('iframe');
+      const iframe = current.iframe = document.createElement('iframe');
+      iframe.className = 'paseo-ui';
       iframe.title = 'ACU 对话';
       iframe.src = result.url + '/';
       iframe.setAttribute('allow', 'clipboard-read; clipboard-write; microphone');
-      frame.replaceChildren(iframe);
+      iframe.addEventListener('load', () => {
+        if (session !== current) return;
+        current.loaded = true;
+        slot()?.replaceChildren();
+        iframe.classList.add('loaded');
+      }, {once:true});
+      position();
+      app.after(iframe);
     } catch (error) {
-      if (!frame.isConnected) return;
-      const failure = document.createElement('div');
-      failure.className = 'paseo-error';
-      const detail = document.createElement('p');
-      detail.setAttribute('role', 'alert');
-      detail.textContent = error.message || 'ACU 对话启动失败';
-      const retry = document.createElement('button');
-      retry.className = 'button primary';
-      retry.type = 'button';
-      retry.textContent = '重试';
-      retry.addEventListener('click', () => start(frame));
-      failure.append(detail, retry);
-      frame.replaceChildren(failure);
-    }
+      if (current !== session) return;
+      current.error = error;
+      if (slot()) showError(error);
+    } finally { clearTimeout(timeout); }
+  };
+  const syncAccount = () => {
+    const status = ui.status;
+    if (!status || status.connection?.stale) return;
+    const account = status.account || {};
+    const choice = activeChoice();
+    const ready = status.ready && status.connection?.known && choice?.models?.length && !account.pending && !account.restoring;
+    const key = ready ? JSON.stringify([account.identity, account.selected, choice.id, choice.masked, choice.models, status.officeRevision]) : '';
+    if (session?.key === key) return;
+    reset();
+    session = {key, provider:choice?.id, controller:new AbortController()};
+    if (ui.page === 'conversation') { render(); return; }
+    if (!ready || !status.desktop || !['windows', 'darwin'].includes(status.platform)) return;
+    const current = session;
+    const warm = () => {
+      if (current !== session || current.started || document.hidden || ui.accountBusy || ui.applying) return;
+      start(current);
+    };
+    timer = setTimeout(() => {
+      if (window.requestIdleCallback) window.requestIdleCallback(warm, {timeout:1500});
+      else warm();
+    }, 650);
   };
   const render = () => {
-    if (app.querySelector('.pi-chat')) return;
+    if (!session) { syncAccount(); if (!session) return; }
+    if (slot() && session.attached === slot()) return;
+    clearTimeout(timer);
     app.innerHTML = navigation() + '<main class="main-shell pi-chat"><header class="topbar"><h1>ACU 对话</h1><nav aria-label="ACU对话子栏目"><button data-action="workbench" data-workbench="image-playground">图片生成</button><button data-action="workbench" data-workbench="video-playground">视频生成</button></nav></header><section class="paseo-frame" aria-label="ACU 对话"></section></main>';
-    start(app.querySelector('.paseo-frame'));
+    session.attached = slot();
+    observer.disconnect();
+    observer.observe(session.attached);
+    position();
+    if (!session.key) { showError(new Error('请先在工作台登录 ACU 或配置 API Key')); return; }
+    if (session.loaded) return;
+    session.attached.innerHTML = '<div class="paseo-loading" role="status">正在启动 ACU 对话…</div>';
+    if (!session.started || session.error) start(session);
   };
-  return {render, syncAccount: () => { if (ui.page === 'conversation') render(); }};
+  return {render, syncAccount, reset};
 };
