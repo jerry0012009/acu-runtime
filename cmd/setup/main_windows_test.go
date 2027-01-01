@@ -13,7 +13,36 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/w32"
 )
+
+func TestSetupTextFitsAtDisplayScales(t *testing.T) {
+	dc := w32.CreateCompatibleDC(0)
+	defer w32.DeleteDC(dc)
+	for _, dpi := range []int32{96, 144, 192} {
+		scale := func(value int32) int32 { return value * 2 * dpi / 96 }
+		for _, label := range []struct {
+			text                        string
+			size, weight, width, height int32
+		}{
+			{"正在解压并校验安装文件…", 16, 600, 344, 28},
+			{"正在安装 Runtime 和 ACU 对话…", 16, 600, 344, 28},
+			{"100%", 16, 600, 64, 28},
+			{setupHint, 14, 400, 408, 26},
+		} {
+			font := setupFont(scale(label.size), label.weight)
+			previous := w32.SelectObject(dc, w32.HGDIOBJ(font))
+			var bounds w32.RECT
+			w32.DrawText(dc, syscall.StringToUTF16(label.text), -1, &bounds, w32.DT_SINGLELINE|w32.DT_CALCRECT|w32.DT_NOPREFIX)
+			w32.SelectObject(dc, previous)
+			w32.DeleteObject(w32.HGDIOBJ(font))
+			if font == 0 || bounds.Right <= 0 || bounds.Bottom <= 0 || bounds.Right > scale(label.width) || bounds.Bottom > scale(label.height) {
+				t.Errorf("%d DPI: %q does not fit: %dx%d", dpi, label.text, bounds.Right, bounds.Bottom)
+			}
+		}
+	}
+}
 
 func TestPayloadVerifiedWithoutExecutingStagedApp(t *testing.T) {
 	var data bytes.Buffer

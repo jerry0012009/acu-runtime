@@ -39,11 +39,27 @@ func TestOfficeNativeBridge(t *testing.T) {
 	}
 	bridge := officeBridge{}
 	root := filepath.Join(t.TempDir(), "对话 profile")
-	if err := bridge.start(t.Context(), root, "native-fixture"); err != nil {
-		t.Fatal(err)
-	}
 	defer bridge.close()
-	response, err := http.Get(bridge.url + "/")
+	addresses := make(chan string, 2)
+	for range 2 {
+		go func() {
+			result, err := bridge.call(t.Context(), root, "native-fixture", piConfig{}, 0)
+			if err != nil {
+				t.Error(err)
+				addresses <- ""
+				return
+			}
+			addresses <- result["url"].(string)
+		}()
+	}
+	first, second := <-addresses, <-addresses
+	if first == "" || first != second {
+		t.Fatal("Concurrent Office launches did not share a single daemon")
+	}
+	if readOfficeConfig(t, root)["features"].(map[string]any)["dictation"].(map[string]any)["enabled"] != false {
+		t.Fatal("Idle launch must not download dictation models by default")
+	}
+	response, err := http.Get(first + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +70,10 @@ func TestOfficeNativeBridge(t *testing.T) {
 	data, err := io.ReadAll(response.Body)
 	if err != nil || !strings.Contains(string(data), "ACU 对话") || !strings.Contains(string(data), "__ACU_RUNTIME_NATIVE__") {
 		t.Fatalf("Paseo UI compatibility layer missing: %v", err)
+	}
+	bridge.close()
+	if _, err := bridge.call(t.Context(), root, "native-fixture", piConfig{}, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("A stale launch survived account switch: %v", err)
 	}
 }
 

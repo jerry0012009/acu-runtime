@@ -59,10 +59,10 @@ const paseoCompatibilityInjection = `<script>
     if (!stored.language || stored.language === "system") {
       stored.language = "zh-CN";
     }
-    if (!stored.theme) stored.theme = "zinc";
+    if (!stored.theme) stored.theme = "system";
     localStorage.setItem(settingsKey, JSON.stringify(stored));
   } catch (_) {
-    localStorage.setItem(settingsKey, JSON.stringify({language: "zh-CN", theme: "zinc"}));
+    localStorage.setItem(settingsKey, JSON.stringify({language: "zh-CN", theme: "system"}));
   }
   try {
     if (!localStorage.getItem(onboardingKey)) localStorage.setItem(onboardingKey, JSON.stringify({completedAt: new Date().toISOString()}));

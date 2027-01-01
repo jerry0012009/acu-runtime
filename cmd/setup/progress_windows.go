@@ -14,6 +14,7 @@ import (
 )
 
 const setupWindowTitle = "ACU Runtime 安装程序"
+const setupHint = "安装约需 1 分钟，完成后将自动打开 ACU Runtime。"
 
 var (
 	user32             = syscall.NewLazyDLL("user32.dll")
@@ -44,6 +45,12 @@ func setupTheme(window w32.HWND) setupPalette {
 	return setupPalette{0xfbfafa, 0x262421, 0x665e59, 0xe9e6e3, 0x155bb4}
 }
 
+func setupFont(height, weight int32) w32.HFONT {
+	font := w32.LOGFONT{Height: -height, Weight: weight, CharSet: w32.DEFAULT_CHARSET, Quality: w32.ANTIALIASED_QUALITY}
+	copy(font.FaceName[:], syscall.StringToUTF16("Microsoft YaHei UI"))
+	return w32.CreateFontIndirect(&font)
+}
+
 func paintSetup(window w32.HWND, dest w32.HDC, current setupProgress, colors setupPalette) {
 	bounds := w32.GetClientRect(window)
 	width, height := bounds.Right*2, bounds.Bottom*2
@@ -65,9 +72,7 @@ func paintSetup(window w32.HWND, dest w32.HDC, current setupProgress, colors set
 	fill(w32.RECT{Right: width, Bottom: height}, colors.background)
 	w32.SetBkMode(dc, w32.TRANSPARENT)
 	label := func(text string, rect w32.RECT, size, weight int32, color w32.COLORREF, align uint32) {
-		font := w32.LOGFONT{Height: -scale(size), Weight: weight, CharSet: w32.DEFAULT_CHARSET, Quality: w32.ANTIALIASED_QUALITY}
-		copy(font.FaceName[:], syscall.StringToUTF16("Microsoft YaHei UI"))
-		handle := w32.CreateFontIndirect(&font)
+		handle := setupFont(scale(size), weight)
 		defer w32.DeleteObject(w32.HGDIOBJ(handle))
 		defer w32.SelectObject(dc, w32.SelectObject(dc, w32.HGDIOBJ(handle)))
 		w32.SetTextColor(dc, color)
@@ -80,7 +85,7 @@ func paintSetup(window w32.HWND, dest w32.HDC, current setupProgress, colors set
 	fill(bar, colors.track)
 	bar.Right = left + (right-left)*int32(current.percent)/100
 	fill(bar, colors.fill)
-	label("安装约需 1 分钟，完成后将自动打开 ACU Runtime。", w32.RECT{Left: left, Top: scale(82), Right: right, Bottom: scale(108)}, 14, 400, colors.secondary, 0)
+	label(setupHint, w32.RECT{Left: left, Top: scale(82), Right: right, Bottom: scale(108)}, 14, 400, colors.secondary, 0)
 	const halftone = 4
 	defer w32.SetStretchBltMode(dest, w32.SetStretchBltMode(dest, halftone))
 	w32.StretchBlt(dest, 0, 0, int(bounds.Right), int(bounds.Bottom), dc, 0, 0, int(width), int(height), w32.SRCCOPY)
