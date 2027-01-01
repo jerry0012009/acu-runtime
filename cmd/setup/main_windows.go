@@ -32,6 +32,7 @@ var setupKernelVersion string
 var setupKernelName string
 var setupKernelSHA256 string
 var setupAppSHA256 string
+var setupOfficeDownload string
 var setupWorkBuddyPackage string
 var setupChatGPTPackage string
 
@@ -151,7 +152,11 @@ func install(waitPID int, requestedTarget string, verifyOnly bool, progress func
 		progress(97, "正在完成安装…")
 		return nil
 	}
-	if err := installfiles.InstallAndStartWithSidecars(staging, target, "acu-kernel.exe", nil, replaceExecutable, start, "office"); err != nil {
+	var sidecars []string
+	if setupOfficeDownload != "true" {
+		sidecars = append(sidecars, "office")
+	}
+	if err := installfiles.InstallAndStartWithSidecars(staging, target, "acu-kernel.exe", nil, replaceExecutable, start, sidecars...); err != nil {
 		return nil, installerCommandError("安装 Runtime 文件失败", err, nil)
 	}
 	var warnings []error
@@ -199,10 +204,7 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string, 
 		return err
 	}
 	allowed := map[string]bool{"ACU Runtime.exe": true, "kernel/acu-kernel.exe": true, "THIRD-PARTY-NOTICES.txt": true}
-	// Office contains native agent runtimes larger than the old 128 MiB sidecar
-	// limit. Keep the archive bomb guard above the 512 MiB download limit while
-	// the published executable remains capped separately by build-windows.ps1
-	// and the updater.
+	// The offline payload includes large native agent runtimes.
 	const payloadUncompressedLimit = 2 << 30
 	const payloadEntryLimit = 384 << 20
 	var total, writtenTotal uint64
@@ -273,9 +275,11 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string, 
 			}
 		}
 	}
-	for _, required := range []string{"office/paseo.mjs", "office/bin/node.exe"} {
-		if _, err := os.Stat(filepath.Join(staging, filepath.FromSlash(required))); err != nil {
-			return fmt.Errorf("安装包内容不完整: %s", required)
+	if setupOfficeDownload != "true" {
+		for _, required := range []string{"office/paseo.mjs", "office/bin/node.exe"} {
+			if _, err := os.Stat(filepath.Join(staging, filepath.FromSlash(required))); err != nil {
+				return fmt.Errorf("安装包内容不完整: %s", required)
+			}
 		}
 	}
 	if len(allowed) != 0 {

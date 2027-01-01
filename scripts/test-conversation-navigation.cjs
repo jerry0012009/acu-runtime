@@ -9,7 +9,7 @@ const web = path.resolve(__dirname, '../web');
     for (const width of [390, 1440]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       const actions = [], errors = [];
-      let attempts = 0, releases = 0, revision = 0;
+      let attempts = 0, releases = 0, revision = 0, preparing = true;
       page.on('pageerror', error => errors.push(error.message));
       await page.route('http://conversation.test/**', async route => {
         const request = route.request(), url = new URL(request.url());
@@ -17,6 +17,7 @@ const web = path.resolve(__dirname, '../web');
         if (url.pathname === '/runtime/office') {
           if (request.postDataJSON().action === 'release') { releases++; return route.fulfill({json:{ok:true}}); }
           assert.equal(request.postDataJSON().action, 'url');
+          if (preparing) return route.fulfill({ status: 202, json: { preparing:true, downloaded:1, total:4 } });
           if (++attempts === 1) return route.fulfill({ status: 503, json: { error: 'ACU 对话启动失败\nError: open EBADF' } });
           return route.fulfill({ json: { url: 'http://paseo.test' } });
         }
@@ -34,6 +35,8 @@ const web = path.resolve(__dirname, '../web');
       await page.goto('http://conversation.test/');
       const nav = page.getByRole('navigation', { name: '主导航' });
       await nav.getByRole('button', { name: 'ACU对话', exact: true }).click();
+      await page.getByText('正在准备 ACU 对话组件… 25%').waitFor();
+      preparing = false;
       await page.getByRole('alert').getByText('Error: open EBADF', { exact: false }).waitFor();
       await page.getByRole('button', { name: '重试', exact: true }).click();
       await page.getByTitle('ACU 对话').waitFor({ timeout: 10000 });
