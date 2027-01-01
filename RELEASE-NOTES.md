@@ -1,3 +1,9 @@
+# ACU Runtime 0.1.206
+
+- Office 不再捆绑第二份 Codex CLI；优先复用 Magpie 已管理的实际可执行文件（含非 GUI PATH 和 Windows/macOS 管理目录），缺失时交由 Magpie 原渠道安装，工作台与 ACU 对话共用同一份 CLI 和隔离配置。
+- Magpie 启用的 ACU 模型会按 `acu-auto` 优先、其余稳定顺序同步到 Codex、Paseo 和 PI-Desktop；PI 原生提供商、模型别名和用户当前选择保持不变，重新配置账号、Key 或模型后可刷新。
+- Windows 安装进度窗口改为高 DPI 适配的连续品牌进度条，Runtime 侧栏支持图标折叠、记忆宽度和拖动调宽；随包构建不再要求不存在的 Codex 文件。
+
 # ACU Runtime 0.1.205
 
 - ACU 对话沿用 Paseo 原生 Web UI，通过外围兼容层首次使用默认 `zinc` 主题并跳过新手引导；用户已有主题、工作区和设置保持不变。

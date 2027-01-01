@@ -52,11 +52,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -v -run '^TestSetupWithLockedInstalledFile$' .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -CheckProgress
+          $codexFixture = Join-Path $env:RUNNER_TEMP 'acu-codex-fixture'
+          New-Item -ItemType Directory -Force -Path $codexFixture | Out-Null
+          Copy-Item -LiteralPath "$env:SystemRoot/System32/cmd.exe" -Destination (Join-Path $codexFixture 'codex.exe') -Force
+          $env:PATH = "$codexFixture;$env:PATH"
+          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -CheckProgress -ScreenshotPath "$env:RUNNER_TEMP/acu-runtime-installer-progress.png"
           $env:ACU_OFFICE_DIR = Join-Path $env:LOCALAPPDATA 'Programs/ACU Runtime/office'
           $env:ACU_OFFICE_NATIVE_FIXTURE = '1'
           go test -count=1 -run '^TestOffice(NativeBridge|PaseoConfigRefreshesPort)$' -v -timeout 3m .
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload native installer screenshot
+        if: always() && matrix.package == 'candidate'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-progress-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/acu-runtime-installer-progress.png
+          if-no-files-found: ignore
       - name: Exercise running 0.1.178 handoff, external lock and rollback
         if: matrix.package == 'hot-upgrade'
         shell: pwsh

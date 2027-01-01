@@ -26,6 +26,7 @@ const icon = (name, className = '') => `<svg class="icon ${className}" viewBox="
 const escapeHTML = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const ui = { page: 'overview', status: null, busy: false, frame: null, error: '', autoStarted: false, selected: null, applying: false, results: [], progress: '', accountBusy: false, keySelection: null, providerSelection: null, setup: null, disconnect: null, inventory: null, inventoryTab: 'all', inventoryBulk: null, inventorySaving: false, polling: false, connectionOpen: false };
 try { ui.sidebarCollapsed = globalThis.localStorage?.getItem('acu-runtime.sidebar-collapsed') === '1'; } catch { ui.sidebarCollapsed = false; }
+try { ui.sidebarWidth = Math.max(180, Math.min(360, Number(globalThis.localStorage?.getItem('acu-runtime.sidebar-width')) || 226)); } catch { ui.sidebarWidth = 226; }
 const launchQuery = new URLSearchParams(globalThis.location?.search || '');
 ui.agentInstall = null;
 ui.agentVersions = {};
@@ -230,7 +231,7 @@ async function refreshStatus(rescan, quiet) {
 }
 
 function navigation() {
-  return `<aside class="sidebar${ui.sidebarCollapsed ? ' sidebar-collapsed' : ''}"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a><button class="sidebar-toggle" type="button" data-action="toggle-sidebar" aria-label="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}" aria-expanded="${!ui.sidebarCollapsed}" title="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}">${ui.sidebarCollapsed ? '›' : '‹'}</button>
+  return `<aside class="sidebar${ui.sidebarCollapsed ? ' sidebar-collapsed' : ''}" style="--acu-sidebar-width:${ui.sidebarWidth}px"><div class="brand-row"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a><button class="sidebar-toggle" type="button" data-action="toggle-sidebar" aria-label="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}" aria-expanded="${!ui.sidebarCollapsed}" title="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}">${ui.sidebarCollapsed ? '›' : '‹'}</button></div><div class="sidebar-resizer" data-sidebar-resizer role="separator" aria-label="调整侧栏宽度" title="拖动调整侧栏宽度"></div>
     <nav aria-label="主导航">${[['overview', 'grid', '工作台'], ['conversation', 'chat', 'ACU对话'], ['work-review', 'clock', '工作回顾'], ['preferences', 'shield', '我的偏好'], ['usage', 'clock', '用量与费用'], ['routing', 'link', '请求记录'], ['settings', 'settings', '设置']].map(([page, glyph, label]) => `<button class="nav-item ${ui.page === page ? 'active' : ''}" data-page="${page}" ${ui.page === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</nav>
     <div class="sidebar-bottom"><span class="sidebar-signature">LESS COST.<br>MORE POSSIBILITY.</span></div></aside>`;
 }
@@ -2002,6 +2003,28 @@ app.addEventListener('click', event => {
     quit: () => showModal('退出 ACU Runtime', '<p>可能中断正在经 ACU 处理的请求。只想收起窗口，请点击窗口关闭按钮。</p>', '退出应用', () => request('/runtime/desktop/quit', { method: 'POST' })),
   };
   actions[control.dataset.action]?.();
+});
+document.addEventListener('pointerdown', event => {
+  const resizer = event.target.closest?.('[data-sidebar-resizer]');
+  if (!resizer || ui.sidebarCollapsed || globalThis.matchMedia?.('(max-width: 600px)')?.matches) return;
+  ui.sidebarResize = { startX: event.clientX, startWidth: ui.sidebarWidth };
+  document.body.classList.add('sidebar-resizing');
+  resizer.setPointerCapture?.(event.pointerId);
+  event.preventDefault();
+});
+document.addEventListener('pointermove', event => {
+  if (!ui.sidebarResize) return;
+  ui.sidebarWidth = Math.max(180, Math.min(360, ui.sidebarResize.startWidth + event.clientX - ui.sidebarResize.startX));
+  const sidebar = document.querySelector('.sidebar');
+  const shell = document.querySelector('.main-shell');
+  if (sidebar) sidebar.style.width = `${ui.sidebarWidth}px`;
+  if (shell) shell.style.marginLeft = `${ui.sidebarWidth}px`;
+});
+document.addEventListener('pointerup', () => {
+  if (!ui.sidebarResize) return;
+  ui.sidebarResize = null;
+  document.body.classList.remove('sidebar-resizing');
+  try { globalThis.localStorage?.setItem('acu-runtime.sidebar-width', String(Math.round(ui.sidebarWidth))); } catch {}
 });
 app.addEventListener('input', event => { billing?.input(event); preferences?.input(event); });
 app.addEventListener('change', event => {

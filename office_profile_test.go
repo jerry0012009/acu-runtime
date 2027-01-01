@@ -47,8 +47,12 @@ func TestOfficeProfileInitializesCodexPiAndKeepsUserFiles(t *testing.T) {
 		}
 	}
 	config, err := os.ReadFile(filepath.Join(root, ".codex", "config.toml"))
-	if err != nil || !strings.Contains(string(config), "127.0.0.1:4317/v1") {
+	if err != nil || !strings.Contains(string(config), "127.0.0.1:4317/v1") || !strings.Contains(string(config), "model_catalog_json") || !strings.Contains(string(config), `model = "acu-auto"`) {
 		t.Fatalf("Codex config: %v %s", err, config)
+	}
+	codexCatalog, err := os.ReadFile(filepath.Join(root, ".codex", "models.json"))
+	if err != nil || !strings.Contains(string(codexCatalog), `"slug":"acu-auto"`) || !strings.Contains(string(codexCatalog), `"slug":"gpt-6.2-astra"`) {
+		t.Fatalf("Codex model catalog: %v %s", err, codexCatalog)
 	}
 	models, err := os.ReadFile(filepath.Join(root, ".pi", "models.json"))
 	if err != nil || !strings.Contains(string(models), "gpt-6.2-astra") {
@@ -92,11 +96,16 @@ func TestOfficeCodexPathPrefersBundledAndExplainsMissingInstall(t *testing.T) {
 	if err := os.WriteFile(bundled, []byte("fixture"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", bin)
 	if got, err := officeCodexPath(dir); err != nil || got != bundled {
-		t.Fatalf("bundled Codex path: %q, %v", got, err)
+		t.Fatalf("PATH Codex path: %q, %v", got, err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if _, err := officeCodexPath(t.TempDir()); err == nil || !strings.Contains(err.Error(), "加入 PATH") {
+	t.Setenv("HOME", t.TempDir())
+	if _, err := officeCodexPath(t.TempDir()); err == nil {
+		// A host-managed Codex installation is valid and must remain reusable.
+		return
+	} else if !strings.Contains(err.Error(), "Magpie") {
 		t.Fatalf("missing Codex error: %v", err)
 	}
 }

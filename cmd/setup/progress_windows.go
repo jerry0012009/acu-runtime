@@ -19,7 +19,16 @@ func showSetupProgress(install func(func(int, string)) (error, error)) (error, e
 	defer runtime.UnlockOSThread()
 
 	const updateMessage, finishMessage = w32.WM_APP + 1, w32.WM_APP + 2
-	const width, height = 450, 174
+	scale := 1.0
+	if device := w32.GetDC(0); device != 0 {
+		if dpi := w32.GetDeviceCaps(device, w32.LOGPIXELSX); dpi > 0 {
+			scale = float64(dpi) / 96
+		}
+		w32.ReleaseDC(0, device)
+	}
+	scaled := func(value int) int { return int(float64(value)*scale + 0.5) }
+	const baseWidth, baseHeight = 450, 174
+	width, height := scaled(baseWidth), scaled(baseHeight)
 	instance := w32.GetModuleHandle("")
 	class := w32.WNDCLASSEX{
 		Size:     uint32(unsafe.Sizeof(w32.WNDCLASSEX{})),
@@ -50,14 +59,16 @@ func showSetupProgress(install func(func(int, string)) (error, error)) (error, e
 		return w32.CreateWindowEx(0, w32.MustStringToUTF16Ptr(className), w32.MustStringToUTF16Ptr(title),
 			w32.WS_CHILD|w32.WS_VISIBLE|style, x, y, width, height, window, 0, instance, nil)
 	}
-	stage := child("STATIC", "正在准备安装…", 0, 24, 18, 320, 22)
-	percent := child("STATIC", "0%", w32.SS_RIGHT, 356, 18, 56, 22)
-	bar := child("msctls_progress32", "", 0, 24, 49, 388, 17)
-	hint := child("STATIC", "安装约需 1 分钟，完成后将自动打开 ACU Runtime。", 0, 24, 83, 388, 32)
+	stage := child("STATIC", "正在准备安装…", 0, scaled(24), scaled(18), scaled(320), scaled(22))
+	percent := child("STATIC", "0%", w32.SS_RIGHT, scaled(356), scaled(18), scaled(56), scaled(22))
+	bar := child("msctls_progress32", "", w32.PBS_SMOOTH, scaled(24), scaled(49), scaled(388), scaled(17))
+	hint := child("STATIC", "安装约需 1 分钟，完成后将自动打开 ACU Runtime。", 0, scaled(24), scaled(83), scaled(388), scaled(32))
 	font := uintptr(w32.GetStockObject(w32.DEFAULT_GUI_FONT))
 	for _, label := range []w32.HWND{stage, percent, hint} {
 		w32.SendMessage(label, w32.WM_SETFONT, font, 1)
 	}
+	w32.SendMessage(bar, w32.PBM_SETBARCOLOR, 0, uintptr(0x00D97706))
+	w32.SendMessage(bar, w32.PBM_SETBKCOLOR, 0, uintptr(w32.GetSysColor(w32.COLOR_BTNFACE)))
 	w32.ShowWindow(window, w32.SW_SHOWNORMAL)
 	w32.UpdateWindow(window)
 

@@ -273,7 +273,7 @@ func verifyPayload(staging string, data []byte, appDigest, kernelDigest string, 
 			}
 		}
 	}
-	for _, required := range []string{"office/paseo.mjs", "office/bin/node.exe", "office/bin/codex.exe"} {
+	for _, required := range []string{"office/paseo.mjs", "office/bin/node.exe"} {
 		if _, err := os.Stat(filepath.Join(staging, filepath.FromSlash(required))); err != nil {
 			return fmt.Errorf("安装包内容不完整: %s", required)
 		}

@@ -21,12 +21,91 @@ const piVendor = "acu-runtime-magpie"
 const piToken = "magpie-pi-desktop" // A loopback client identifier, never the cloud key.
 
 type piConfig struct {
-	BaseURL string
-	Models  []string
+	BaseURL   string
+	Models    []string
+	CodexPath string
 }
 
 func (host *server) piConfig(ctx context.Context, provider string) (piConfig, error) {
 	return host.gatewayConfig(ctx, provider, nil)
+}
+
+func (host *server) nativeCodexPath(ctx context.Context) string {
+	if host.kernel == nil {
+		return ""
+	}
+	var response map[string]json.RawMessage
+	if err := host.kernel.exchange(ctx, "GET", "/api/agents/cli", nil, &response); err != nil {
+		return ""
+	}
+	var agents map[string]json.RawMessage
+	if json.Unmarshal(response["agents"], &agents) != nil {
+		var listed []json.RawMessage
+		if json.Unmarshal(response["agents"], &listed) == nil {
+			agents = make(map[string]json.RawMessage, len(listed))
+			for _, item := range listed {
+				var value struct {
+					ID string `json:"id"`
+				}
+				if json.Unmarshal(item, &value) == nil && value.ID == "codex" {
+					agents[value.ID] = item
+				}
+			}
+		}
+	}
+	entry, ok := agents["codex"]
+	if !ok {
+		return ""
+	}
+	var value map[string]json.RawMessage
+	if json.Unmarshal(entry, &value) != nil {
+		return ""
+	}
+	for _, key := range []string{"path", "executable", "cliPath", "binary"} {
+		var path string
+		if json.Unmarshal(value[key], &path) == nil && validCodexExecutable(path) {
+			return path
+		}
+	}
+	return ""
+}
+
+func (host *server) officeCodexPath(ctx context.Context) string {
+	if path := host.nativeCodexPath(ctx); path != "" {
+		return path
+	}
+	if path, err := officeCodexPath(officeDir()); err == nil {
+		return path
+	}
+	if host.kernel == nil {
+		return ""
+	}
+	if err := host.kernel.exchange(ctx, "POST", "/api/agents/cli/codex", map[string]any{}, nil); err != nil {
+		return ""
+	}
+	for range 30 {
+		if path := host.nativeCodexPath(ctx); path != "" {
+			return path
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(time.Second):
+		}
+	}
+	return ""
+}
+
+func validCodexExecutable(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(path))
+	if base != "codex" && base != "codex.exe" && base != "codex.cmd" && base != "codex.sh" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (host *server) gatewayConfig(ctx context.Context, provider string, masked *string) (piConfig, error) {
@@ -46,19 +125,16 @@ func (host *server) gatewayConfig(ctx context.Context, provider string, masked *
 		if masked != nil {
 			*masked = choice.Masked
 		}
-		for _, model := range choice.Models {
+		for _, model := range piModelOrder(choice.Models) {
 			id := provider + "/" + model
-			if model == "acu-auto" {
-				config.Models = append([]string{id}, config.Models...)
-			} else {
-				config.Models = append(config.Models, id)
-			}
+			config.Models = append(config.Models, id)
 		}
 		break
 	}
 	if len(config.Models) == 0 {
 		return piConfig{}, errors.New("请在工作台连接 ACU 并启用可用模型")
 	}
+	config.CodexPath = host.nativeCodexPath(ctx)
 	var settings struct{ Gateway string }
 	if err := host.kernel.exchange(ctx, "GET", "/api/settings", nil, &settings); err != nil {
 		return piConfig{}, err
@@ -84,6 +160,29 @@ func (host *server) gatewayConfig(ctx context.Context, provider string, masked *
 		}
 	}
 	return piConfig{}, errors.New("ACU 内核还未就绪，请在工作台检查连接后重试")
+}
+
+func piModelOrder(models []string) []string {
+	ordered := make([]string, 0, len(models))
+	seen := make(map[string]bool, len(models))
+	appendIfNew := func(model string) {
+		model = strings.TrimSpace(model)
+		if model != "" && !seen[model] {
+			seen[model] = true
+			ordered = append(ordered, model)
+		}
+	}
+	for _, model := range models {
+		if strings.EqualFold(strings.TrimSpace(model), "acu-auto") {
+			appendIfNew(model)
+		}
+	}
+	for _, model := range models {
+		if !strings.EqualFold(strings.TrimSpace(model), "acu-auto") {
+			appendIfNew(model)
+		}
+	}
+	return ordered
 }
 
 func piDataDir(home, configDir string) (string, error) {
