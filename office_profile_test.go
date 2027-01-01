@@ -82,6 +82,27 @@ func TestPaseoCompatibilityInjectionKeepsUserThemeAndSkipsOnboarding(t *testing.
 	}
 }
 
+func TestOfficeProfileScopeSurvivesAccountSessionRestore(t *testing.T) {
+	before := accountView{Identity: "volatile-before", OfficeIdentity: "stable-account", Selected: 9}
+	after := accountView{Identity: "volatile-after", OfficeIdentity: "stable-account", Selected: 9}
+	if got, want := officeProfileScope(before, "acu-runtime", "sk-old-mask"), officeProfileScope(after, "acu-runtime", "sk-new-mask"); got != want {
+		t.Fatalf("cloud account scope changed across session/key mask refresh: %q != %q", got, want)
+	}
+	if officeProfileScope(before, "acu-runtime", "sk-mask") == officeProfileScope(accountView{OfficeIdentity: "other-account", Selected: 9}, "acu-runtime", "sk-mask") {
+		t.Fatal("different cloud accounts shared an Office scope")
+	}
+	if officeProfileScope(before, "acu-runtime", "sk-mask") != officeProfileScope(accountView{OfficeIdentity: "stable-account", Selected: 10}, "acu-runtime", "another-mask") {
+		t.Fatal("same cloud account changed Office scope when its selected Key changed")
+	}
+}
+
+func TestManualOfficeProfileScopeKeepsKeyIsolation(t *testing.T) {
+	a := accountView{Identity: "", Selected: 0}
+	if officeProfileScope(a, "acu-runtime", "sk-a") == officeProfileScope(a, "acu-runtime", "sk-b") {
+		t.Fatal("manual API Keys shared an Office scope")
+	}
+}
+
 func TestOfficeCodexPathPrefersBundledAndExplainsMissingInstall(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")

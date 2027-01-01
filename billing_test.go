@@ -19,6 +19,8 @@ func TestAccountRestoresIdentityWithoutReapplyingAnyKey(t *testing.T) {
 	host := &server{accountFile: path}
 	host.account.view = accountView{LoggedIn: true, Site: billingSite, Selected: 9}
 	host.account.userID, host.account.sessionID, host.account.bearer = 42, "server-session", "never-persist-this-access-token"
+	host.account.session = loginTicket{Site: billingSite, State: "old-session-ticket", SessionID: "server-session"}
+	beforeRestore := host.account.snapshot()
 	host.rememberAccount()
 	encoded, err := os.ReadFile(path)
 	if err != nil || strings.Contains(string(encoded), "never-persist") {
@@ -50,6 +52,12 @@ func TestAccountRestoresIdentityWithoutReapplyingAnyKey(t *testing.T) {
 	view := restarted.account.snapshot()
 	if !view.LoggedIn || view.Selected != 9 || view.Restoring || len(paths) != 2 {
 		t.Fatalf("restore result: %+v %v", view, paths)
+	}
+	if beforeRestore.Identity == view.Identity {
+		t.Fatal("restore unexpectedly reused the old session identity nonce")
+	}
+	if got, want := officeProfileScope(beforeRestore, "acu-runtime", "sk-stable-mask"), officeProfileScope(view, "acu-runtime", "sk-refreshed-mask"); got != want {
+		t.Fatalf("Office scope changed across automatic account restore: %q != %q", got, want)
 	}
 	restarted.forgetAccount()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

@@ -37,21 +37,24 @@ type accountKey struct {
 }
 
 type accountView struct {
-	ConnectingKey bool         `json:"connectingKey,omitempty"`
-	KeyRequired   bool         `json:"keyRequired,omitempty"`
-	Identity      string       `json:"identity,omitempty"`
-	LoggedIn      bool         `json:"loggedIn"`
-	Username      string       `json:"username,omitempty"`
-	Site          string       `json:"site,omitempty"`
-	Keys          []accountKey `json:"keys"`
-	Total         int          `json:"total"`
-	Selected      int          `json:"selected"`
-	Pending       bool         `json:"pending"`
-	WindowReady   bool         `json:"windowReady"`
-	Refreshing    bool         `json:"refreshing"`
-	Restoring     bool         `json:"restoring"`
-	NeedsLogin    bool         `json:"needsLogin,omitempty"`
-	Error         string       `json:"error,omitempty"`
+	ConnectingKey bool   `json:"connectingKey,omitempty"`
+	KeyRequired   bool   `json:"keyRequired,omitempty"`
+	Identity      string `json:"identity,omitempty"`
+	// OfficeIdentity is a stable local-data owner ID. It deliberately excludes
+	// the login ticket nonce used by Identity for session/authentication checks.
+	OfficeIdentity string       `json:"-"`
+	LoggedIn       bool         `json:"loggedIn"`
+	Username       string       `json:"username,omitempty"`
+	Site           string       `json:"site,omitempty"`
+	Keys           []accountKey `json:"keys"`
+	Total          int          `json:"total"`
+	Selected       int          `json:"selected"`
+	Pending        bool         `json:"pending"`
+	WindowReady    bool         `json:"windowReady"`
+	Refreshing     bool         `json:"refreshing"`
+	Restoring      bool         `json:"restoring"`
+	NeedsLogin     bool         `json:"needsLogin,omitempty"`
+	Error          string       `json:"error,omitempty"`
 }
 
 type accountState struct {
@@ -75,6 +78,7 @@ func (account *accountState) snapshot() accountView {
 	if view.LoggedIn {
 		view.Identity = account.loginIdentity()
 	}
+	view.OfficeIdentity = account.officeIdentity()
 	view.Refreshing = view.LoggedIn && account.expires <= time.Now().Unix()
 	view.Pending = account.ticket.State != "" && time.Now().Before(account.ticket.Expires)
 	view.Restoring = view.Pending && account.ticket.Restore
@@ -90,6 +94,16 @@ func (account *accountState) snapshot() accountView {
 // loginIdentity must be called with account.mu held.
 func (account *accountState) loginIdentity() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprint(account.userID)+"/"+account.session.State+"/"+account.sessionID)))
+}
+
+// officeIdentity is scoped to the verified ACU account, not its temporary
+// browser/session ticket. userID comes from the official /api/user/self
+// response, and site prevents collisions between official login origins.
+func (account *accountState) officeIdentity() string {
+	if account.userID <= 0 || account.view.Site == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("acu-runtime-office-v1\x00"+account.view.Site+"\x00"+fmt.Sprint(account.userID))))
 }
 
 func (account *accountState) sessionActive(state string) bool {

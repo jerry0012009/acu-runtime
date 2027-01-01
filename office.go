@@ -543,8 +543,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		fail(detail)
 		return
 	}
-	// Login identity distinguishes sessions. Manual-key accounts have no cloud identity.
-	scope := fmt.Sprintf("%x", sha256.Sum256([]byte(account.Identity+"\x00"+input.Provider+"\x00"+masked)))[:32]
+	scope := officeProfileScope(account, input.Provider, masked)
 	root := filepath.Join(home, "ACURuntime", "office-v1", scope)
 	host.kernel.mu.Lock()
 	exe := host.kernel.exe
@@ -581,4 +580,17 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	host.json(w, 200, result)
+}
+
+// officeProfileScope keeps cloud account data stable across Runtime restarts.
+// A cloud account uses only the verified account ID; neither the temporary
+// login nonce nor the API credential/mask/selected Key belongs in its scope.
+// Manual-key profiles have no cloud identity, so retain their existing
+// provider+mask isolation rather than merging unrelated local Keys.
+func officeProfileScope(account accountView, provider, masked string) string {
+	identity, key := account.OfficeIdentity, ""
+	if identity == "" {
+		identity, key = account.Identity, masked
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(identity+"\x00"+key+"\x00"+provider)))[:32]
 }
