@@ -106,8 +106,16 @@ function Test-LockedUpgrade($OldRuntime) {
 try {
 $started = [Diagnostics.Stopwatch]::StartNew()
 if ($PreviousInstaller) {
-    $previous = Start-Process -FilePath (Resolve-Path -LiteralPath $PreviousInstaller).Path -ArgumentList @('--target', ('"' + $target + '"')) -WindowStyle Hidden -PassThru
-    if (!$previous.WaitForExit(60000) -or $previous.ExitCode -ne 0) { throw 'Previous release installation failed' }
+    $previous = Start-Process -FilePath (Resolve-Path -LiteralPath $PreviousInstaller).Path -ArgumentList @('--target', ('"' + $target + '"'), '--no-dialog') -WindowStyle Hidden -PassThru -RedirectStandardError $installerError
+    if (!$previous.WaitForExit(180000)) {
+        $previous.Kill()
+        throw "Previous Runtime $PreviousVersion Setup timed out after 180 seconds"
+    }
+    if ($previous.ExitCode -ne 0) {
+        $diagnostic = Get-Content -LiteralPath $installerError -Encoding utf8 -Raw
+        throw "Previous Runtime $PreviousVersion Setup failed (exit $($previous.ExitCode)): $diagnostic"
+    }
+    Write-Output ('Previous Runtime {0} installed in {1:N1} seconds' -f $PreviousVersion, $started.Elapsed.TotalSeconds)
     $old = Wait-InstalledRuntime $PreviousVersion
     if ($ExerciseLocks) {
         $image = Join-Path $target 'kernel/acu-kernel.exe'
@@ -133,6 +141,7 @@ if ($PreviousInstaller) {
         Write-Output 'Previous desktop ready with three bundled MCPs and one independent MCP'
     }
     # Exercise the same exact-process handoff used by the in-app updater.
+    $started.Restart()
     $setup = Start-UpgradeHandoff $old
 } else {
     # No --target: exercise the same installation and shortcut path as double-click.

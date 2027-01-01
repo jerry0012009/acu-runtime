@@ -274,9 +274,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          python scripts/download-release.py jerry0012009/acu-runtime v0.1.203 ACU-Runtime-0.1.203-windows-amd64-Setup.exe 897d48a6b3712678a937d69c03728d6695659c4044c094b676a558f30a682554 dist/previous-setup.exe
+          python scripts/download-release.py jerry0012009/acu-runtime v0.1.210 ACU-Runtime-0.1.210-windows-amd64-Setup.exe f6967974cdc9af9c1b7958d97b851dbdbe2978c37ea6fcf1594f0e013c828bfd dist/previous-setup.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -PreviousInstaller 'dist/previous-setup.exe' -PreviousVersion '0.1.203'
+          ./scripts/smoke-windows-install.ps1 -Installer 'dist/windows-amd64/ACU Runtime Setup.exe' -PreviousInstaller 'dist/previous-setup.exe' -PreviousVersion '0.1.210'
       - name: Verify packaged kernel, Magpie sidebar and Runtime API compatibility
         env:
           PLAYWRIGHT_MODULE: ${{ runner.temp }}/acu-preference-browser/node_modules/playwright
