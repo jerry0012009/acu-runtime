@@ -1,7 +1,8 @@
-# ACU Runtime 0.1.208
+# ACU Runtime 0.1.209
 
 - Refine the Runtime workbench around neutral Zinc layers with clearer light and dark theme contrast.
 - Balance four-Agent desktop layouts in a compact 2×2 grid, reduce repeated connection status and excess header space, and improve narrow navigation.
+- Keep route state available to assistive technology while avoiding a second visible connection badge in configured Agent cards.
 - Keep Magpie, Paseo, Pi, and all native embedded pages unchanged; Runtime only adjusts its outer shell and integration framing.
 - Preserve existing Agent, model, connection, settings, billing, and conversation behavior.
 
