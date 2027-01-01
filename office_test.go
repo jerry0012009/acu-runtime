@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -192,6 +193,52 @@ func TestOfficeNativeAuthorizedAgentRoots(t *testing.T) {
 	}
 	if got := officeEnvValue(bridge.cmd.Env, "CLAUDE_CONFIG_DIR"); got != filepath.Join(root, "claude") {
 		t.Fatalf("authorized Claude root: %q", got)
+	}
+}
+
+func TestOfficeNativeClaudeImportDiscovery(t *testing.T) {
+	if os.Getenv("ACU_OFFICE_NATIVE_PLAYWRIGHT") != "1" {
+		t.Skip("requires staged Paseo runtime and Playwright")
+	}
+	module := os.Getenv("PLAYWRIGHT_MODULE")
+	if module == "" {
+		t.Fatal("PLAYWRIGHT_MODULE is required")
+	}
+	project := filepath.Join(t.TempDir(), "中文 project")
+	if err := os.MkdirAll(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	configDir := filepath.Join(t.TempDir(), "claude-home")
+	encoded := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '-'
+	}, project)
+	claudeProject := filepath.Join(configDir, "projects", encoded)
+	if err := os.MkdirAll(claudeProject, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const expected = "隔离 Claude 原生历史 fixture"
+	const sessionID = "11111111-1111-4111-8111-111111111111"
+	record := fmt.Sprintf(`{"type":"user","sessionId":%q,"cwd":%q,"message":{"role":"user","content":[{"type":"text","text":%q}]}}`, sessionID, project, expected)
+	if err := os.WriteFile(filepath.Join(claudeProject, sessionID+".jsonl"), []byte(record+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(t.TempDir(), "profile")
+	if err := officeWriteAuthorization(profile, "claude", configDir); err != nil {
+		t.Fatal(err)
+	}
+	bridge := officeBridge{}
+	defer bridge.close()
+	if err := bridge.start(t.Context(), profile, "native-import"); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("node", "scripts/test-native-paseo-import.cjs")
+	command.Env = append(os.Environ(), "PASEO_NATIVE_URL="+bridge.url, "PASEO_NATIVE_FRAME_TOKEN="+bridge.frameToken, "PASEO_NATIVE_EXPECTED_SESSION="+expected, "PASEO_NATIVE_EXPECTED_TEST_ID=import-session-session-claude-"+sessionID, "PLAYWRIGHT_MODULE="+module)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	if err := command.Run(); err != nil {
+		t.Fatal(err)
 	}
 }
 
