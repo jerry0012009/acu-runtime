@@ -1,6 +1,6 @@
 # ACU Office
 
-基于 Runtime 0.1.204、Magpie 0.1.7559 和 Paseo 0.23.2。Office 随 macOS arm64/amd64 和 Windows amd64 正式安装包发布，保留本地会话文件。
+基于 Runtime 0.1.205、Magpie 0.1.7559 和 Paseo 0.23.2。Office 随 macOS arm64/amd64 和 Windows amd64 正式安装包发布，保留本地会话文件。
 
 ## 使用和边界
 

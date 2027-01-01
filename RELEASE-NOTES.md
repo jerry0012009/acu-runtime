@@ -1,3 +1,10 @@
+# ACU Runtime 0.1.205
+
+- ACU 对话沿用 Paseo 原生 Web UI，通过外围兼容层首次使用默认 `zinc` 主题并跳过新手引导；用户已有主题、工作区和设置保持不变。
+- Windows 与 macOS 自动准备文档目录下的 `ACU对话` 工作区，默认启用 Paseo 工具组和内置技能，并支持 Runtime 左侧导航折叠且记住状态。
+- Office 启动前递归创建隔离的 `CODEX_HOME`，同步 Codex 配置/凭据和 Pi 模型目录；完整 ACU 模型清单（含 GPT 系列）会同步到 Paseo/Pi 实际读取的位置。随包 Codex 缺失时改用系统 PATH，仍不可用则显示安装 Runtime 或安装 Codex CLI 后重试的明确提示。
+- 增加跨平台默认目录、Codex/Pi 初始化、GPT 模型同步和 Paseo 兼容注入测试。
+
 # ACU Runtime 0.1.204
 
 - 修复 Windows 打开「ACU 对话」时随包 Paseo 服务因标准输出不可用或首次初始化超时而启动失败的问题。启动错误会在对话页面和 `runtime.log` 中显示，页面支持直接重试。

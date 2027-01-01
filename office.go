@@ -34,20 +34,26 @@ type officeBridge struct {
 	listener net.Listener
 	url      string
 	gateway  string
+	models   []string
 }
 
 const paseoCompatibilityInjection = `<script>
 (() => {
   const settingsKey = "@paseo:app-settings";
+  const onboardingKey = "@paseo:onboarding";
   try {
     const stored = JSON.parse(localStorage.getItem(settingsKey) || "{}");
     if (!stored.language || stored.language === "system") {
       stored.language = "zh-CN";
-      localStorage.setItem(settingsKey, JSON.stringify(stored));
     }
+    if (!stored.theme) stored.theme = "zinc";
+    localStorage.setItem(settingsKey, JSON.stringify(stored));
   } catch (_) {
-    localStorage.setItem(settingsKey, JSON.stringify({language: "zh-CN"}));
+    localStorage.setItem(settingsKey, JSON.stringify({language: "zh-CN", theme: "zinc"}));
   }
+  try {
+    if (!localStorage.getItem(onboardingKey)) localStorage.setItem(onboardingKey, JSON.stringify({completedAt: new Date().toISOString()}));
+  } catch (_) {}
   document.documentElement.lang = "zh-CN";
   window.__ACU_RUNTIME_NATIVE__ = true;
   window.__PASEO_INITIAL_DAEMON_CONNECTION__ = {listen: window.location.host, useTls: window.location.protocol === "https:"};
@@ -97,6 +103,13 @@ func (b *officeBridge) setGateway(gateway string) {
 	b.mu.Unlock()
 }
 
+func (b *officeBridge) setConfig(config piConfig) {
+	b.mu.Lock()
+	b.gateway = config.BaseURL
+	b.models = append([]string(nil), config.Models...)
+	b.mu.Unlock()
+}
+
 func (b *officeBridge) close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -134,6 +147,21 @@ func officeDir() string {
 	return filepath.Join(filepath.Dir(exe), "office")
 }
 
+func officeCodexPath(dir string) (string, error) {
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	bundled := filepath.Join(dir, "bin", name)
+	if info, err := os.Stat(bundled); err == nil && !info.IsDir() {
+		return bundled, nil
+	}
+	if system, err := exec.LookPath(name); err == nil {
+		return system, nil
+	}
+	return "", fmt.Errorf("未找到 Codex CLI。请重新安装 ACU Runtime（安装包会随附 Codex），或先安装 Codex CLI 并将其加入 PATH 后重试")
+}
+
 type officeStartupOutput struct {
 	mu   sync.Mutex
 	tail bytes.Buffer
@@ -168,10 +196,23 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return fmt.Errorf("创建 ACU 对话工作区失败: %w", err)
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("读取用户目录失败: %w", err)
+	}
+	workspace, err := prepareOfficeProfile(root, home, b.gateway, b.models)
+	if err != nil {
+		return err
+	}
 	dir := officeDir()
 	name := "node"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
+	}
+	if _, err := officeCodexPath(dir); err != nil {
+		if _, nodeErr := os.Stat(filepath.Join(dir, "bin", name)); nodeErr == nil {
+			return err
+		}
 	}
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -228,10 +269,12 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(),
 		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"),
+		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
 		"CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"),
 		"PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"PASEO_HOME="+root, "PASEO_PASSWORD="+password, "PASEO_LISTEN="+destination.Addr().String(),
 		"PASEO_WEB_UI_ENABLED=1", "PASEO_RELAY_ENABLED=0", "PASEO_MCP_ENABLED=0",
+		"PASEO_DEFAULT_WORKSPACE="+workspace,
 		"OPENAI_BASE_URL="+gateway, "OPENAI_API_KEY="+piToken,
 		"ANTHROPIC_BASE_URL="+strings.TrimSuffix(gateway, "/v1"), "ANTHROPIC_API_KEY="+piToken,
 	)
@@ -370,6 +413,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		fail("请先连接内置 ACU 内核")
 		return
 	}
+	host.office.setConfig(config)
 	result, err := host.office.call(ctx, root, scope)
 	if err != nil {
 		log.Print(err)

@@ -25,6 +25,7 @@ const icons = {
 const icon = (name, className = '') => `<svg class="icon ${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.grid}</svg>`;
 const escapeHTML = (value = '') => String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const ui = { page: 'overview', status: null, busy: false, frame: null, error: '', autoStarted: false, selected: null, applying: false, results: [], progress: '', accountBusy: false, keySelection: null, providerSelection: null, setup: null, disconnect: null, inventory: null, inventoryTab: 'all', inventoryBulk: null, inventorySaving: false, polling: false, connectionOpen: false };
+try { ui.sidebarCollapsed = globalThis.localStorage?.getItem('acu-runtime.sidebar-collapsed') === '1'; } catch { ui.sidebarCollapsed = false; }
 const launchQuery = new URLSearchParams(globalThis.location?.search || '');
 ui.agentInstall = null;
 ui.agentVersions = {};
@@ -229,7 +230,7 @@ async function refreshStatus(rescan, quiet) {
 }
 
 function navigation() {
-  return `<aside class="sidebar"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a>
+  return `<aside class="sidebar${ui.sidebarCollapsed ? ' sidebar-collapsed' : ''}"><a class="brand" href="#overview" data-page="overview" aria-label="ACU Runtime 首页"><span class="brand-symbol">A</span><span>ACU<span class="brand-sub">RUNTIME</span></span></a><button class="sidebar-toggle" type="button" data-action="toggle-sidebar" aria-label="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}" aria-expanded="${!ui.sidebarCollapsed}" title="${ui.sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}">${ui.sidebarCollapsed ? '›' : '‹'}</button>
     <nav aria-label="主导航">${[['overview', 'grid', '工作台'], ['conversation', 'chat', 'ACU对话'], ['work-review', 'clock', '工作回顾'], ['preferences', 'shield', '我的偏好'], ['usage', 'clock', '用量与费用'], ['routing', 'link', '请求记录'], ['settings', 'settings', '设置']].map(([page, glyph, label]) => `<button class="nav-item ${ui.page === page ? 'active' : ''}" data-page="${page}" ${ui.page === page ? 'aria-current="page"' : ''}>${icon(glyph)}<span>${label}</span></button>`).join('')}</nav>
     <div class="sidebar-bottom"><span class="sidebar-signature">LESS COST.<br>MORE POSSIBILITY.</span></div></aside>`;
 }
@@ -1951,6 +1952,12 @@ app.addEventListener('click', event => {
   const control = event.target.closest('[data-action]');
   if (!control) return;
   const actions = {
+	    'toggle-sidebar': () => {
+	      ui.sidebarCollapsed = !ui.sidebarCollapsed;
+	      try { globalThis.localStorage?.setItem('acu-runtime.sidebar-collapsed', ui.sidebarCollapsed ? '1' : '0'); } catch {}
+	      app.innerHTML = '';
+	      render();
+	    },
 	workbench: () => {
 	  const page=control.dataset.workbench;
 	  if(ui.status?.desktop) request('/runtime/desktop/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'workbench',page})}).catch(error=>toast(error.message));
