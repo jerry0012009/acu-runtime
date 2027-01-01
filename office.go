@@ -251,6 +251,10 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
+	nodePath := filepath.Join(dir, "bin", name)
+	if _, statErr := os.Stat(nodePath); statErr != nil {
+		return fmt.Errorf("启动 ACU 对话运行环境失败: %w", statErr)
+	}
 	codexPath := b.codexPath
 	if codexPath == "" {
 		codexPath, err = officeCodexPath(dir)
@@ -312,7 +316,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		return nil
 	}
 	server := &http.Server{Handler: proxy}
-	cmd := exec.Command(filepath.Join(dir, "bin", name), filepath.Join(dir, "paseo.mjs"))
+	cmd := exec.Command(nodePath, filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(),
 		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"),
