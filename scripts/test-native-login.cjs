@@ -101,6 +101,11 @@ async function run() {
     await page.locator('.preference-change summary').focus();
     await page.keyboard.press('Enter');
     assert.equal(await page.locator('.preference-change details').getAttribute('open'), '');
+    const details = await page.locator('.preference-change details').elementHandle();
+    for (const label of ['折叠侧边栏', '展开侧边栏']) {
+      await page.getByRole('button', { name: label }).click();
+      assert(await details.evaluate(element => element.isConnected && element.open), 'WebView2 sidebar toggle replaced the active page');
+    }
     const fs = require('node:fs');
     const screenshotDirectory = path.join(root, 'output/runtime-preferences');
     fs.mkdirSync(screenshotDirectory, { recursive: true });

@@ -272,6 +272,8 @@ with tempfile.TemporaryDirectory(prefix="acu-kernel-compat-") as folder:
                 print(json.dumps(picks))
                 sys.exit(0)
             assert picks == expected_picks, (picks, expected_picks)
+            if os.environ.get("PLAYWRIGHT_MODULE") and not previous_kernel:
+                subprocess.run(["node", Path(__file__).with_name("test-magpie-sidebar.cjs"), rt], check=True, timeout=90)
             if previous_kernel:
                 stop_process(kernel_proc)
                 kernel_proc, actual_kernel = start_kernel(kernel)
