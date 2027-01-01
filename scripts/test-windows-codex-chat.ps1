@@ -65,6 +65,14 @@ function Show-DesktopState($Controls) {
     }
 }
 
+function Get-ACULabel($Controls) {
+    if (!$window) { return }
+    $bounds = $window.Current.BoundingRectangle
+    $Controls | Where-Object {
+        $_.Current.Name -match '^(Settings,? )?ACU$' -and !$_.Current.IsOffscreen -and
+        $_.Current.BoundingRectangle.Left -lt ($bounds.Left + $bounds.Width / 2) -and $_.Current.BoundingRectangle.Top -gt ($bounds.Top + $bounds.Height / 2)
+    }
+}
 function Invoke-OnboardingStep($Button, [string]$Step) {
     if ($visited.ContainsKey($Step)) { return }
     $Button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -210,11 +218,7 @@ try {
     $buttons = @($controls | Where-Object { $_.Current.ControlType -eq [Windows.Automation.ControlType]::Button })
     Write-Output "Official window=$([bool]$window) controls=$($controls.Count) buttons=$($buttons.Count) login prompts=$($login.Count)"
     if (!$window) { throw 'Official desktop window handle unavailable' }
-    $bounds = $window.Current.BoundingRectangle
-    $label = $controls | Where-Object {
-        $_.Current.Name -match '^(Settings,? )?ACU$' -and !$_.Current.IsOffscreen -and
-        $_.Current.BoundingRectangle.Left -lt ($bounds.Left + $bounds.Width / 2) -and $_.Current.BoundingRectangle.Top -gt ($bounds.Top + $bounds.Height / 2)
-    }
+    $label = Get-ACULabel $controls
     Write-Output "New chat available=$([bool]$newChat) empty composer=$([bool]$emptyComposer) lower-left ACU=$([bool]$label)"
     if ($newChat) {
         $newChat.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -237,10 +241,12 @@ try {
     $deadline = (Get-Date).AddSeconds(60)
     do {
         Start-Sleep -Seconds 2
-        $reply = Get-DesktopControls | Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -ceq $answer }
-    } until ($reply -or (Get-Date) -gt $deadline)
+        $controls = @(Get-DesktopControls)
+        if (!$label) { $label = Get-ACULabel $controls }
+        $reply = $controls | Where-Object { !$_.Current.IsOffscreen -and $_.Current.Name -ceq $answer }
+    } until (($reply -and $label) -or (Get-Date) -gt $deadline)
     $seen = Select-String -Path $out -SimpleMatch 'received desktop marker on fixture model' -Quiet
-    Write-Output "Local fixture received marker=$seen desktop reply visible=$([bool]$reply)"
+    Write-Output "Local fixture received marker=$seen desktop reply visible=$([bool]$reply) lower-left ACU=$([bool]$label)"
     if (!$reply -or !$seen -or !$label -or (Test-Path "$env:USERPROFILE/.codex/auth.json")) { throw 'Desktop fixture acceptance incomplete' }
 } finally {
     if ($fixture -and !$fixture.HasExited) { $fixture.Kill() }
