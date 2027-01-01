@@ -129,11 +129,23 @@ const paseoCompatibilityInjection = `<script>
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:10px';
         const label = document.createElement('span');
-        const state = source.state === 'available' ? String(source.records || 0) + ' 条记录' : source.state === 'empty' ? '目录为空' : '未找到目录';
+        const state = source.state === 'available' ? String(source.records || 0) + ' 条记录' : source.state === 'empty' ? '目录为空' : source.state === 'authorization-required' ? '等待授权' : '未找到目录';
         label.textContent = (source.agent || source.origin) + ' · ' + state + (source.readOnly ? ' · 只读' : '');
         label.style.flex = '1';
         row.append(label);
-        if (source.canImport && source.state === 'available') {
+        if (source.canAuthorize && ['available', 'authorization-required'].includes(source.state)) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = '授权此目录';
+          button.addEventListener('click', () => localCall('acu:office-history-authorize', {sourceId: source.id}));
+          row.append(button);
+        } else if (source.authorized && source.state === 'available') {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = '取消授权';
+          button.addEventListener('click', () => localCall('acu:office-history-revoke', {sourceId: source.id}));
+          row.append(button);
+        } else if (source.canImport && source.state === 'available') {
           const button = document.createElement('button');
           button.type = 'button';
           button.textContent = '接回本机';
@@ -155,6 +167,22 @@ const paseoCompatibilityInjection = `<script>
       if (message) {
         const note = document.createElement('p');
         note.textContent = event.data.error || '已接回 ' + (event.data.imported || 0) + ' 项本机记录。';
+        message.prepend(note);
+      }
+    }
+    if (event.data.type === 'acu:office-history-authorize-result') {
+      const message = document.querySelector('[data-acu-local-history]');
+      if (message) {
+        const note = document.createElement('p');
+        note.textContent = event.data.error || '已授权，Runtime 正在重新打开 Paseo 原生导入会话。';
+        message.prepend(note);
+      }
+    }
+    if (event.data.type === 'acu:office-history-revoke-result') {
+      const message = document.querySelector('[data-acu-local-history]');
+      if (message) {
+        const note = document.createElement('p');
+        note.textContent = event.data.error || '已取消授权，Runtime 正在关闭外部 Agent 目录。';
         message.prepend(note);
       }
     }
@@ -381,6 +409,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	if validCodexExecutable(b.codexPath) {
 		searchPath = filepath.Dir(b.codexPath) + string(os.PathListSeparator) + searchPath
 	}
+	codexHome, claudeConfig := officeAgentConfigDirs(root)
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return fmt.Errorf("分配 ACU 对话服务端口失败: %w", err)
@@ -457,9 +486,9 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	cmd := exec.Command(nodePath, filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(),
-		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"),
+		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+codexHome,
 		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
-		"CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"),
+		"CLAUDE_CONFIG_DIR="+claudeConfig,
 		"PATH="+searchPath,
 		"PASEO_HOME="+root, "PASEO_LISTEN="+destination.Addr().String(),
 		"PASEO_WEB_UI_ENABLED=1", "PASEO_MCP_ENABLED=0",

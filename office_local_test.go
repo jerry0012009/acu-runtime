@@ -44,6 +44,45 @@ func TestOfficeLocalProfileDoesNotChangeAcrossAccountsOrKeys(t *testing.T) {
 	}
 }
 
+func TestOfficeAgentAuthorizationOnlyChangesProviderRoot(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile")
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	codex := filepath.Join(t.TempDir(), "codex-home")
+	claude := filepath.Join(t.TempDir(), "claude-config")
+	if err := os.MkdirAll(codex, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(claude, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := officeWriteAuthorization(profile, "codex", codex); err != nil {
+		t.Fatal(err)
+	}
+	gotCodex, gotClaude := officeAgentConfigDirs(profile)
+	if gotCodex != codex || gotClaude != filepath.Join(profile, ".claude") {
+		t.Fatalf("authorized provider roots = %q %q", gotCodex, gotClaude)
+	}
+	if _, err := os.Stat(filepath.Join(codex, "auth.json")); !os.IsNotExist(err) {
+		t.Fatalf("Runtime changed external authentication files: %v", err)
+	}
+	if err := officeWriteAuthorization(profile, "claude", claude); err != nil {
+		t.Fatal(err)
+	}
+	gotCodex, gotClaude = officeAgentConfigDirs(profile)
+	if gotCodex != codex || gotClaude != claude {
+		t.Fatalf("authorized roots changed unexpectedly: %q %q", gotCodex, gotClaude)
+	}
+	if err := officeRevokeAuthorization(profile, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	gotCodex, gotClaude = officeAgentConfigDirs(profile)
+	if gotCodex != filepath.Join(profile, ".codex") || gotClaude != claude {
+		t.Fatalf("revoked root remained active: %q %q", gotCodex, gotClaude)
+	}
+}
+
 func TestOfficePrepareLocalProfileRecoversWorkWithoutCredentials(t *testing.T) {
 	base := t.TempDir()
 	legacy := filepath.Join(base, "old-scope")
@@ -68,6 +107,60 @@ func TestOfficePrepareLocalProfileRecoversWorkWithoutCredentials(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(profile, ".codex", "auth.json")); !os.IsNotExist(err) {
 		t.Fatalf("legacy credentials were copied: %v", err)
+	}
+}
+
+func TestOfficePrepareLocalProfileMigratesSingleLegacyPaseoDatabase(t *testing.T) {
+	base := t.TempDir()
+	legacy := filepath.Join(base, "old-scope")
+	if err := os.MkdirAll(filepath.Join(legacy, "agents", "nested", "projects"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"paseo.db", "paseo.db-wal", "paseo.db-shm"} {
+		if err := os.WriteFile(filepath.Join(legacy, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "agents", "nested", "record.json"), []byte("agent"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(base, "local")
+	if err := officePrepareLocalProfile(profile, base); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"paseo.db", "paseo.db-wal", "paseo.db-shm", filepath.Join("agents", "nested", "record.json")} {
+		if _, err := os.Stat(filepath.Join(profile, name)); err != nil {
+			t.Fatalf("legacy Paseo data was not migrated %s: %v", name, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(profile, "paseo.db"), []byte("current"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := officePrepareLocalProfile(profile, base); err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.ReadFile(filepath.Join(profile, "paseo.db"))
+	if err != nil || string(current) != "current" {
+		t.Fatalf("native database was overwritten: %q (%v)", current, err)
+	}
+}
+
+func TestOfficePrepareLocalProfileDoesNotGuessAmongLegacyDatabases(t *testing.T) {
+	base := t.TempDir()
+	for _, scope := range []string{"old-a", "old-b"} {
+		if err := os.MkdirAll(filepath.Join(base, scope), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(base, scope, "paseo.db"), []byte(scope), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := filepath.Join(base, "local")
+	if err := officePrepareLocalProfile(profile, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(profile, "paseo.db")); !os.IsNotExist(err) {
+		t.Fatalf("ambiguous old database was selected: %v", err)
 	}
 }
 
@@ -118,13 +211,22 @@ func TestOfficeDiscoverHistoryUsesKnownAgentRootsOnly(t *testing.T) {
 	var codex, claude bool
 	for _, source := range view.Sources {
 		if source.Agent == "codex" {
-			codex = source.State == "available" && source.Records == 1 && source.ReadOnly
+			codex = source.State == "authorization-required" && source.Records == 0 && source.ReadOnly && source.CanAuthorize
 		}
 		if source.Agent == "claude" {
-			claude = source.State == "empty" && source.ReadOnly
+			claude = source.State == "authorization-required" && source.ReadOnly && source.CanAuthorize
 		}
 	}
 	if !codex || !claude {
 		t.Fatalf("unexpected local history view: %+v", view)
+	}
+	if err := officeWriteAuthorization(profile, "codex", filepath.Join(home, ".codex")); err != nil {
+		t.Fatal(err)
+	}
+	view = officeDiscoverHistory(home, config, profile)
+	for _, source := range view.Sources {
+		if source.Agent == "codex" && (source.State != "available" || source.Records != 1 || !source.Authorized || source.ReadOnly) {
+			t.Fatalf("authorized Codex source was not readable: %+v", source)
+		}
 	}
 }

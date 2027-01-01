@@ -26,6 +26,9 @@ func officePrepareLocalProfile(profile, base string) error {
 	if err := os.MkdirAll(filepath.Join(profile, "work"), 0700); err != nil {
 		return fmt.Errorf("创建本机对话目录失败: %w", err)
 	}
+	if err := officeMigrateLegacyPaseoDatabase(profile, base); err != nil {
+		return fmt.Errorf("恢复旧版 Paseo 本机数据库失败: %w", err)
+	}
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -46,6 +49,63 @@ func officePrepareLocalProfile(profile, base string) error {
 		legacyDestination := filepath.Join(profile, "work", "legacy-"+entry.Name())
 		if err := officeMergeWorktree(legacyWork, filepath.Join(profile, "work"), legacyDestination); err != nil {
 			return fmt.Errorf("恢复旧版本机历史失败: %w", err)
+		}
+	}
+	return nil
+}
+
+func officeMigrateLegacyPaseoDatabase(profile, base string) error {
+	if _, err := os.Stat(filepath.Join(profile, "paseo.db")); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	candidates := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == filepath.Base(profile) || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		candidate := filepath.Join(base, entry.Name(), "paseo.db")
+		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+			candidates = append(candidates, filepath.Dir(candidate))
+		}
+	}
+	// Several old account-scoped databases are ambiguous. Leave them intact
+	// for the explicit recovery source instead of silently choosing one.
+	if len(candidates) != 1 {
+		return nil
+	}
+	legacy := candidates[0]
+	for _, name := range []string{"paseo.db", "paseo.db-wal", "paseo.db-shm"} {
+		if _, statErr := os.Stat(filepath.Join(legacy, name)); statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+			return statErr
+		}
+		if err := officeCopyNoOverwrite(filepath.Join(legacy, name), filepath.Join(profile, name)); err != nil {
+			return err
+		}
+	}
+	// 0.23.2 still imports legacy agent JSON and workspace registry files on
+	// startup. Preserve those inputs so Paseo performs its native migration.
+	for _, name := range []string{"agents", "projects"} {
+		source := filepath.Join(legacy, name)
+		if _, statErr := os.Stat(source); statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+			return statErr
+		}
+		if err := officeCopyNoOverwrite(source, filepath.Join(profile, name)); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -79,21 +139,118 @@ func officeMergeWorktree(source, destination, fallback string) error {
 }
 
 type officeHistorySource struct {
-	ID        string `json:"id"`
-	Agent     string `json:"agent"`
-	Title     string `json:"title,omitempty"`
-	Directory string `json:"directory"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
-	Records   int    `json:"records"`
-	State     string `json:"state"` // available, empty or missing
-	ReadOnly  bool   `json:"readOnly"`
-	CanImport bool   `json:"canImport"`
-	Origin    string `json:"origin"` // paseo, codex or claude
+	ID           string `json:"id"`
+	Agent        string `json:"agent"`
+	Title        string `json:"title,omitempty"`
+	Directory    string `json:"directory"`
+	UpdatedAt    string `json:"updatedAt,omitempty"`
+	Records      int    `json:"records"`
+	State        string `json:"state"` // available, empty, missing or authorization-required
+	ReadOnly     bool   `json:"readOnly"`
+	CanImport    bool   `json:"canImport"`
+	Authorized   bool   `json:"authorized"`
+	CanAuthorize bool   `json:"canAuthorize"`
+	Origin       string `json:"origin"` // paseo, codex or claude
 }
 
 type officeHistoryView struct {
 	Version int                   `json:"version"`
 	Sources []officeHistorySource `json:"sources"`
+}
+
+type officeAgentAuthorization struct {
+	Path         string    `json:"path"`
+	AuthorizedAt time.Time `json:"authorizedAt"`
+}
+
+type officeAgentAuthorizations struct {
+	Version int                                 `json:"version"`
+	Agents  map[string]officeAgentAuthorization `json:"agents"`
+}
+
+func officeAuthorizationPath(profile string) string {
+	return filepath.Join(profile, "local-agent-authorizations.json")
+}
+
+func officeReadAuthorizations(profile string) officeAgentAuthorizations {
+	result := officeAgentAuthorizations{Version: 1, Agents: map[string]officeAgentAuthorization{}}
+	data, err := os.ReadFile(officeAuthorizationPath(profile))
+	if err != nil || json.Unmarshal(data, &result) != nil || result.Agents == nil {
+		result.Agents = map[string]officeAgentAuthorization{}
+	}
+	return result
+}
+
+func officeWriteAuthorization(profile, agent, directory string) error {
+	if agent != "codex" && agent != "claude" {
+		return errors.New("此 Agent 不支持本机历史授权")
+	}
+	if !filepath.IsAbs(directory) {
+		return errors.New("本机 Agent 目录必须是绝对路径")
+	}
+	info, err := os.Stat(directory)
+	if err != nil || !info.IsDir() {
+		return errors.New("本机 Agent 目录不存在")
+	}
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		return err
+	}
+	state := officeReadAuthorizations(profile)
+	state.Agents[agent] = officeAgentAuthorization{Path: filepath.Clean(directory), AuthorizedAt: time.Now().UTC()}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	temporary := officeAuthorizationPath(profile) + ".tmp"
+	if err := os.WriteFile(temporary, append(data, '\n'), 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, officeAuthorizationPath(profile)); err != nil {
+		_ = os.Remove(temporary)
+		return err
+	}
+	return nil
+}
+
+func officeRevokeAuthorization(profile, agent string) error {
+	if agent != "codex" && agent != "claude" {
+		return errors.New("此 Agent 不支持本机历史授权")
+	}
+	state := officeReadAuthorizations(profile)
+	delete(state.Agents, agent)
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		return err
+	}
+	temporary := officeAuthorizationPath(profile) + ".tmp"
+	if err := os.WriteFile(temporary, append(data, '\n'), 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(temporary, officeAuthorizationPath(profile)); err != nil {
+		_ = os.Remove(temporary)
+		return err
+	}
+	return nil
+}
+
+func officeAgentConfigDirs(profile string) (codexHome, claudeConfig string) {
+	codexHome = filepath.Join(profile, ".codex")
+	claudeConfig = filepath.Join(profile, ".claude")
+	for agent, authorization := range officeReadAuthorizations(profile).Agents {
+		if info, err := os.Stat(authorization.Path); err != nil || !info.IsDir() {
+			continue
+		}
+		switch agent {
+		case "codex":
+			codexHome = filepath.Clean(authorization.Path)
+		case "claude":
+			claudeConfig = filepath.Clean(authorization.Path)
+		}
+	}
+	return codexHome, claudeConfig
 }
 
 func (host *server) officeLocalAPI(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +289,36 @@ func (host *server) officeLocalAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch input.Action {
+	case "authorize":
+		if source.Agent != "codex" && source.Agent != "claude" {
+			host.json(w, http.StatusBadRequest, map[string]string{"error": "Paseo 本机历史不需要额外授权"})
+			return
+		}
+		if err := officeWriteAuthorization(profile, source.Agent, source.Directory); err != nil {
+			host.json(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		// Provider discovery reads CODEX_HOME/CLAUDE_CONFIG_DIR at daemon
+		// startup. Stop the old daemon so the next native UI load uses the
+		// explicitly authorized external profile without copying its auth.
+		host.office.close()
+		host.json(w, http.StatusOK, map[string]any{"ok": true, "restart": true, "agent": source.Agent})
+	case "revoke":
+		if source.Agent != "codex" && source.Agent != "claude" {
+			host.json(w, http.StatusBadRequest, map[string]string{"error": "此 Agent 不支持本机历史授权"})
+			return
+		}
+		if err := officeRevokeAuthorization(profile, source.Agent); err != nil {
+			host.json(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
+		host.office.close()
+		host.json(w, http.StatusOK, map[string]any{"ok": true, "restart": true, "agent": source.Agent})
 	case "import":
+		if source.Agent == "codex" || source.Agent == "claude" {
+			host.json(w, http.StatusConflict, map[string]any{"error": "已授权，请回到 Paseo 的原生“导入会话”列表选择具体会话", "authorized": source.Authorized})
+			return
+		}
 		count, importErr := officeImportHistory(source, profile)
 		if importErr != nil {
 			host.json(w, http.StatusConflict, map[string]any{"error": importErr.Error(), "readOnly": source.ReadOnly})
@@ -200,11 +386,23 @@ func officeHistoryRoots(home, configDir, profile string) []struct {
 	return result
 }
 
-func officeHistorySourceView(agent, origin, directory string, readOnly, canImport bool) officeHistorySource {
+func officeHistorySourceView(agent, origin, directory string, readOnly, canImport, authorized bool) officeHistorySource {
 	source := officeHistorySource{
 		ID: officeHistoryID(agent, directory), Agent: agent, Directory: directory,
-		ReadOnly: readOnly, CanImport: canImport, Origin: origin,
+		ReadOnly: readOnly, CanImport: canImport, Authorized: authorized,
+		CanAuthorize: (agent == "codex" || agent == "claude") && !authorized, Origin: origin,
 		State: "missing",
+	}
+	if authorized {
+		source.ReadOnly = false
+		source.CanImport = true
+	}
+	if (agent == "codex" || agent == "claude") && !authorized {
+		if info, err := os.Stat(directory); err == nil && info.IsDir() {
+			source.State = "authorization-required"
+			source.Title = filepath.Base(directory)
+		}
+		return source
 	}
 	info, err := os.Stat(directory)
 	if err != nil {
@@ -272,9 +470,14 @@ func officeHistoryFile(agent, name string) bool {
 
 func officeDiscoverHistory(home, configDir, profile string) officeHistoryView {
 	roots := officeHistoryRoots(home, configDir, profile)
+	authorizations := officeReadAuthorizations(profile)
 	view := officeHistoryView{Version: 1, Sources: make([]officeHistorySource, 0, len(roots))}
 	for _, root := range roots {
-		view.Sources = append(view.Sources, officeHistorySourceView(root.agent, root.origin, root.directory, root.readOnly, root.canImport))
+		authorization, authorized := authorizations.Agents[root.agent]
+		if authorized && filepath.Clean(authorization.Path) != filepath.Clean(root.directory) {
+			authorized = false
+		}
+		view.Sources = append(view.Sources, officeHistorySourceView(root.agent, root.origin, root.directory, root.readOnly, root.canImport, authorized))
 	}
 	sort.SliceStable(view.Sources, func(i, j int) bool {
 		if view.Sources[i].Origin != view.Sources[j].Origin {
