@@ -28,6 +28,7 @@ import (
 type officeBridge struct {
 	revision    atomic.Uint64
 	mu          sync.Mutex
+	profileMu   sync.Mutex
 	scope       string
 	stdin       io.WriteCloser
 	done        chan struct{}
@@ -41,6 +42,12 @@ type officeBridge struct {
 	codexPath   string
 	configHash  string
 	startedHash string
+}
+
+func (b *officeBridge) prepareLocalProfile(root string) error {
+	b.profileMu.Lock()
+	defer b.profileMu.Unlock()
+	return officePrepareLocalProfile(root, filepath.Dir(root))
 }
 
 const paseoCompatibilityInjection = `<script>
@@ -526,11 +533,15 @@ func (host *server) prewarmOffice(ctx context.Context) {
 			configDir, dirErr := os.UserConfigDir()
 			if dirErr == nil {
 				root := officeLocalProfile(configDir)
-				startCtx, stop := context.WithTimeout(ctx, 135*time.Second)
-				_, err = host.office.call(startCtx, root, "local", config, host.office.revision.Load())
-				stop()
-				if err == nil {
-					return
+				if profileErr := host.office.prepareLocalProfile(root); profileErr == nil {
+					startCtx, stop := context.WithTimeout(ctx, 135*time.Second)
+					_, err = host.office.call(startCtx, root, "local", config, host.office.revision.Load())
+					stop()
+					if err == nil {
+						return
+					}
+				} else {
+					err = profileErr
 				}
 			}
 		}
@@ -924,7 +935,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	// in the current connection; they never participate in the profile path.
 	root := officeLocalProfile(home)
 	scope := "local"
-	if err := officePrepareLocalProfile(root, filepath.Dir(root)); err != nil {
+	if err := host.office.prepareLocalProfile(root); err != nil {
 		fail(err.Error())
 		return
 	}
