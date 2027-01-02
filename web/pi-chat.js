@@ -74,25 +74,11 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
       current.folderMessage = event => {
         if (event.source !== iframe.contentWindow || event.origin !== new URL(iframe.src).origin) return;
         const message = event.data || {};
-        if (!['acu:office-folder-picker', 'acu:office-history-discover', 'acu:office-history-import', 'acu:office-history-authorize', 'acu:office-history-revoke'].includes(message.type)) return;
         if (message.type === 'acu:office-folder-picker') {
           request('/runtime/office', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'pick-folder', initial:message.initial || ''})})
             .then(result => iframe.contentWindow?.postMessage({type:'acu:office-folder-picked', requestId:message.requestId, path:result.path || '', cancelled:!!result.cancelled}, event.origin))
             .catch(error => iframe.contentWindow?.postMessage({type:'acu:office-folder-picked', requestId:message.requestId, error:error.message || '无法打开本机文件夹选择器'}, event.origin));
-          return;
         }
-        const action = message.type === 'acu:office-history-discover' ? 'GET' : 'POST';
-        const options = {method:action, headers:{'Content-Type':'application/json'}};
-        if (action === 'POST') options.body = JSON.stringify({action:message.type === 'acu:office-history-authorize' ? 'authorize' : message.type === 'acu:office-history-revoke' ? 'revoke' : 'import', sourceId:message.sourceId || ''});
-        request('/runtime/office/local', options)
-          .then(result => {
-            iframe.contentWindow?.postMessage({type:message.type + '-result', requestId:message.requestId, ...result}, event.origin);
-            if (['acu:office-history-authorize', 'acu:office-history-revoke'].includes(message.type) && result.restart) {
-              reset();
-              setTimeout(render, 50);
-            }
-          })
-          .catch(error => iframe.contentWindow?.postMessage({type:message.type + '-result', requestId:message.requestId, error:error.message || '本机历史读取失败'}, event.origin));
       };
       window.addEventListener('message', current.folderMessage);
       position();

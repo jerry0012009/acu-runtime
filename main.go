@@ -747,8 +747,6 @@ func (host *server) ServeHTTP(response http.ResponseWriter, request *http.Reques
 			return
 		}
 		switch {
-		case request.URL.Path == "/runtime/office/local" && (request.Method == http.MethodGet || request.Method == http.MethodPost):
-			host.officeLocalAPI(response, request)
 		case request.Method == http.MethodPost && request.URL.Path == "/runtime/office":
 			host.officeAPI(response, request)
 		case host.desktop && request.Method == http.MethodPost && strings.HasPrefix(request.URL.Path, "/runtime/pi/"):

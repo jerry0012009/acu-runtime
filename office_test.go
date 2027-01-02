@@ -145,6 +145,11 @@ func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
 	}
 	bridge := officeBridge{}
 	root := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, "本机 Codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "本机 Claude"))
 	t.Setenv("ACU_DEFAULT_WORKSPACE", t.TempDir())
 	t.Setenv("PASEO_RELAY_ENABLED", "1")
 	t.Setenv("PASEO_RELAY_ENDPOINT", "127.0.0.1:1")
@@ -154,17 +159,13 @@ func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
 	if err := bridge.start(t.Context(), root, "first"); err != nil {
 		t.Fatal(err)
 	}
-	if got := officeEnvValue(bridge.cmd.Env, "HOME"); got != root {
-		t.Fatalf("Paseo HOME is not isolated: %q", got)
+	for _, key := range []string{"HOME", "USERPROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+		if got := officeEnvValue(bridge.cmd.Env, key); got != os.Getenv(key) {
+			t.Fatalf("Paseo did not inherit %s: %q", key, got)
+		}
 	}
-	if got := officeEnvValue(bridge.cmd.Env, "USERPROFILE"); got != root {
-		t.Fatalf("Paseo USERPROFILE is not isolated: %q", got)
-	}
-	if got := officeEnvValue(bridge.cmd.Env, "CODEX_HOME"); got != filepath.Join(root, ".codex") {
-		t.Fatalf("Codex HOME is not isolated: %q", got)
-	}
-	if got := officeEnvValue(bridge.cmd.Env, "CLAUDE_CONFIG_DIR"); got != filepath.Join(root, ".claude") {
-		t.Fatalf("Claude config dir is not isolated: %q", got)
+	if got := officeEnvValue(bridge.cmd.Env, "PASEO_HOME"); got != root {
+		t.Fatalf("Paseo state directory changed: %q", got)
 	}
 	first := readOfficeConfig(t, root)
 	firstToken := bridge.frameToken
@@ -192,40 +193,6 @@ func TestOfficePaseoConfigRefreshesPort(t *testing.T) {
 	}
 }
 
-func TestOfficeNativeAuthorizedAgentRoots(t *testing.T) {
-	if os.Getenv("ACU_OFFICE_NATIVE_FIXTURE") != "1" {
-		t.Skip("requires staged Paseo runtime")
-	}
-	profile := filepath.Join(t.TempDir(), "profile")
-	root := filepath.Join(t.TempDir(), "authorized")
-	if err := os.MkdirAll(profile, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "codex"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(root, "claude"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := officeWriteAuthorization(profile, "codex", filepath.Join(root, "codex")); err != nil {
-		t.Fatal(err)
-	}
-	if err := officeWriteAuthorization(profile, "claude", filepath.Join(root, "claude")); err != nil {
-		t.Fatal(err)
-	}
-	bridge := officeBridge{}
-	defer bridge.close()
-	if err := bridge.start(t.Context(), profile, "authorized"); err != nil {
-		t.Fatal(err)
-	}
-	if got := officeEnvValue(bridge.cmd.Env, "CODEX_HOME"); got != filepath.Join(root, "codex") {
-		t.Fatalf("authorized Codex root: %q", got)
-	}
-	if got := officeEnvValue(bridge.cmd.Env, "CLAUDE_CONFIG_DIR"); got != filepath.Join(root, "claude") {
-		t.Fatalf("authorized Claude root: %q", got)
-	}
-}
-
 func TestOfficeNativeClaudeImportDiscovery(t *testing.T) {
 	if os.Getenv("ACU_OFFICE_NATIVE_PLAYWRIGHT") != "1" {
 		t.Skip("requires staged Paseo runtime and Playwright")
@@ -238,7 +205,14 @@ func TestOfficeNativeClaudeImportDiscovery(t *testing.T) {
 	if err := os.MkdirAll(project, 0700); err != nil {
 		t.Fatal(err)
 	}
-	configDir := filepath.Join(t.TempDir(), "claude-home")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	if err := os.Unsetenv("CLAUDE_CONFIG_DIR"); err != nil {
+		t.Fatal(err)
+	}
+	configDir := filepath.Join(home, ".claude")
 	encoded := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
 			return r
@@ -256,9 +230,6 @@ func TestOfficeNativeClaudeImportDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := filepath.Join(t.TempDir(), "profile")
-	if err := officeWriteAuthorization(profile, "claude", configDir); err != nil {
-		t.Fatal(err)
-	}
 	bridge := officeBridge{}
 	defer bridge.close()
 	if err := bridge.start(t.Context(), profile, "native-import"); err != nil {
@@ -290,9 +261,7 @@ func TestOfficeNativeCodexImportContinuation(t *testing.T) {
 		t.Fatal("Codex continuation fixture environment is incomplete")
 	}
 	profile := filepath.Join(t.TempDir(), "profile")
-	if err := officeWriteAuthorization(profile, "codex", external); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("CODEX_HOME", external)
 	bridge := officeBridge{gateway: gateway, models: []string{"fixture-model"}, codexPath: os.Getenv("ACU_CODEX_PATH")}
 	if bridge.codexPath == "" {
 		bridge.codexPath, _ = officeCodexPath(officeDir())
@@ -317,7 +286,7 @@ func TestOfficeNativeCodexImportContinuation(t *testing.T) {
 		if data, readErr := os.ReadFile(filepath.Join(profile, "daemon.log")); readErr == nil {
 			t.Logf("Paseo daemon log:\n%s", data)
 		}
-		t.Fatal(err)
+		t.Fatalf("Codex native continuation failed: %v\n%s", err, output.String())
 	}
 	lines := strings.Split(output.String(), "\n")
 	workspacePath := ""
@@ -372,9 +341,7 @@ func TestOfficeNativeClaudeImportContinuation(t *testing.T) {
 		t.Fatalf("Claude fixture request log is unavailable: %v", err)
 	}
 	profile := filepath.Join(t.TempDir(), "profile")
-	if err := officeWriteAuthorization(profile, "claude", external); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("CLAUDE_CONFIG_DIR", external)
 	bridge := officeBridge{gateway: gateway, models: []string{"claude-opus-5-5"}}
 	defer bridge.close()
 	if err := bridge.start(t.Context(), profile, "native-claude-continuation"); err != nil {
