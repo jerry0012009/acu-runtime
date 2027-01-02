@@ -5,7 +5,7 @@ Office 随 macOS arm64/amd64 和 Windows amd64 正式安装包发布，使用 Pa
 ## 使用和边界
 
 - 工作台登录或配置 ACU，打开「ACU对话」。新建会话时选择助手和已启用的模型，发送后会话固定该组合。一次最多 6 个附件，共 12 MiB。文件可从「查看文件」打开。最近一页显示最多 160 条事件。
-- Runtime 通过本地兼容层启动 Paseo 原生 Web UI 和 daemon，使用隔离的 HOME、随机回环密码和服务端 bearer 反代，不改写用户原来的 Claude Code / Codex 配置。Codex 复用 Magpie 管理的本机 CLI，并将当前 Magpie 已启用模型写入隔离的 `model_catalog_json`。中继、MCP、语音自动下载和远程入口默认关闭；ACU 网关地址以受控环境变量注入 Paseo agent。退出登录后关闭本地 daemon。
+- Runtime 通过本地兼容层启动 Paseo 原生 Web UI 和 daemon，使用独立的 `PASEO_HOME`、随机回环密码和服务端 bearer 反代。Codex 复用 Magpie 管理的本机 CLI。中继、MCP、语音自动下载和远程入口默认关闭；ACU 网关地址以受控环境变量注入 Paseo agent。退出登录后关闭本地 daemon。
 - 在对话内的「设置 → 设备」开启 Paseo 中继（默认由第三方 Paseo 托管，端到端加密），点「连接其他设备」。用另一台设备上的 Paseo 扫码或打开邀请链接，不需要本机密码。邀请一次有效，默认 10 分钟过期，授予本机所有者权限，包括文件和终端，只给可信设备使用。
 - 关闭中继会断开中继连接，不会删除设备授权。用「登出」撤销已配对设备，用「撤销」取消未使用的邀请。切换账号、完全退出或重建对话服务后，中继回到关闭；切换页面或隐藏至托盘不等于退出。
 - 默认数据位于系统用户配置目录的 ACURuntime/office-v1。消息、附件和本机代理会话为本地明文。独立目录不构成操作系统安全沙箱。预览请使用测试账号和非敏感材料，核对工具授权后再放行。模型处理需要把内容发至所选供应商。
@@ -13,7 +13,7 @@ Office 随 macOS arm64/amd64 和 Windows amd64 正式安装包发布，使用 Pa
 
 ## 本机 Agent 历史
 
-Runtime 只在用户明确授权本机目录后，把该目录作为 Paseo 原生 provider 的 `CODEX_HOME` 或 `CLAUDE_CONFIG_DIR`；Paseo 自己列出、导入和恢复会话，Runtime 不复制外部凭据，也不改写原 Agent 配置。Codex 和 Claude Code 的会话可以在原生「导入会话」中继续；WorkBuddy 不是 Paseo 0.23.2 的原生 provider，Runtime 保留 Magpie 的 WorkBuddy 配置，但不宣称其历史可通过 Paseo 导入。
+直接在 Paseo 的「导入会话」中选择本机 Codex 或 Claude Code 记录。Paseo 继承当前系统用户的主目录和已有 `CODEX_HOME`、`CLAUDE_CONFIG_DIR`，无需额外授权。切换客户端前请先结束原客户端对该会话的占用。WorkBuddy 暂不支持原生导入。
 
 ## 构建
 

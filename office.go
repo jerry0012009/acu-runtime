@@ -82,8 +82,6 @@ const paseoCompatibilityInjection = `<script>
   };
   window.__ACU_RUNTIME_LOCAL__ = {
     chooseFolder: initial => localCall('acu:office-folder-picker', {initial: initial || ''}),
-    discoverHistory: () => localCall('acu:office-history-discover'),
-    importHistory: sourceId => localCall('acu:office-history-import', {sourceId}),
   };
   const locationInput = () => [...document.querySelectorAll('input')].find(input => {
     const text = [input.getAttribute('aria-label'), input.getAttribute('placeholder'), input.getAttribute('name'), input.getAttribute('id'), input.closest('label')?.textContent, input.parentElement?.textContent].join(' ').toLowerCase();
@@ -148,96 +146,7 @@ const paseoCompatibilityInjection = `<script>
         input.dispatchEvent(new Event('blur', {bubbles: true}));
       }
     }
-    if (event.data.type === 'acu:office-history-discover-result') {
-      const old = document.querySelector('[data-acu-local-history]');
-      old?.remove();
-      const panel = document.createElement('section');
-      panel.dataset.acuLocalHistory = '1';
-      panel.style.cssText = 'position:fixed;z-index:2147483647;right:18px;bottom:18px;width:min(460px,calc(100vw - 36px));max-height:70vh;overflow:auto;padding:16px;background:var(--color-background,#fff);color:var(--color-foreground,#222);border:1px solid currentColor;border-radius:8px;box-shadow:0 12px 40px #0004';
-      const sources = Array.isArray(event.data.sources) ? event.data.sources : [];
-      const title = document.createElement('strong');
-      title.textContent = '本机历史';
-      panel.append(title);
-      if (!sources.length) {
-        const empty = document.createElement('p');
-        empty.textContent = '没有发现可用的本机历史目录。';
-        panel.append(empty);
-      }
-      for (const source of sources) {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:10px';
-        const label = document.createElement('span');
-        const state = source.state === 'available' ? String(source.records || 0) + ' 条记录' : source.state === 'empty' ? '目录为空' : source.state === 'authorization-required' ? '等待授权' : '未找到目录';
-        label.textContent = (source.agent || source.origin) + ' · ' + state + (source.readOnly ? ' · 只读' : '');
-        label.style.flex = '1';
-        row.append(label);
-        if (source.canAuthorize && ['available', 'authorization-required'].includes(source.state)) {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.textContent = '授权此目录';
-          button.addEventListener('click', () => localCall('acu:office-history-authorize', {sourceId: source.id}));
-          row.append(button);
-        } else if (source.authorized && ['available', 'empty', 'missing'].includes(source.state)) {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.textContent = '取消授权';
-          button.addEventListener('click', () => localCall('acu:office-history-revoke', {sourceId: source.id}));
-          row.append(button);
-        } else if (source.canImport && source.state === 'available') {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.textContent = '接回本机';
-          button.addEventListener('click', () => localCall('acu:office-history-import', {sourceId: source.id}));
-          row.append(button);
-        }
-        panel.append(row);
-      }
-      const close = document.createElement('button');
-      close.type = 'button';
-      close.textContent = '关闭';
-      close.style.marginTop = '14px';
-      close.addEventListener('click', () => panel.remove());
-      panel.append(close);
-      document.body.append(panel);
-    }
-    if (event.data.type === 'acu:office-history-import-result') {
-      const message = document.querySelector('[data-acu-local-history]');
-      if (message) {
-        const note = document.createElement('p');
-        note.textContent = event.data.error || '已接回 ' + (event.data.imported || 0) + ' 项本机记录。';
-        message.prepend(note);
-      }
-    }
-    if (event.data.type === 'acu:office-history-authorize-result') {
-      const message = document.querySelector('[data-acu-local-history]');
-      if (message) {
-        const note = document.createElement('p');
-        note.textContent = event.data.error || '已授权，Runtime 正在重新打开 Paseo 原生导入会话。';
-        message.prepend(note);
-      }
-    }
-    if (event.data.type === 'acu:office-history-revoke-result') {
-      const message = document.querySelector('[data-acu-local-history]');
-      if (message) {
-        const note = document.createElement('p');
-        note.textContent = event.data.error || '已取消授权，Runtime 正在关闭外部 Agent 目录。';
-        message.prepend(note);
-      }
-    }
   });
-  const installHistoryEntry = () => {
-    if (document.querySelector('[data-acu-history-entry]')) return;
-    const trigger = [...document.querySelectorAll('button,[role="button"]')].find(button => /import session|导入会话/i.test(button.textContent || ''));
-    if (!trigger?.parentElement) return;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.dataset.acuHistoryEntry = '1';
-    button.textContent = '发现本机历史';
-    button.addEventListener('click', () => localCall('acu:office-history-discover'));
-    trigger.parentElement.append(button);
-  };
-  new MutationObserver(installHistoryEntry).observe(document.documentElement, {subtree: true, childList: true});
-  installHistoryEntry();
   // The browser build omits Paseo's Electron-only Browse control even for the
   // local host. Keep the official form and add the same local-only action so
   // Runtime can delegate it to the trusted desktop parent.
@@ -635,7 +544,6 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		pathEntries = append(pathEntries, searchPath)
 	}
 	searchPath = strings.Join(pathEntries, string(os.PathListSeparator))
-	codexHome, claudeConfig := officeAgentConfigDirs(root)
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return fmt.Errorf("分配 ACU 对话服务端口失败: %w", err)
@@ -712,10 +620,8 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	cmd := exec.Command(nodePath, filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(),
-		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+codexHome,
 		"ACU_CODEX_REAL_PATH="+b.codexPath, "ACU_OFFICE_NODE="+nodePath,
 		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
-		"CLAUDE_CONFIG_DIR="+claudeConfig,
 		"PATH="+searchPath,
 		"PASEO_HOME="+root, "PASEO_LISTEN="+destination.Addr().String(),
 		"PASEO_WEB_UI_ENABLED=1", "PASEO_MCP_ENABLED=0",
