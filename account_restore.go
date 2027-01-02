@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -80,6 +81,15 @@ func (host *server) forgetAccount() {
 
 func (host *server) forgetAccountLocked(keepTicket bool) {
 	host.office.close()
+	var remoteAccessErr error
+	if configDir, err := os.UserConfigDir(); err == nil {
+		remoteAccessErr = officeRevokeRemoteAccess(officeLocalProfile(configDir))
+	}
+	if remoteAccessErr != nil {
+		// Keep the local history and make the failed security cleanup observable;
+		// callers can retry logout or revoke the device in Paseo's settings.
+		log.Printf("ACU 对话远程设备授权撤销失败: %v", remoteAccessErr)
+	}
 	host.accountFileMu.Lock()
 	defer host.accountFileMu.Unlock()
 	host.account.mu.Lock()
@@ -91,6 +101,10 @@ func (host *server) forgetAccountLocked(keepTicket bool) {
 	}
 	host.account.userID, host.account.expires = 0, 0
 	host.account.renewalError = false
+	if remoteAccessErr != nil {
+		host.account.view.NeedsLogin = true
+		host.account.view.Error = "ACU 对话远程设备授权未能撤销，请重试退出或在设置中撤销设备。"
+	}
 	host.account.mu.Unlock()
 	host.tapnow.Lock()
 	delete(host.tapnow.grants, "companion")

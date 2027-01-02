@@ -11,6 +11,10 @@ Office 随 macOS arm64/amd64 和 Windows amd64 正式安装包发布，使用 Pa
 - 默认数据位于系统用户配置目录的 ACURuntime/office-v1。消息、附件和本机代理会话为本地明文。独立目录不构成操作系统安全沙箱。预览请使用测试账号和非敏感材料，核对工具授权后再放行。模型处理需要把内容发至所选供应商。
 - Paseo 代码采用 Apache-2.0。打包的 Agent、SDK、内核等依各自许可，Codex CLI 由 Magpie 原渠道管理。正式商用分发前核对第三方授权、模型服务协议和二进制分发许可。
 
+## 本机 Agent 历史
+
+Runtime 只在用户明确授权本机目录后，把该目录作为 Paseo 原生 provider 的 `CODEX_HOME` 或 `CLAUDE_CONFIG_DIR`；Paseo 自己列出、导入和恢复会话，Runtime 不复制外部凭据，也不改写原 Agent 配置。Codex 和 Claude Code 的会话可以在原生「导入会话」中继续；WorkBuddy 不是 Paseo 0.23.2 的原生 provider，Runtime 保留 Magpie 的 WorkBuddy 配置，但不宣称其历史可通过 Paseo 导入。
+
 ## 构建
 
 使用仓库 go.mod 指定的 Go、Node 22.16 以上版本和 npm。macOS 在配有 Xcode 的对应架构 runner 上运行 `bash scripts/build-macos.sh`；Windows x64 运行 `scripts/build-windows.ps1`。Office 会进入 `.app` 或 Windows installer，并沿用现有安装窗口、卷名和签名。完整安装包上限为 512 MiB，与应用内更新校验一致。

@@ -72,6 +72,224 @@ const paseoCompatibilityInjection = `<script>
       }
     });
   }
+  // Paseo's Electron-only project host exposes Browse through a desktop
+  // adapter. Runtime keeps the official form and forwards only that action to
+  // its trusted local parent, which opens the OS directory chooser.
+  const localCall = (type, detail = {}) => {
+    const requestId = crypto.randomUUID();
+    window.parent.postMessage({type, requestId, ...detail}, '*');
+    return requestId;
+  };
+  window.__ACU_RUNTIME_LOCAL__ = {
+    chooseFolder: initial => localCall('acu:office-folder-picker', {initial: initial || ''}),
+    discoverHistory: () => localCall('acu:office-history-discover'),
+    importHistory: sourceId => localCall('acu:office-history-import', {sourceId}),
+  };
+  const locationInput = () => [...document.querySelectorAll('input')].find(input => {
+    const text = [input.getAttribute('aria-label'), input.getAttribute('placeholder'), input.getAttribute('name'), input.getAttribute('id'), input.closest('label')?.textContent, input.parentElement?.textContent].join(' ').toLowerCase();
+    return /location|path|folder|目录|路径|位置/.test(text);
+  });
+  const folderPickerRequests = new Map();
+  const requestFolder = (initial, target) => {
+    const requestId = localCall('acu:office-folder-picker', {initial: initial || '', target});
+    folderPickerRequests.set(requestId, target);
+  };
+  const selectLocationPath = path => {
+    const flow = document.querySelector('[data-testid="add-project-flow"]');
+    const trigger = flow?.querySelector('[data-testid="add-project-flow-location"]');
+    if (!trigger) return;
+    trigger.click();
+    const deadline = Date.now() + 3000;
+    const choose = () => {
+      const search = [...document.querySelectorAll('input')].find(input => /Search folders|搜索文件夹/.test(input.getAttribute('placeholder') || ''));
+      if (!search) {
+        if (Date.now() < deadline) setTimeout(choose, 50);
+        return;
+      }
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(search, path);
+      search.dispatchEvent(new Event('input', {bubbles: true}));
+      search.dispatchEvent(new Event('change', {bubbles: true}));
+      const pick = () => {
+        const row = [...document.querySelectorAll('[data-testid^="add-project-flow-folder-"]')].find(item => (item.textContent || '').includes(path));
+        if (row) row.click();
+        else if (Date.now() < deadline) setTimeout(pick, 50);
+      };
+      setTimeout(pick, 80);
+    };
+    choose();
+  };
+  document.addEventListener('click', event => {
+    const button = event.target?.closest?.('button,[role="button"]');
+    if (button?.matches?.('[data-acu-folder-browse-location],[data-testid="add-project-flow-browse"]')) return;
+    const input = locationInput();
+    if (!button || !input) return;
+    const label = (button.textContent || '').trim().toLowerCase();
+    if (!/browse|浏览|选择文件夹|选择目录/.test(label)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    localCall('acu:office-folder-picker', {initial: input.value || ''});
+  }, true);
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || !event.data?.type?.startsWith('acu:office-') || !event.data.requestId) return;
+    if (event.data.type === 'acu:office-folder-picked') {
+      const target = folderPickerRequests.get(event.data.requestId) || 'existing';
+      folderPickerRequests.delete(event.data.requestId);
+      if (!event.data.path) return;
+      if (target === 'location') {
+        selectLocationPath(event.data.path);
+      } else {
+        const input = locationInput();
+        if (!input) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(input, event.data.path);
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new Event('change', {bubbles: true}));
+        input.dispatchEvent(new Event('blur', {bubbles: true}));
+      }
+    }
+    if (event.data.type === 'acu:office-history-discover-result') {
+      const old = document.querySelector('[data-acu-local-history]');
+      old?.remove();
+      const panel = document.createElement('section');
+      panel.dataset.acuLocalHistory = '1';
+      panel.style.cssText = 'position:fixed;z-index:2147483647;right:18px;bottom:18px;width:min(460px,calc(100vw - 36px));max-height:70vh;overflow:auto;padding:16px;background:var(--color-background,#fff);color:var(--color-foreground,#222);border:1px solid currentColor;border-radius:8px;box-shadow:0 12px 40px #0004';
+      const sources = Array.isArray(event.data.sources) ? event.data.sources : [];
+      const title = document.createElement('strong');
+      title.textContent = '本机历史';
+      panel.append(title);
+      if (!sources.length) {
+        const empty = document.createElement('p');
+        empty.textContent = '没有发现可用的本机历史目录。';
+        panel.append(empty);
+      }
+      for (const source of sources) {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;gap:8px;align-items:center;margin-top:10px';
+        const label = document.createElement('span');
+        const state = source.state === 'available' ? String(source.records || 0) + ' 条记录' : source.state === 'empty' ? '目录为空' : source.state === 'authorization-required' ? '等待授权' : '未找到目录';
+        label.textContent = (source.agent || source.origin) + ' · ' + state + (source.readOnly ? ' · 只读' : '');
+        label.style.flex = '1';
+        row.append(label);
+        if (source.canAuthorize && ['available', 'authorization-required'].includes(source.state)) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = '授权此目录';
+          button.addEventListener('click', () => localCall('acu:office-history-authorize', {sourceId: source.id}));
+          row.append(button);
+        } else if (source.authorized && ['available', 'empty', 'missing'].includes(source.state)) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = '取消授权';
+          button.addEventListener('click', () => localCall('acu:office-history-revoke', {sourceId: source.id}));
+          row.append(button);
+        } else if (source.canImport && source.state === 'available') {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = '接回本机';
+          button.addEventListener('click', () => localCall('acu:office-history-import', {sourceId: source.id}));
+          row.append(button);
+        }
+        panel.append(row);
+      }
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '关闭';
+      close.style.marginTop = '14px';
+      close.addEventListener('click', () => panel.remove());
+      panel.append(close);
+      document.body.append(panel);
+    }
+    if (event.data.type === 'acu:office-history-import-result') {
+      const message = document.querySelector('[data-acu-local-history]');
+      if (message) {
+        const note = document.createElement('p');
+        note.textContent = event.data.error || '已接回 ' + (event.data.imported || 0) + ' 项本机记录。';
+        message.prepend(note);
+      }
+    }
+    if (event.data.type === 'acu:office-history-authorize-result') {
+      const message = document.querySelector('[data-acu-local-history]');
+      if (message) {
+        const note = document.createElement('p');
+        note.textContent = event.data.error || '已授权，Runtime 正在重新打开 Paseo 原生导入会话。';
+        message.prepend(note);
+      }
+    }
+    if (event.data.type === 'acu:office-history-revoke-result') {
+      const message = document.querySelector('[data-acu-local-history]');
+      if (message) {
+        const note = document.createElement('p');
+        note.textContent = event.data.error || '已取消授权，Runtime 正在关闭外部 Agent 目录。';
+        message.prepend(note);
+      }
+    }
+  });
+  const installHistoryEntry = () => {
+    if (document.querySelector('[data-acu-history-entry]')) return;
+    const trigger = [...document.querySelectorAll('button,[role="button"]')].find(button => /import session|导入会话/i.test(button.textContent || ''));
+    if (!trigger?.parentElement) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.acuHistoryEntry = '1';
+    button.textContent = '发现本机历史';
+    button.addEventListener('click', () => localCall('acu:office-history-discover'));
+    trigger.parentElement.append(button);
+  };
+  new MutationObserver(installHistoryEntry).observe(document.documentElement, {subtree: true, childList: true});
+  installHistoryEntry();
+  // The browser build omits Paseo's Electron-only Browse control even for the
+  // local host. Keep the official form and add the same local-only action so
+  // Runtime can delegate it to the trusted desktop parent.
+  const installFolderBrowse = () => {
+    const flow = document.querySelector('[data-testid="add-project-flow"]');
+    if (!flow) return;
+    const location = flow.querySelector('[data-testid="add-project-flow-location"]');
+    if (location) {
+      if (flow.querySelector('[data-acu-folder-browse-location]')) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.acuFolderBrowseLocation = '1';
+      button.setAttribute('aria-label', '浏览父目录');
+      button.textContent = '浏览';
+      button.style.cssText = 'flex:0 0 auto;width:auto;min-width:4.5rem;padding:0 0.65rem;white-space:nowrap';
+      button.addEventListener('click', () => requestFolder(location.innerText || '', 'location'));
+      const row = document.createElement('div');
+      row.dataset.acuFolderBrowseLocationRow = '1';
+      row.style.cssText = 'display:flex;align-items:stretch;gap:0.5rem;width:100%;min-width:0';
+      location.replaceWith(row);
+      location.style.flex = '1 1 auto';
+      location.style.minWidth = '0';
+      row.append(location, button);
+      return;
+    }
+    const input = flow.querySelector('[data-testid="add-project-flow-input"]');
+    if (!input || flow.querySelector('[data-testid="add-project-flow-browse"]')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.testid = 'add-project-flow-browse';
+    button.setAttribute('aria-label', '浏览文件夹');
+    button.textContent = '浏览';
+    button.style.cssText = 'flex:0 0 auto;width:auto;min-width:4.5rem;padding:0 0.65rem;white-space:nowrap';
+    button.addEventListener('click', () => requestFolder(input.value || '', 'existing'));
+    input.style.flex = '1 1 auto';
+    input.parentElement?.append(button);
+  };
+  new MutationObserver(installFolderBrowse).observe(document.documentElement, {subtree: true, childList: true});
+  installFolderBrowse();
+  const localizeFolderFlow = () => {
+    const flow = document.querySelector('[data-testid="add-project-flow"]');
+    if (!flow) return;
+    const labels = new Map([['Add project', '添加项目'], ['Existing', '已有项目'], ['Clone', '克隆'], ['New folder', '新建文件夹'], ['Name', '名称'], ['Location', '位置'], ['Create project', '创建项目'], ['Open project', '打开项目'], ['Search folders and enter a path', '搜索文件夹或输入路径'], ['No folders yet', '暂无文件夹'], ['Use this folder', '使用此文件夹']]);
+    const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const replacement = labels.get(node.nodeValue.trim());
+      if (replacement) node.nodeValue = node.nodeValue.replace(node.nodeValue.trim(), replacement);
+    }
+  };
+  new MutationObserver(localizeFolderFlow).observe(document.documentElement, {subtree: true, childList: true, characterData: true});
+  localizeFolderFlow();
   const settingsKey = "@paseo:app-settings";
   const onboardingKey = "@paseo:onboarding";
   try {
@@ -193,6 +411,36 @@ func officeCodexPath(dir string) (string, error) {
 	return "", fmt.Errorf("未找到可用的 Codex CLI。请先在 Magpie 中安装或更新 Codex CLI 后重试")
 }
 
+func officeClaudePath(dir string) string {
+	names := []string{"claude"}
+	if runtime.GOOS == "windows" {
+		names = []string{"claude.exe", "claude"}
+	}
+	for _, name := range names {
+		if system, err := exec.LookPath(name); err == nil {
+			return system
+		}
+	}
+	platform, architecture := runtime.GOOS, runtime.GOARCH
+	if platform == "windows" {
+		platform = "win32"
+	}
+	if architecture == "amd64" {
+		architecture = "x64"
+	}
+	for _, name := range names {
+		for _, candidate := range []string{
+			filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk-"+platform+"-"+architecture, name),
+			filepath.Join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk-"+platform+"-"+architecture+"-musl", name),
+		} {
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
+	return ""
+}
+
 func officeCodexCandidates(dir, name string) []string {
 	home, _ := os.UserHomeDir()
 	local := os.Getenv("LOCALAPPDATA")
@@ -219,6 +467,97 @@ func officeCodexCandidates(dir, name string) []string {
 		)
 	}
 	return candidates
+}
+
+// officeCodexBridgeScript is a deliberately small app-server transport shim.
+// Paseo 0.23.2 does not expose sourceKinds on its thread/list request, while
+// Codex defaults that request to only cli/vscode sources.  Keep the workaround
+// outside Paseo and Codex: the shim changes only that request's selection
+// parameters and forwards every other byte and process argument unchanged.
+const officeCodexBridgeScript = `import { spawn } from "node:child_process";
+
+const executable = process.env.ACU_CODEX_REAL_PATH;
+if (!executable) {
+  console.error("ACU_CODEX_REAL_PATH is required");
+  process.exit(127);
+}
+
+const child = spawn(executable, process.argv.slice(2), {
+  env: process.env,
+  shell: process.platform === "win32",
+  stdio: ["pipe", "pipe", "inherit"],
+});
+child.on("error", error => {
+  console.error(error?.message || String(error));
+  process.exitCode = 127;
+});
+child.stdout.on("data", chunk => process.stdout.write(chunk));
+child.on("close", (code, signal) => {
+  if (signal) process.kill(process.pid, signal);
+  else process.exitCode = code ?? 0;
+});
+
+let pending = "";
+const sourceKinds = ["cli", "vscode", "exec", "appServer"];
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", chunk => {
+  pending += chunk;
+  for (;;) {
+    const newline = pending.indexOf("\n");
+    if (newline < 0) break;
+    const line = pending.slice(0, newline);
+    pending = pending.slice(newline + 1);
+    let outgoing = line;
+    try {
+      const request = JSON.parse(line);
+      if (request?.method === "thread/list" && request.params && typeof request.params === "object" && !Array.isArray(request.params)) {
+        const params = { ...request.params };
+        const existing = Array.isArray(params.sourceKinds) ? params.sourceKinds : [];
+        params.sourceKinds = [...new Set([...existing, ...sourceKinds])];
+        // An empty list is Codex's documented "default provider only" mode;
+        // an explicit empty array asks for every configured model provider.
+        params.modelProviders = [];
+        outgoing = JSON.stringify({ ...request, params });
+      }
+    } catch (_) {
+      // App-server uses JSONL. Preserve unknown/non-JSON lines for forwards
+      // compatibility with older CLIs and diagnostics.
+    }
+    child.stdin.write(outgoing + "\n");
+  }
+});
+process.stdin.on("end", () => {
+  if (pending) child.stdin.write(pending);
+  child.stdin.end();
+});
+`
+
+func officePrepareCodexBridge(root, realPath string) (string, error) {
+	if strings.TrimSpace(realPath) == "" {
+		return "", nil
+	}
+	directory := filepath.Join(root, ".acu-codex-bridge")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return "", fmt.Errorf("创建 Codex 本机会话兼容目录失败: %w", err)
+	}
+	script := filepath.Join(directory, "codex-bridge.mjs")
+	if err := officeWriteIfMissing(script, []byte(officeCodexBridgeScript), 0700); err != nil {
+		return "", fmt.Errorf("写入 Codex 本机会话兼容脚本失败: %w", err)
+	}
+	if runtime.GOOS == "windows" {
+		launcher := filepath.Join(directory, "codex.cmd")
+		content := []byte("@echo off\r\n\"%ACU_OFFICE_NODE%\" \"%~dp0codex-bridge.mjs\" %*\r\n")
+		if err := officeWriteIfMissing(launcher, content, 0700); err != nil {
+			return "", fmt.Errorf("写入 Codex 本机启动器失败: %w", err)
+		}
+	} else {
+		launcher := filepath.Join(directory, "codex")
+		content := []byte("#!/bin/sh\nexec \"$ACU_OFFICE_NODE\" \"$(dirname \"$0\")/codex-bridge.mjs\" \"$@\"\n")
+		if err := officeWriteIfMissing(launcher, content, 0700); err != nil {
+			return "", fmt.Errorf("写入 Codex 本机启动器失败: %w", err)
+		}
+	}
+	return directory, nil
 }
 
 func officeConfigHash(config piConfig) string {
@@ -278,9 +617,25 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		return fmt.Errorf("启动 ACU 对话运行环境失败: %w", statErr)
 	}
 	searchPath := os.Getenv("PATH")
-	if validCodexExecutable(b.codexPath) {
-		searchPath = filepath.Dir(b.codexPath) + string(os.PathListSeparator) + searchPath
+	codexBridge, err := officePrepareCodexBridge(root, b.codexPath)
+	if err != nil {
+		return err
 	}
+	pathEntries := make([]string, 0, 3)
+	if codexBridge != "" {
+		pathEntries = append(pathEntries, codexBridge)
+	}
+	if validCodexExecutable(b.codexPath) {
+		pathEntries = append(pathEntries, filepath.Dir(b.codexPath))
+	}
+	if claudePath := officeClaudePath(dir); claudePath != "" {
+		pathEntries = append(pathEntries, filepath.Dir(claudePath))
+	}
+	if searchPath != "" {
+		pathEntries = append(pathEntries, searchPath)
+	}
+	searchPath = strings.Join(pathEntries, string(os.PathListSeparator))
+	codexHome, claudeConfig := officeAgentConfigDirs(root)
 	destination, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return fmt.Errorf("分配 ACU 对话服务端口失败: %w", err)
@@ -357,9 +712,10 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	cmd := exec.Command(nodePath, filepath.Join(dir, "paseo.mjs"))
 	cmd.Dir = root
 	cmd.Env = append(cmd.Environ(),
-		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+filepath.Join(root, ".codex"),
+		"HOME="+root, "USERPROFILE="+root, "CODEX_HOME="+codexHome,
+		"ACU_CODEX_REAL_PATH="+b.codexPath, "ACU_OFFICE_NODE="+nodePath,
 		"PI_CODING_AGENT_DIR="+filepath.Join(root, ".pi"),
-		"CLAUDE_CONFIG_DIR="+filepath.Join(root, ".claude"),
+		"CLAUDE_CONFIG_DIR="+claudeConfig,
 		"PATH="+searchPath,
 		"PASEO_HOME="+root, "PASEO_LISTEN="+destination.Addr().String(),
 		"PASEO_WEB_UI_ENABLED=1", "PASEO_MCP_ENABLED=0",
@@ -466,6 +822,8 @@ func (b *officeBridge) call(ctx context.Context, root, scope string, config piCo
 type officeInput struct {
 	Action    string          `json:"action"`
 	Provider  string          `json:"provider"`
+	Initial   string          `json:"initial"`
+	SourceID  string          `json:"sourceId"`
 	ID        string          `json:"id"`
 	Model     string          `json:"model"`
 	Engine    string          `json:"engine"`
@@ -491,6 +849,32 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		host.office.mu.Unlock()
 		host.json(w, http.StatusOK, map[string]bool{"ok": true})
 		return
+	case "pick-folder":
+		if host.pickLocalDirectory == nil || !host.desktop {
+			host.json(w, http.StatusNotImplemented, map[string]string{"error": "本机文件夹选择器仅在 Runtime 桌面窗口中可用"})
+			return
+		}
+		initial := strings.TrimSpace(input.Initial)
+		if !filepath.IsAbs(initial) {
+			initial = ""
+		} else if info, err := os.Stat(initial); err != nil || !info.IsDir() {
+			initial = ""
+		}
+		folder, err := host.pickLocalDirectory(r.Context(), initial)
+		if err != nil {
+			host.json(w, http.StatusInternalServerError, map[string]string{"error": "无法打开本机文件夹选择器"})
+			return
+		}
+		if folder == "" {
+			host.json(w, http.StatusOK, map[string]any{"cancelled": true})
+			return
+		}
+		if !filepath.IsAbs(folder) {
+			host.json(w, http.StatusInternalServerError, map[string]string{"error": "文件夹路径无效"})
+			return
+		}
+		host.json(w, http.StatusOK, map[string]string{"path": filepath.Clean(folder)})
+		return
 	case "url", "send", "list", "get", "permission", "cancel", "folder":
 	default:
 		fail("未知操作")
@@ -505,10 +889,11 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	account := host.account.snapshot()
 	started := time.Now()
 	connection := host.connection(ctx)
+	localOnly := input.Action != "send"
 	if input.Action == "url" && input.Provider == "" {
 		input.Provider = connection.Provider
 	}
-	if account.Pending || account.Restoring || account.ConnectingKey || account.KeyRequired || input.Provider == "" {
+	if !localOnly && (account.Pending || account.Restoring || account.ConnectingKey || account.KeyRequired || input.Provider == "") {
 		fail("请先在工作台登录 ACU 或配置 API Key")
 		return
 	}
@@ -528,7 +913,11 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		cli <- cliProbe{path, time.Since(probeStart)}
 	}()
 	var masked string
-	config, err := host.gatewayConfig(ctx, input.Provider, &masked, connection)
+	config := piConfig{}
+	var err error
+	if input.Provider != "" {
+		config, err = host.gatewayConfig(ctx, input.Provider, &masked, connection)
+	}
 	configDuration := time.Since(started)
 	if err != nil {
 		fail(err.Error())
@@ -543,8 +932,14 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		fail(detail)
 		return
 	}
-	scope := officeProfileScope(account, input.Provider, masked)
-	root := filepath.Join(home, "ACURuntime", "office-v1", scope)
+	// Local history belongs to this OS user. Credentials and request routing stay
+	// in the current connection; they never participate in the profile path.
+	root := officeLocalProfile(home)
+	scope := "local"
+	if err := officePrepareLocalProfile(root, filepath.Dir(root)); err != nil {
+		fail(err.Error())
+		return
+	}
 	host.kernel.mu.Lock()
 	exe := host.kernel.exe
 	host.kernel.mu.Unlock()
@@ -564,7 +959,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current := host.account.snapshot()
-	if account.Identity != current.Identity || account.Selected != current.Selected || revision != host.office.revision.Load() {
+	if (!localOnly && (account.Identity != current.Identity || account.Selected != current.Selected)) || revision != host.office.revision.Load() {
 		fail("请在当前账户重新打开对话")
 		return
 	}

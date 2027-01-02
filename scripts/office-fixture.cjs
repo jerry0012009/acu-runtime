@@ -1,8 +1,10 @@
-const http=require('http');http.createServer((req,res)=>{let data="";req.on("data",d=>data+=d);req.on("end",()=>{let v;try{v=JSON.parse(data)}catch{}
+const fs=require('fs');const http=require('http');const requestLog=process.env.ACU_FIXTURE_REQUEST_LOG;
+http.createServer((req,res)=>{let data="";req.on("data",d=>data+=d);req.on("end",()=>{let v;try{v=JSON.parse(data)}catch{}
 const path=req.url.split('?')[0],model=v?.model;
 console.log(req.method,path,model,data.includes("LOCAL_CHECK"),req.headers.authorization?.startsWith("Bearer local-demo-only")||req.headers['x-api-key']==="local-demo-only");
+if(requestLog){try{fs.appendFileSync(requestLog,JSON.stringify({method:req.method,path,body:v||null})+'\n',{mode:0o600})}catch(error){console.error('fixture log failed',error.message)}}
 if(path.endsWith('/models')){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({object:"list",data:["gpt-5.4","claude-sonnet-4-6"].map(id=>({id,object:"model"}))}))}
-let t="ACU_LOCAL_TEST_OK", events=[],full;
+let t="ACU_LOCAL_TEST_OK"+(process.env.ACU_FIXTURE_RESPONSE_MARKER&&data.includes(process.env.ACU_FIXTURE_RESPONSE_MARKER)?" "+process.env.ACU_FIXTURE_RESPONSE_MARKER:""), events=[],full;
 if(path.endsWith('/messages')){
 let message={type:'message',role:'assistant',id:'msg_local',model,content:[],stop_reason:null,stop_sequence:null,usage:{input_tokens:30,output_tokens:1}};
 full={...message,content:[{type:'text',text:t}],stop_reason:'end_turn'};
