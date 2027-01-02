@@ -28,6 +28,7 @@ import (
 type officeBridge struct {
 	revision    atomic.Uint64
 	mu          sync.Mutex
+	profileMu   sync.Mutex
 	scope       string
 	stdin       io.WriteCloser
 	done        chan struct{}
@@ -41,6 +42,12 @@ type officeBridge struct {
 	codexPath   string
 	configHash  string
 	startedHash string
+}
+
+func (b *officeBridge) prepareLocalProfile(root string) error {
+	b.profileMu.Lock()
+	defer b.profileMu.Unlock()
+	return officePrepareLocalProfile(root, filepath.Dir(root))
 }
 
 const paseoCompatibilityInjection = `<script>
@@ -473,10 +480,87 @@ func officeConfigHash(config piConfig) string {
 	return officeReceipt(config.BaseURL + "\x00" + config.CodexPath + "\x00" + strings.Join(config.Models, "\x00"))
 }
 
+func (host *server) officeWarmupConfig(ctx context.Context) (piConfig, error) {
+	connection := host.connection(ctx)
+	config := piConfig{}
+	if connection.Provider != "" {
+		var err error
+		config, err = host.gatewayConfig(ctx, connection.Provider, nil, connection)
+		if err != nil {
+			return piConfig{}, err
+		}
+	}
+	config.CodexPath = host.nativeCodexPath(ctx)
+	if config.CodexPath == "" {
+		config.CodexPath, _ = officeCodexPath(officeDir())
+	}
+	return config, nil
+}
+
+func (host *server) prewarmOffice(ctx context.Context) {
+	if !host.desktop {
+		return
+	}
+	deadline := time.NewTimer(3 * time.Minute)
+	defer deadline.Stop()
+	retry := time.NewTicker(500 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		if host.prepareOffice(nil) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-deadline.C:
+				return
+			case <-retry.C:
+				continue
+			}
+		}
+		if !officeInstalled(officeDir()) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-deadline.C:
+				return
+			case <-retry.C:
+				continue
+			}
+		}
+		configCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		config, err := host.officeWarmupConfig(configCtx)
+		cancel()
+		if err == nil {
+			configDir, dirErr := os.UserConfigDir()
+			if dirErr == nil {
+				root := officeLocalProfile(configDir)
+				if profileErr := host.office.prepareLocalProfile(root); profileErr == nil {
+					startCtx, stop := context.WithTimeout(ctx, 135*time.Second)
+					_, err = host.office.call(startCtx, root, "local", config, host.office.revision.Load())
+					stop()
+					if err == nil {
+						return
+					}
+				} else {
+					err = profileErr
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-retry.C:
+		}
+	}
+}
+
 type officeStartupOutput struct {
 	mu   sync.Mutex
 	tail bytes.Buffer
 }
+
+var errOfficeExited = errors.New("Paseo 服务在启动期间退出")
 
 func (output *officeStartupOutput) Write(data []byte) (int, error) {
 	const limit = 12 << 10
@@ -653,9 +737,13 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 	}
 	// A cold launch initializes the bundled terminal worker, database and
 	// native providers before /api/status starts listening.
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	client := &http.Client{Timeout: 500 * time.Millisecond}
+	dialer := net.Dialer{Timeout: 200 * time.Millisecond}
+	client := &http.Client{
+		Transport: &http.Transport{DialContext: dialer.DialContext, DisableKeepAlives: true},
+		Timeout:   4 * time.Second,
+	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	var probeErr error
@@ -681,7 +769,7 @@ func (b *officeBridge) start(ctx context.Context, root, scope string) error {
 		}
 		select {
 		case <-done:
-			return output.failure(errors.Join(errors.New("Paseo 服务在启动期间退出"), exitErr), password)
+			return output.failure(errors.Join(errOfficeExited, exitErr), password)
 		case <-ctx.Done():
 			return output.failure(fmt.Errorf("等待 Paseo 本地服务就绪失败: %w", errors.Join(ctx.Err(), probeErr)), password)
 		case <-ticker.C:
@@ -708,7 +796,12 @@ func (b *officeBridge) call(ctx context.Context, root, scope string, config piCo
 		}
 	}
 	if b.cmd == nil || b.scope != scope || b.startedHash != b.configHash {
-		if err := b.start(ctx, root, scope); err != nil {
+		err := b.start(ctx, root, scope)
+		if (errors.Is(err, errOfficeExited) || errors.Is(err, context.DeadlineExceeded)) && ctx.Err() == nil && revision == b.revision.Load() {
+			log.Printf("ACU 对话首次启动未就绪，自动重试一次: %v", err)
+			err = b.start(ctx, root, scope)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("ACU 对话启动失败: %w", err)
 		}
 		done := b.done
@@ -789,16 +882,12 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	if host.prepareOffice(w) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 135*time.Second)
 	defer cancel()
 	revision := host.office.revision.Load()
 	account := host.account.snapshot()
 	started := time.Now()
-	connection := host.connection(ctx)
 	localOnly := input.Action != "send"
-	if input.Action == "url" && input.Provider == "" {
-		input.Provider = connection.Provider
-	}
 	if !localOnly && (account.Pending || account.Restoring || account.ConnectingKey || account.KeyRequired || input.Provider == "") {
 		fail("请先在工作台登录 ACU 或配置 API Key")
 		return
@@ -818,6 +907,10 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		cli <- cliProbe{path, time.Since(probeStart)}
 	}()
+	connection := host.connection(ctx)
+	if input.Action == "url" && input.Provider == "" {
+		input.Provider = connection.Provider
+	}
 	var masked string
 	config := piConfig{}
 	var err error
@@ -842,7 +935,7 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	// in the current connection; they never participate in the profile path.
 	root := officeLocalProfile(home)
 	scope := "local"
-	if err := officePrepareLocalProfile(root, filepath.Dir(root)); err != nil {
+	if err := host.office.prepareLocalProfile(root); err != nil {
 		fail(err.Error())
 		return
 	}
@@ -861,7 +954,11 @@ func (host *server) officeAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Server-Timing", fmt.Sprintf("magpie;dur=%d, cli;dur=%d, paseo;dur=%d", configDuration.Milliseconds(), probe.duration.Milliseconds(), time.Since(daemonStart).Milliseconds()))
 	if err != nil {
 		log.Print(err)
-		host.json(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		message := err.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			message = "本机对话服务暂时没有响应，请稍后重试。"
+		}
+		host.json(w, http.StatusServiceUnavailable, map[string]string{"error": message})
 		return
 	}
 	current := host.account.snapshot()

@@ -46,7 +46,7 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
     try {
       let result;
       while (current === session) {
-        timeout = setTimeout(() => current.controller.abort(), 80000);
+        timeout = setTimeout(() => current.controller.abort(), 150000);
         result = await request('/runtime/office', {method:'POST', signal:current.controller.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({action:'url', provider:current.provider})});
         clearTimeout(timeout);
         if (current !== session) return;
@@ -85,6 +85,13 @@ globalThis.createPiChat = ({app, request, navigation, ui, activeChoice}) => {
       app.after(iframe);
     } catch (error) {
       if (current !== session) return;
+      const retryable = error?.name === 'AbortError' || Number(error?.status) >= 500;
+      if (retryable && !current.startupRetry) {
+        current.startupRetry = true;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (current === session) return start(current);
+        return;
+      }
       current.error = error;
       if (slot()) showError(error);
     } finally { clearTimeout(timeout); }

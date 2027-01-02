@@ -963,6 +963,7 @@ func main() {
 		host.nativeGPTProxyFile = filepath.Join(dataDirectory, "ACURuntime", "native-gpt-proxy.json")
 		host.recommendationFile = filepath.Join(dataDirectory, "ACURuntime", "recommendations.json")
 		kernel.onReady = func(ctx context.Context) {
+			go host.prewarmOffice(ctx)
 			host.refreshCodexDisplayName(ctx)
 			if err := host.applyClaudeCompacts(ctx); err != nil {
 				log.Print("ACU Claude compact recommendation not refreshed")
