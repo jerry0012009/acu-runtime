@@ -37,8 +37,6 @@ const web = path.resolve(__dirname, '../web');
       await nav.getByRole('button', { name: 'ACU对话', exact: true }).click();
       await page.getByText('正在准备 ACU 对话组件… 25%').waitFor();
       preparing = false;
-      await page.getByRole('alert').getByText('Error: open EBADF', { exact: false }).waitFor();
-      await page.getByRole('button', { name: '重试', exact: true }).click();
       await page.getByTitle('ACU 对话').waitFor({ timeout: 10000 });
       const frame = page.frameLocator('iframe[title="ACU 对话"]');
       await frame.getByTestId('paseo-native-ui').waitFor();
